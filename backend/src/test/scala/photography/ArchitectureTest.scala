@@ -98,6 +98,7 @@ class ArchitectureTest extends FunSuite:
       .filter(call => applicationFactories.contains(call.getTarget.getOwner.getName)).map(_.getDescription).toVector
     assertEquals(sqlitePolicyCalls, Vector.empty[String])
     slices().matching("photography.adapters.(*)..").should().notDependOnEachOther().check(classes)
+    slices().matching("photography.adapters.(*).(*)..").should().notDependOnEachOther().check(classes)
     noClasses().that().resideInAPackage("photography.domain..").should().dependOnClassesThat().haveSimpleName("Ordering").check(classes)
     val capabilities = Set(
       "cats.Monad",
