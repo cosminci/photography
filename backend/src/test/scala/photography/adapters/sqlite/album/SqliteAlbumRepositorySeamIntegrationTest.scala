@@ -387,6 +387,23 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
             assertEquals(writes, Vector(("authors", 1L), ("synopsis", 1L), ("title", 1L)))
       }
 
+  test("should classify a release failure separately from a lost commit acknowledgement"):
+    buildTransactor.use: xa =>
+      val album              = buildAlbum(index = 1)
+      val repository         = SqliteAlbumRepository.make[IO](xa)
+      val failure            = new SQLiteException("Release failed", SQLiteErrorCode.SQLITE_CONSTRAINT)
+      val release            = xa.strategy.always >> failure.raiseError[ConnectionIO, Unit]
+      val withFailingRelease = SqliteAlbumRepository.make[IO](Transactor.always.set(xa, release))
+      val synopsis           = "Committed"
+
+      for
+        _     <- repository.create(album, buildCover(album))
+        saved <- withFailingRelease.saveSynopsis(album.id, text = synopsis)
+        found <- repository.readMetadata(album.id)
+      yield
+        assertEquals(saved, SaveSynopsisResult.Failed(failure))
+        assertEquals(found, MetadataResult.Found(buildMetadata(album).copy(synopsis = synopsis)))
+
   test("should retain failure evidence when field mutation cannot acquire its transaction"):
     buildTransactor.use: xa =>
       val album       = buildAlbum(index = 1)
