@@ -19,9 +19,13 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
   private val uri                           = Uri.unsafeFromString(s"/thumbnails/${location.value}/$version.jpg")
 
   test("should translate versioned delivery into immutable JPEG responses and honor conditional GET and HEAD"):
-    val calls      = Ref.unsafe[IO, Vector[ThumbnailRead]](Vector.empty)
-    val app        = PublicRoutes(ThumbnailApi.make(buildStorage(calls, ThumbnailStorage.ReadResult.Read(bytes).pure[IO]))).orNotFound
-    val conditions = Vector("*" -> Status.NotModified, s"""W/"$version"""" -> Status.NotModified, """"different"""" -> Status.Ok)
+    val calls            = Ref.unsafe[IO, Vector[ThumbnailRead]](Vector.empty)
+    val app              = PublicRoutes(ThumbnailApi.make(buildStorage(calls, ThumbnailStorage.ReadResult.Read(bytes).pure[IO]))).orNotFound
+    val conditions       = Vector("*" -> Status.NotModified, s"""W/"$version"""" -> Status.NotModified, """"different"""" -> Status.Ok)
+    val conditionalReads = conditions.traverse { case (condition, expected) =>
+      app.run(Request[IO](Method.GET, uri).putHeaders("If-None-Match" -> condition)).flatMap: value =>
+        value.body.compile.toVector.map(body => (value.status, expected, body))
+    }
 
     for
       response  <- app.run(Request[IO](Method.GET, uri))
@@ -29,10 +33,7 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
       requested <- calls.get
       head      <- app.run(Request[IO](Method.HEAD, uri))
       headBody  <- head.body.compile.toVector
-      cached    <- conditions.traverse { case (condition, expected) =>
-        app.run(Request[IO](Method.GET, uri).putHeaders("If-None-Match" -> condition)).flatMap: value =>
-          value.body.compile.toVector.map(body => (value.status, expected, body))
-      }
+      cached    <- conditionalReads
     yield
       assertEquals(response.status, Status.Ok)
       assertEquals(actual, bytes: Vector[Byte])
@@ -61,17 +62,18 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
     )
     val failures = Vector(ThumbnailStorage.ReadResult.NotFound, ThumbnailStorage.ReadResult.Failed)
 
-    val excluded = paths.traverse_(path =>
-      PublicRoutes(ThumbnailApi.make(forbidden)).orNotFound.run(Request[IO](uri = Uri.unsafeFromString(path))).map(r =>
+    val excluded = paths.traverse_ { path =>
+      val request = Request[IO](uri = Uri.unsafeFromString(path))
+      PublicRoutes(ThumbnailApi.make(forbidden)).orNotFound.run(request).map: r =>
         assertEquals(r.status, Status.NotFound)
-      )
-    )
+    }
+    val failedReads = failures.traverse { result =>
+      val service = buildStorage(calls, result.pure[IO])
+      PublicRoutes(ThumbnailApi.make(service)).orNotFound.run(Request[IO](uri = uri)).map(_.status)
+    }
     for
-      _        <- excluded
-      statuses <- failures.traverse { result =>
-        val service = buildStorage(calls, result.pure[IO])
-        PublicRoutes(ThumbnailApi.make(service)).orNotFound.run(Request[IO](uri = uri)).map(_.status)
-      }
+      _         <- excluded
+      statuses  <- failedReads
       requested <- calls.get
     yield
       assertEquals(statuses, Vector(Status.NotFound, Status.InternalServerError))

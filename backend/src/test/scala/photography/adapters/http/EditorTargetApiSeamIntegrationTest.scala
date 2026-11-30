@@ -7,7 +7,7 @@ import fs2.{Stream, text}
 import io.circe.Json
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{Method, Request, Status, Uri}
+import org.http4s.{HttpApp, Method, Request, Status, Uri}
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
 import photography.domain.album.AlbumId
@@ -37,26 +37,21 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
         "revision" -> Json.fromString("1"),
         "grant"    -> encodeGrant(kind, grant.value, remainingMillis = 30000L)
       )
+      val release = buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
+        .withEntity(Json.obj("revision" -> Json.fromString("1")))
 
       TestControl.executeEmbed {
         for
           refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-          service = buildService(
-            refs,
-            SelectResult.Owned(lock, revision),
-            ReadTargetResult.Current(revision, lock.some),
-            RenewTargetResult.Renewed(lock),
-            ReleaseResult.Released(revision.next)
-          )
-          app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+          service = buildOwnedTarget(refs, lock, revision, revision)
+          app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
           selected     <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection(kind, revision = "0")))
           selectedBody <- selected.as[Json]
           read         <- app.run(buildRequest(Method.GET))
           readBody     <- read.as[Json]
           renewed      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString))
           renewedBody  <- renewed.as[Json]
-          released     <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
-            .withEntity(Json.obj("revision" -> Json.fromString("1"))))
+          released     <- app.run(release)
           releasedBody <- released.as[Json]
           calls        <- refs.get
         yield
@@ -77,17 +72,16 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
   }
 
   test("should expose public contention and the advanced transition without another owner's private grant"):
+    val revision = TargetRevision.initial.next
+    val blocked  = SelectResult.Blocked(owner, alias = "Other browser", 12.seconds, revision)
+    val current  = ReadTargetResult.Current(revision, maybeLock = None)
+    val renewal  = RenewTargetResult.Rejected(Failure.StaleGrant)
+    val release  = ReleaseResult.Rejected(Failure.StaleTransition)
     TestControl.executeEmbed {
       for
         refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-        service = buildService(
-          refs,
-          SelectResult.Blocked(owner, alias = "Other browser", 12.seconds, TargetRevision.initial.next),
-          ReadTargetResult.Current(TargetRevision.initial.next, maybeLock = None),
-          RenewTargetResult.Rejected(Failure.StaleGrant),
-          ReleaseResult.Rejected(Failure.StaleTransition)
-        )
-        app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+        service = buildService(refs, blocked, current, renewal, release)
+        app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
         response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("spread", revision = "0")))
         body     <- response.as[Json]
         read     <- app.run(buildRequest(Method.GET))
@@ -112,28 +106,25 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
     (Failure.StaleGrant, "stale_grant")
   ).foreach { case (failure, code) =>
     test(s"should preserve $failure for every target operation"):
+      val requests = Vector(
+        buildRequest(Method.GET),
+        buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = "0")),
+        buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString),
+        buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString).withEntity(Json.obj("revision" -> Json.fromString("0")))
+      )
+      def rejectTargetRequests(app: HttpApp[IO]) =
+        requests.traverse { request =>
+          app.run(request).flatMap { response =>
+            val maybeCacheControl = response.headers.get(CIString("Cache-Control")).map(_.head.value)
+            response.as[Json].map(body => (response.status, body, maybeCacheControl))
+          }
+        }
+
       for
         refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-        service = buildService(
-          refs,
-          SelectResult.Rejected(failure),
-          ReadTargetResult.Rejected(failure),
-          RenewTargetResult.Rejected(failure),
-          ReleaseResult.Rejected(failure)
-        )
-        app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-        responses <- Vector(
-          buildRequest(Method.GET),
-          buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = "0")),
-          buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString),
-          buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString).withEntity(Json.obj("revision" -> Json.fromString("0")))
-        ).traverse(req =>
-          app.run(req).flatMap(response =>
-            response.as[Json].map(body =>
-              (response.status, body, response.headers.get(CIString("Cache-Control")).map(_.head.value))
-            )
-          )
-        )
+        service = buildRejectingTarget(refs, failure)
+        app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+        responses <- rejectTargetRequests(app)
       yield assertEquals(responses, Vector.fill(4)((Status.Conflict, Json.obj("code" -> Json.fromString(code)), "no-store".some)))
   }
 
@@ -151,20 +142,17 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       encodeSelection("spread", revision = "0").deepMerge(Json.obj("target" -> Json.obj("id" -> Json.fromString("invalid")))),
       Json.obj("revision" -> Json.fromString("0"))
     )
+    val malformedSelection = buildRequest(Method.PUT).withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode))
+      .putHeaders("Content-Type" -> "application/json")
+    val invalidRelease = buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
+      .withEntity(Json.obj("revision" -> Json.fromString("0"), "extra" -> Json.True))
 
     for
       refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-      service = buildService(
-        refs,
-        SelectResult.Rejected(Failure.StaleSession),
-        ReadTargetResult.Rejected(Failure.StaleSession),
-        RenewTargetResult.Rejected(Failure.StaleSession),
-        ReleaseResult.Rejected(Failure.StaleSession)
-      )
-      app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-      invalid   <- invalidBodies.traverse(body => app.run(buildRequest(Method.PUT).withEntity(body)).flatMap(_.as[Json]))
-      malformed <- app.run(buildRequest(Method.PUT).withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode))
-        .putHeaders("Content-Type" -> "application/json"))
+      service = buildRejectingTarget(refs, Failure.StaleSession)
+      app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+      invalid           <- invalidBodies.traverse(body => app.run(buildRequest(Method.PUT).withEntity(body)).flatMap(_.as[Json]))
+      malformed         <- app.run(malformedSelection)
       malformedBody     <- malformed.as[Json]
       missing           <- app.run(Request[IO](uri = Uri.unsafeFromString(base)))
       missingBody       <- missing.as[Json]
@@ -174,10 +162,9 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       missingGrantBody  <- missingGrant.as[Json]
       invalidGrant      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> "invalid"))
       invalidGrantBody  <- invalidGrant.as[Json]
-      badRelease        <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
-        .withEntity(Json.obj("revision" -> Json.fromString("0"), "extra" -> Json.True)))
-      badReleaseBody <- badRelease.as[Json]
-      calls          <- refs.get
+      badRelease        <- app.run(invalidRelease)
+      badReleaseBody    <- badRelease.as[Json]
+      calls             <- refs.get
     yield
       assertEquals(invalid, Vector.fill(invalidBodies.size)(Json.obj("code" -> Json.fromString("invalid_target_request"))))
       assertEquals(malformedBody, Json.obj("code" -> Json.fromString("invalid_target_request")))
@@ -198,16 +185,10 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
 
     TestControl.executeEmbed {
       for
-        revision <- IO.fromOption(TargetRevision.from(BigInt(decimal)))(new AssertionError("Expected valid revision"))
+        revision <- TargetRevision.from(BigInt(decimal)).liftTo[IO](new AssertionError("Expected valid revision"))
         refs     <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-        service = buildService(
-          refs,
-          SelectResult.Owned(lock, revision.next),
-          ReadTargetResult.Current(revision, lock.some),
-          RenewTargetResult.Renewed(lock),
-          ReleaseResult.Released(revision.next)
-        )
-        app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+        service = buildOwnedTarget(refs, lock, revision.next, revision)
+        app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
         _        <- IO.sleep(2.seconds)
         response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = decimal)))
         body     <- response.as[Json]
@@ -247,6 +228,24 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       "X-Editor-Session"    -> active.session.value.toString,
       "X-Editor-Tab"        -> active.tab.value.toString,
       "X-Editor-Generation" -> active.generation.value.toString
+    )
+
+  private def buildOwnedTarget(refs: Ref[IO, Calls], lock: EditingLock, selected: TargetRevision, current: TargetRevision) =
+    buildService(
+      refs,
+      SelectResult.Owned(lock, selected),
+      ReadTargetResult.Current(current, lock.some),
+      RenewTargetResult.Renewed(lock),
+      ReleaseResult.Released(current.next)
+    )
+
+  private def buildRejectingTarget(refs: Ref[IO, Calls], failure: Failure) =
+    buildService(
+      refs,
+      SelectResult.Rejected(failure),
+      ReadTargetResult.Rejected(failure),
+      RenewTargetResult.Rejected(failure),
+      ReleaseResult.Rejected(failure)
     )
 
   private def buildService(

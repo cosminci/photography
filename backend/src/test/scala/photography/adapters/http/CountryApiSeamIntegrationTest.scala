@@ -18,9 +18,10 @@ final class CountryApiSeamIntegrationTest extends CatsEffectSuite:
   private val country = Country(CountryId(new UUID(0L, 1L)), "RO", "Romania", AbsoluteLocation(Path.of("/flags/ro.svg")))
 
   test("should expose the authoritative catalog without leaking filesystem flag paths"):
-    val expected = Json.obj("countries" -> Json.arr(
+    val countriesField = "countries" -> Json.arr(
       Json.obj("id" -> Json.fromString(country.id.value.toString), "name" -> Json.fromString("Romania"), "code" -> Json.fromString("RO"))
-    ))
+    )
+    val expected = Json.obj(countriesField)
 
     for
       response <- read(CountryRepository.ListResult.Listed(NonEmptyList.one(country)))

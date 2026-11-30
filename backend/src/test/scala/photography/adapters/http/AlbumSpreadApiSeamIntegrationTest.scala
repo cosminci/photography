@@ -48,13 +48,14 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(seen, Vector(s"add:$album:$chapter:$spread"))
 
   test("should explain rejected or unavailable additions and malformed targets"):
+    val invalidAddTarget = (
+      AddResult.Rejected(Conflict.AddTarget),
+      Status.BadRequest,
+      parseJson("""{"message":"Add a spread after a chapter opening or photo spread"}""")
+    )
     Vector(
       (AddResult.Rejected(Conflict.AtCapacity), Status.BadRequest, parseJson("""{"message":"An album can contain at most 65 interior spreads"}""")),
-      (
-        AddResult.Rejected(Conflict.AddTarget),
-        Status.BadRequest,
-        parseJson("""{"message":"Add a spread after a chapter opening or photo spread"}""")
-      ),
+      invalidAddTarget,
       (AddResult.AlbumNotFound, Status.NotFound, parseJson("""{"code":"album_not_found"}""")),
       (AddResult.ChapterNotFound, Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")),
       (AddResult.SpreadNotFound, Status.NotFound, parseJson("""{"code":"spread_not_found"}""")),
@@ -104,12 +105,13 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
   test("should explain rejected template changes, unknown identities and invalid template requests"):
     val body = Json.obj("templateId" -> Json.fromString(layout.toString))
 
+    val mismatchedTemplate = (
+      ChangeTemplateResult.Rejected(Conflict.ContextMismatch),
+      Status.BadRequest,
+      parseJson("""{"message":"Choose a layout for this spread's context"}""")
+    )
     Vector(
-      (
-        ChangeTemplateResult.Rejected(Conflict.ContextMismatch),
-        Status.BadRequest,
-        parseJson("""{"message":"Choose a layout for this spread's context"}""")
-      ),
+      mismatchedTemplate,
       (ChangeTemplateResult.Rejected(Conflict.UnknownTemplate), Status.BadRequest, parseJson("""{"message":"Choose a layout from the catalog"}""")),
       (ChangeTemplateResult.SpreadNotFound, Status.NotFound, parseJson("""{"code":"spread_not_found"}""")),
       (ChangeTemplateResult.AlbumNotFound, Status.NotFound, parseJson("""{"code":"album_not_found"}""")),
@@ -158,20 +160,22 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(seen, Vector.empty[String])
 
   test("should declare and admit additions, template changes and removals at their exact editing targets"):
-    val refs   = Refs(Ref.unsafe[IO, Vector[String]](Vector.empty))
-    val api    = buildApi(refs)
-    val target = EditingTarget.Spread(SpreadId(spread))
-    val cases  = Vector(
-      EditRoute(
-        buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))),
-        EditingAccess.Protection.ActiveTab,
-        none[GrantId]
-      ),
-      EditRoute(
-        buildPut(s"$albumUrl/spreads/$spread/template", Json.obj("templateId" -> Json.fromString(layout.toString))),
-        EditingAccess.Protection.OwnSpread(target),
-        grant.some
-      ),
+    val refs      = Refs(Ref.unsafe[IO, Vector[String]](Vector.empty))
+    val api       = buildApi(refs)
+    val target    = EditingTarget.Spread(SpreadId(spread))
+    val addSpread = EditRoute(
+      buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))),
+      EditingAccess.Protection.ActiveTab,
+      none[GrantId]
+    )
+    val changeTemplate = EditRoute(
+      buildPut(s"$albumUrl/spreads/$spread/template", Json.obj("templateId" -> Json.fromString(layout.toString))),
+      EditingAccess.Protection.OwnSpread(target),
+      grant.some
+    )
+    val cases = Vector(
+      addSpread,
+      changeTemplate,
       EditRoute(buildDelete(s"$albumUrl/spreads/$spread"), EditingAccess.Protection.ChangeSpreads(Set(target)), grant.some)
     )
     val declarations = cases.map(edit => api.definition.routes.lift(edit.request).map(_.access))
@@ -181,9 +185,9 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       admissions <- refs.admissions.get
     yield
       assertEquals(declarations, cases.map(edit => Routes.Access.Editor(edit.protection).some))
-      assertEquals(admissions, cases.map(edit => Admission(connection, edit.protection, edit.grant)))
+      assertEquals(admissions, cases.map(edit => Admission(connection, edit.protection, edit.maybeGrant)))
 
-  final private case class EditRoute(request: Request[IO], protection: EditingAccess.Protection, grant: Option[GrantId])
+  final private case class EditRoute(request: Request[IO], protection: EditingAccess.Protection, maybeGrant: Option[GrantId])
 
   private def buildRawJson = Stream.emits("{".getBytes(StandardCharsets.UTF_8).toSeq).covary[IO]
 
@@ -205,7 +209,7 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
   // scalafix:off DisableSyntax.defaultArgs
   final private case class Refs(calls: Ref[IO, Vector[String]]):
     val admissions: Ref[IO, Vector[Admission]] = Ref.unsafe(Vector.empty)
-  final private case class Admission(editor: EditorConnection, protection: EditingAccess.Protection, grant: Option[GrantId])
+  final private case class Admission(editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])
   final private case class Api(definition: Routes[IO], app: HttpApp[IO])
 
   private def buildApi(

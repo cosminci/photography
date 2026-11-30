@@ -43,16 +43,19 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
         ("Viltrox 16mm f/1.8", "nikon_z", "full_frame")
       )
       val read = buildConnection(path).use: xa =>
-        val repository = SqliteGearRepository.make[IO](xa)
+        val repository  = SqliteGearRepository.make[IO](xa)
+        val readCameras = sql"SELECT friendly_name, kind, mount, sensor_format FROM camera ORDER BY friendly_name"
+          .query[(String, String, Option[String], Option[String])].to[Vector]
+        val readLenses = sql"SELECT friendly_name, mount, coverage FROM lens ORDER BY friendly_name"
+          .query[(String, String, String)].to[Vector]
+        val countMismatchedCodes = sql"""SELECT (SELECT count(*) FROM camera WHERE code != friendly_name) +
+          (SELECT count(*) FROM lens WHERE code != friendly_name)""".query[Int].unique
 
         for
-          cameras <- sql"SELECT friendly_name, kind, mount, sensor_format FROM camera ORDER BY friendly_name"
-            .query[(String, String, Option[String], Option[String])].to[Vector].transact(xa)
-          lenses <-
-            sql"SELECT friendly_name, mount, coverage FROM lens ORDER BY friendly_name".query[(String, String, String)].to[Vector].transact(xa)
-          differentCodes <- sql"""SELECT (SELECT count(*) FROM camera WHERE code != friendly_name) +
-            (SELECT count(*) FROM lens WHERE code != friendly_name)""".query[Int].unique.transact(xa)
-          catalog <- repository.readCatalog
+          cameras        <- readCameras.transact(xa)
+          lenses         <- readLenses.transact(xa)
+          differentCodes <- countMismatchedCodes.transact(xa)
+          catalog        <- repository.readCatalog
         yield
           assertEquals(cameras, expectedCameras)
           assertEquals(lenses, expectedLenses)

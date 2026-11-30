@@ -21,7 +21,7 @@ final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
       ("/assets/LICENSE", "assets/LICENSE", none[MediaType])
     )
 
-    scenarios.traverse_ { case (path, resource, mediaType) =>
+    scenarios.traverse_ { case (path, resource, maybeMediaType) =>
       val fixture = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream(s"/static-site/$resource")))
       fixture.use { stream =>
         for
@@ -30,7 +30,7 @@ final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
           actual   <- response.body.compile.toVector
         yield
           assertEquals(response.status, Status.Ok)
-          assertEquals(response.contentType.map(_.mediaType), mediaType)
+          assertEquals(response.contentType.map(_.mediaType), maybeMediaType)
           assertEquals(actual, expected)
       }
     }

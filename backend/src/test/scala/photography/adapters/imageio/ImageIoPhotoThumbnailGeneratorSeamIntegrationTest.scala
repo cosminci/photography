@@ -130,24 +130,24 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
     cases.traverse_ { case (action, maybeReleaseFailure, expectedFailure) =>
       val expectedClass = if action === ReadAction.ConstructionFailure then "javax.imageio.IIOException" else "java.io.EOFException"
       for
-        content  <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
-        refs     <- buildRefs
-        result   <- buildObservedReader(refs, action, maybeReleaseFailure = maybeReleaseFailure).use(_ => generator.generate(content).attempt)
-        disposed <- IO.delay(refs.disposed.get())
-        memory   <- IO.delay(refs.memoryInput.get())
+        content      <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
+        refs         <- buildRefs
+        readerResult <- buildObservedReader(refs, action, maybeReleaseFailure = maybeReleaseFailure).use(_ => generator.generate(content).attempt)
+        disposed     <- IO.delay(refs.disposed.get())
+        memory       <- IO.delay(refs.memoryInput.get())
       yield
-        if expectedFailure then assertEquals(result.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
+        if expectedFailure then assertEquals(readerResult.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
         else
           val expected = action match
             case ReadAction.Decode            => secondary
             case ReadAction.Unexpected(error) => error
             case ReadAction.IoFailure         =>
-              val primary = result.swap.toOption.getOrElse(fail("Expected the primary IO failure to retain the release defect"))
+              val primary = readerResult.swap.toOption.getOrElse(fail("Expected the primary IO failure to retain the release defect"))
               assertEquals(primary.getClass, classOf[EOFException])
               assertEquals(primary.getSuppressed.toVector, maybeReleaseFailure.toList.toVector)
               primary
             case ReadAction.ConstructionFailure | _: ReadAction.Paused => fail("Expected an unexpected provider failure")
-          assertEquals(result, expected.asLeft[GenerationResult])
+          assertEquals(readerResult, expected.asLeft[GenerationResult])
         action match
           case ReadAction.Unexpected(error) =>
             val expectedSuppressed = if maybeReleaseFailure.contains(error) then Vector.empty[Throwable] else maybeReleaseFailure.toList.toVector
@@ -197,19 +197,19 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
     cases.traverse_ { action =>
       val expectedClass = if action === WriteAction.ConstructionFailure then "javax.imageio.IIOException" else "java.io.EOFException"
       for
-        content <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
-        refs    <- buildRefs
-        result  <- buildObservedWriter(refs, action).use(_ => generator.generate(content).attempt)
-        _       <- IO.blocking(refs.maybeOutput.get().foreach(output => intercept[IOException](output.getStreamPosition)))
+        content      <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
+        refs         <- buildRefs
+        writerResult <- buildObservedWriter(refs, action).use(_ => generator.generate(content).attempt)
+        _            <- IO.blocking(refs.maybeOutput.get().foreach(output => intercept[IOException](output.getStreamPosition)))
       yield
         action match
-          case WriteAction.Unexpected(error) => assertEquals(result, error.asLeft[GenerationResult])
+          case WriteAction.Unexpected(error) => assertEquals(writerResult, error.asLeft[GenerationResult])
           case WriteAction.Oversized         =>
-            assertEquals(result.map(requireFailure).map(_.getMessage), "Encoded thumbnail exceeds its preset".asRight[Throwable])
+            assertEquals(writerResult.map(requireFailure).map(_.getMessage), "Encoded thumbnail exceeds its preset".asRight[Throwable])
           case WriteAction.Empty =>
-            val error = result.swap.toOption.getOrElse(fail("Expected empty output to fail generation"))
+            val error = writerResult.swap.toOption.getOrElse(fail("Expected empty output to fail generation"))
             assertEquals(error.getClass, classOf[IllegalArgumentException])
-          case _ => assertEquals(result.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
+          case _ => assertEquals(writerResult.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
         assertEquals(refs.writerDisposed.get(), action =!= WriteAction.ConstructionFailure)
         assertEquals(refs.memoryOutput.get(), action =!= WriteAction.ConstructionFailure)
     }
@@ -279,7 +279,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         image.setRGB(x, y, rgb)
     val bytes  = new ByteArrayOutputStream()
     val output = new MemoryCacheImageOutputStream(bytes)
-    try require(ImageIO.write(image, "jpeg", output))
+    try assert(ImageIO.write(image, "jpeg", output), "Missing JPEG fixture writer")
     finally output.close()
     val jpeg    = bytes.toByteArray
     val marked  = jpeg.take(2) ++ Array(0xff.toByte, 0xef.toByte, 0.toByte, 6.toByte, 84.toByte, 72.toByte, 77.toByte, 66.toByte) ++ jpeg.drop(2)
@@ -418,7 +418,9 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       maybeReleaseFailure.foreach(error => CompletableFuture.failedFuture[Unit](error).join())
 
   private def buildRuntime =
-    Resource.make(IO.delay:
-      val executor       = Executors.newSingleThreadExecutor()
-      val computeContext = ExecutionContext.fromExecutorService(executor)
-      IORuntime.builder().setCompute(computeContext, () => executor.shutdown()).build())(runtime => IO.blocking(runtime.shutdown()))
+    Resource.make {
+      IO.delay:
+        val executor       = Executors.newSingleThreadExecutor()
+        val computeContext = ExecutionContext.fromExecutorService(executor)
+        IORuntime.builder().setCompute(computeContext, () => executor.shutdown()).build()
+    }(runtime => IO.blocking(runtime.shutdown()))

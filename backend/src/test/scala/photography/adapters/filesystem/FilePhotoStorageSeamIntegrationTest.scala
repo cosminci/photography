@@ -147,12 +147,12 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       val path                 = root.resolve("private.jpg")
       val storage              = FilePhotoStorage.make[IO]
       val noPermissions        = Set.empty[PosixFilePermission].asJava
-      val directoryPermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(root)))(permissions =>
+      val directoryPermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(root))) { permissions =>
         IO.blocking(Files.setPosixFilePermissions(root, permissions)).void
-      )
-      val filePermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(path)))(permissions =>
+      }
+      val filePermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(path))) { permissions =>
         IO.blocking(Files.setPosixFilePermissions(path, permissions)).void
-      )
+      }
 
       IO.blocking(Files.write(path, undatedJpeg)) >> filePermissions.use: _ =>
         directoryPermissions.use: _ =>
@@ -182,7 +182,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       val metadata      = PhotoMetadata(hash, maybeCapturedLocal = None, dimensions = PhotoDimensions(width = 3, height = 2))
       val expected      = ReadResult.Read(content, metadata)
       val png           = new ByteArrayOutputStream()
-      require(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "png", png))
+      assert(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "png", png), "Missing PNG fixture writer")
 
       for
         _       <- IO.blocking(Files.write(root.resolve("digitized.jpg"), digitizedDate))
@@ -286,7 +286,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildJpeg(maybeDate: Option[String], orientation: Int, maybeFraction: Option[String]) =
     val output = new ByteArrayOutputStream()
-    require(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "jpeg", output))
+    assert(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "jpeg", output), "Missing JPEG fixture writer")
     val bytes = output.toByteArray
     maybeDate.fold(bytes): date =>
       val exif     = ByteBuffer.allocate(104).order(ByteOrder.LITTLE_ENDIAN)

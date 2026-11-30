@@ -460,6 +460,38 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["$id"]}]}""",
         message = "DecodingFailure at .cameras[0].lensIds[0]: Gear IDs must be canonical UUIDs"
       )
+    val missingLensIds = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${fixed.value}"}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds: Missing required field"
+    )
+    val nullLensIds = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":null}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds: Got value 'null' with wrong type, expecting array"
+    )
+    val nonArrayLensIds = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":"bad"}]}""",
+      message = """DecodingFailure at .cameras[0].lensIds: Got value '"bad"' with wrong type, expecting array"""
+    )
+    val numericCameraId = InvalidSelection(
+      body = """{"cameras":[{"cameraId":1,"lensIds":[]}]}""",
+      message = "DecodingFailure at .cameras[0].cameraId: Got value '1' with wrong type, expecting string"
+    )
+    val shortCameraId = InvalidSelection(
+      body = """{"cameras":[{"cameraId":"1-1-1-1-1","lensIds":[]}]}""",
+      message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
+    )
+    val uppercaseCameraId = InvalidSelection(
+      body = """{"cameras":[{"cameraId":"00000000-0000-0000-0000-00000000000A","lensIds":[]}]}""",
+      message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
+    )
+    val nullLensId = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":[null]}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds[0]: Got value 'null' with wrong type, expecting string"
+    )
+    val malformedLensId = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["bad"]}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds[0]: Gear IDs must be canonical UUIDs"
+    )
     val malformed = invalidLenses ++ Vector(
       InvalidSelection(body = "{", message = "Supply a valid JSON gear selection"),
       InvalidSelection(body = "[]", message = "DecodingFailure at .cameras: Missing required field"),
@@ -468,38 +500,14 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       InvalidSelection(body = """{"cameras":null}""", message = "DecodingFailure at .cameras: Got value 'null' with wrong type, expecting array"),
       InvalidSelection(body = """{"cameras":{}}""", message = "DecodingFailure at .cameras: Got value '{}' with wrong type, expecting array"),
       InvalidSelection(body = """{"cameras":[null]}""", message = "DecodingFailure at .cameras[0].cameraId: Missing required field"),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${fixed.value}"}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds: Missing required field"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":null}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds: Got value 'null' with wrong type, expecting array"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":"bad"}]}""",
-        message = """DecodingFailure at .cameras[0].lensIds: Got value '"bad"' with wrong type, expecting array"""
-      ),
-      InvalidSelection(
-        body = """{"cameras":[{"cameraId":1,"lensIds":[]}]}""",
-        message = "DecodingFailure at .cameras[0].cameraId: Got value '1' with wrong type, expecting string"
-      ),
-      InvalidSelection(
-        body = """{"cameras":[{"cameraId":"1-1-1-1-1","lensIds":[]}]}""",
-        message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
-      ),
-      InvalidSelection(
-        body = """{"cameras":[{"cameraId":"00000000-0000-0000-0000-00000000000A","lensIds":[]}]}""",
-        message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":[null]}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds[0]: Got value 'null' with wrong type, expecting string"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["bad"]}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds[0]: Gear IDs must be canonical UUIDs"
-      )
+      missingLensIds,
+      nullLensIds,
+      nonArrayLensIds,
+      numericCameraId,
+      shortCameraId,
+      uppercaseCameraId,
+      nullLensId,
+      malformedLensId
     )
     val refs          = Refs()
     val server        = buildApi(refs, gearReplaceResult = GearReplaceResult.Saved.pure[IO])
@@ -535,9 +543,9 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val malformedIds = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A")
 
     val checkOtherScope = Vector(Method.GET, Method.PUT).traverse_ { method =>
-      sendRaw(server, method, path = otherPath, body = selectedJson).map(response =>
+      sendRaw(server, method, path = otherPath, body = selectedJson).map { response =>
         assertEquals(response, encodeErrorResponse(Status.NotFound, code = "chapter_not_found"))
-      )
+      }
     }
     val checkMalformedScopes = malformedIds.traverse_ { id =>
       Vector(Method.GET, Method.PUT).traverse_ { method =>
@@ -564,10 +572,10 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(calls, expectedCalls)
 
   test("should bind description writes to their chapter opening and retain public metadata and gear routes"):
-    val api         = buildApi(Refs())
-    val description = api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(s"$chapterPath/description"))).map(_.access)
+    val api                    = buildApi(Refs())
+    val maybeDescriptionAccess = api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(s"$chapterPath/description"))).map(_.access)
 
-    assertEquals(description, Routes.Access.Editor(EditingAccess.Protection.OwnChapterOpening(album.id, chapter.id)).some)
+    assertEquals(maybeDescriptionAccess, Routes.Access.Editor(EditingAccess.Protection.OwnChapterOpening(album.id, chapter.id)).some)
     Vector(chapterPath, gearPath).foreach: path =>
       assertEquals(api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access), Routes.Access.Public.some)
 
@@ -592,20 +600,16 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class ApiResponse(status: Status, body: Json)
   final private case class Api(definition: Routes[IO], app: HttpApp[IO])
 
+  private def chapterMetadata =
+    AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, chapter.description)
+
   // scalafix:off DisableSyntax.defaultArgs
   private def buildApi(
       refs: Refs,
       createResult: CreateResult = CreateResult.Created(chapter.id, Scheduling.Queued),
       updateResult: UpdateResult = UpdateResult.Updated(Scheduling.NotRequested),
       refreshResult: ChapterMetadataManager.RefreshResult = ChapterMetadataManager.RefreshResult.Failed,
-      metadataResult: AlbumRepository.ChaptersResult =
-        AlbumRepository.ChaptersResult.Found(Vector(AlbumRepository.ChapterMetadata(
-          chapter.id,
-          chapter.destination,
-          chapter.period,
-          chapter.sourceFolder,
-          chapter.description
-        ))),
+      metadataResult: AlbumRepository.ChaptersResult = AlbumRepository.ChaptersResult.Found(Vector(chapterMetadata)),
       gearReadResult: IO[GearReadResult] = new AssertionError("Unexpected gear read").raiseError[IO, GearReadResult],
       gearReplaceResult: IO[GearReplaceResult] = new AssertionError("Unexpected gear replacement").raiseError[IO, GearReplaceResult],
       descriptionResult: IO[ChapterMetadataManager.SaveDescriptionResult] =

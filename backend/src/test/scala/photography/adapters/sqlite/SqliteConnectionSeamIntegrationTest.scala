@@ -13,12 +13,11 @@ import java.util.UUID
 import java.nio.file.{Files, Path}
 
 final class SqliteConnectionSeamIntegrationTest extends CatsEffectSuite:
+  private val malformedAlbumAuthors =
+    sql"""SELECT id, year, title, synopsis, CASE WHEN typeof(authors) = 'integer' THEN authors ELSE 0 END, created_at_ms
+         FROM album ORDER BY created_at_ms DESC, id DESC LIMIT 6"""
   private val indexedReads = Vector(
-    (
-      sql"""SELECT id, year, title, synopsis, CASE WHEN typeof(authors) = 'integer' THEN authors ELSE 0 END, created_at_ms
-           FROM album ORDER BY created_at_ms DESC, id DESC LIMIT 6""",
-      "album_created_at_id"
-    ),
+    (malformedAlbumAuthors, "album_created_at_id"),
     (sql"SELECT country_id FROM chapter_country WHERE chapter_id = 'chapter' ORDER BY position", "sqlite_autoindex_chapter_country_2"),
     (sql"SELECT id FROM photo WHERE chapter_id = 'chapter' ORDER BY id", "photo_chapter_id"),
     (sql"SELECT chapter_id FROM chapter_camera WHERE camera_id = 'camera'", "chapter_camera_camera"),
@@ -52,13 +51,13 @@ final class SqliteConnectionSeamIntegrationTest extends CatsEffectSuite:
             val invalidWrite = sql"INSERT INTO cover (album_id, spine_owner) VALUES ('missing', 'front')".update.run
 
             for
-              enabled  <- sql"PRAGMA foreign_keys".query[Int].unique.transact(held)
-              rejected <- invalidWrite.transact(held).attempt
+              enabled            <- sql"PRAGMA foreign_keys".query[Int].unique.transact(held)
+              invalidWriteResult <- invalidWrite.transact(held).attempt
             yield
               assertEquals(enabled, 1)
-              rejected match
+              invalidWriteResult match
                 case Left(error: SQLiteException) => assertEquals(error.getResultCode, SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY)
-                case result                       => fail(s"Expected a foreign-key constraint rejection, obtained $result")
+                case unexpectedWriteResult        => fail(s"Expected a foreign-key constraint rejection, obtained $unexpectedWriteResult")
           }
       }
 
