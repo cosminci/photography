@@ -64,7 +64,7 @@ object EditorSessionManager:
           current.sessions.get(owner) match
             case Some(session) if maybeSession.contains(session.id) => RegisterResult.Ready(session).pure[F]
             case Some(_)                                            => RegisterResult.CredentialRequired.pure[F]
-            case None                                               => create(owner, alias, now)
+            case None                                               => registerNewSession(owner, alias, now)
       }
 
     override def bind(session: SessionId, tab: TabId): F[BindResult] =
@@ -79,9 +79,9 @@ object EditorSessionManager:
 
     override def unbind(connection: EditorConnection): F[UnbindResult] =
       summon[Mutex[F]].lock.surround {
-        inspect(connection).flatMap {
+        expireAndFindSession(connection).flatMap {
           case Left(failure)  => UnbindResult.Rejected(failure).pure[F]
-          case Right(session) => save(session.copy(maybeConnection = None)).as(UnbindResult.Released)
+          case Right(session) => updateSession(session.copy(maybeConnection = None)).as(UnbindResult.Released)
         }
       }
 
@@ -95,7 +95,7 @@ object EditorSessionManager:
 
     override def read(connection: EditorConnection): F[ReadResult] =
       summon[Mutex[F]].lock.surround {
-        inspect(connection).map {
+        expireAndFindSession(connection).map {
           case Left(failure)  => ReadResult.Rejected(failure)
           case Right(session) => ReadResult.Current(session)
         }
@@ -103,11 +103,11 @@ object EditorSessionManager:
 
     override def rename(connection: EditorConnection, alias: EditorAlias): F[RenameResult] =
       summon[Mutex[F]].lock.surround {
-        inspect(connection).flatMap {
+        expireAndFindSession(connection).flatMap {
           case Left(failure)  => RenameResult.Rejected(failure).pure[F]
           case Right(session) =>
             val renamed = session.copy(alias = alias)
-            save(renamed).as(RenameResult.Renamed(renamed))
+            updateSession(renamed).as(RenameResult.Renamed(renamed))
         }
       }
 
@@ -147,7 +147,7 @@ object EditorSessionManager:
       }
 
     override def authorizeConnection(connection: EditorConnection): F[ConnectionAuthorizationResult] =
-      inspect(connection).map {
+      expireAndFindSession(connection).map {
         case Left(failure) => ConnectionAuthorizationResult.Rejected(failure)
         case Right(_)      => ConnectionAuthorizationResult.Authorized
       }
@@ -239,20 +239,20 @@ object EditorSessionManager:
     private def findGrant(current: EditorSessionState, session: EditorSession, grant: GrantId) =
       current.locks.find(lock => lock.session.value === session.id.value && lock.grant.value === grant.value).toRight(Failure.StaleGrant)
 
-    private def create(owner: EditorId, alias: EditorAlias, now: FiniteDuration) =
+    private def registerNewSession(owner: EditorId, alias: EditorAlias, now: FiniteDuration) =
       IdGenerator[F].generateId.map: id =>
         EditorSession(SessionId(id), owner, alias, now, now + lease.seconds, maybeConnection = None, TargetRevision.initial)
-      .flatTap(save).map(RegisterResult.Ready(_))
+      .flatTap(updateSession).map(RegisterResult.Ready(_))
 
     private def connect(session: EditorSession, tab: TabId) =
       IdGenerator[F].generateId.map(generation => EditorConnection(session.id, tab, ConnectionGeneration(generation)))
-        .flatTap(connection => save(session.copy(maybeConnection = connection.some))).map(BindResult.Active(_))
+        .flatTap(connection => updateSession(session.copy(maybeConnection = connection.some))).map(BindResult.Active(_))
 
     private def renew(session: EditorSession, now: FiniteDuration) =
       val renewed = session.copy(lastHeartbeat = now, expiresAt = now + lease.seconds)
-      save(renewed).as(HeartbeatResult.Alive(renewed))
+      updateSession(renewed).as(HeartbeatResult.Alive(renewed))
 
-    private def inspect(connection: EditorConnection) =
+    private def expireAndFindSession(connection: EditorConnection) =
       for
         now     <- Clock[F].monotonic
         current <- expire(now)
@@ -264,7 +264,7 @@ object EditorSessionManager:
         case Some(session) if !session.maybeConnection.contains(connection) => Failure.ObsoleteConnection.asLeft[EditorSession]
         case Some(session)                                                  => session.asRight[Failure]
 
-    private def save(session: EditorSession) =
+    private def updateSession(session: EditorSession) =
       state.update(current => current.copy(sessions = current.sessions.updated(session.owner, session)))
 
     private def expire(now: FiniteDuration) =

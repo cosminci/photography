@@ -31,11 +31,11 @@ object AlbumApi:
         Route.public(respondAlbumNotFound)
       case PUT -> Root / "api" / "albums" / _ / "synopsis" =>
         Route.public(respondAlbumNotFound)
-      case request @ GET -> Root / "api" / "albums"                    => Route.public(list(request.uri.query))
-      case request @ POST -> Root / "api" / "albums"                   => Route.public(create(request))
+      case request @ GET -> Root / "api" / "albums"                    => Route.public(respondWithAlbumPage(request.uri.query))
+      case request @ POST -> Root / "api" / "albums"                   => Route.public(handleAlbumCreation(request))
       case GET -> Root / "api" / "albums" / CanonicalId(id)            => Route.public(readMetadata(AlbumId(id)))
       case GET -> Root / "api" / "albums" / _                          => Route.public(respondAlbumNotFound)
-      case request @ PATCH -> Root / "api" / "albums" / AlbumIdVar(id) => Route.public(rename(id, request))
+      case request @ PATCH -> Root / "api" / "albums" / AlbumIdVar(id) => Route.public(handleAlbumRename(id, request))
       case PATCH -> Root / "api" / "albums" / _                        => Route.public(respondAlbumNotFound)
     }
 
@@ -93,21 +93,21 @@ object AlbumApi:
       case Author.Iacob  => "Iacob"
     }
 
-    private def list(query: Query) = query match
+    private def respondWithAlbumPage(query: Query) = query match
       case Page(page) =>
         albums.list(page = page).flatMap:
           case ListAlbumsResult.Listed(selected) => Ok(selected)
           case ListAlbumsResult.Failed           => respondServiceFailure
       case _ => BadRequest(Map("message" -> "Supply page once as a 32-bit integer"))
 
-    private def create(request: Request[F]) =
+    private def handleAlbumCreation(request: Request[F]) =
       request.as[AlbumYear].flatMap(albums.create).flatMap {
         case CreateAlbumResult.Created(album)  => Created(album)
         case CreateAlbumResult.YearAlreadyUsed => BadRequest(Map("message" -> "An album already exists for that year"))
         case CreateAlbumResult.Failed          => respondServiceFailure
       }.recoverWith { case _: MessageBodyFailure => BadRequest(invalidYear) }
 
-    private def rename(id: AlbumId, request: Request[F]) =
+    private def handleAlbumRename(id: AlbumId, request: Request[F]) =
       request.as[AlbumTitle].flatMap(title => albums.rename(id, title)).flatMap {
         case RenameResult.Renamed(album) => Ok(encodeSummary(album))
         case RenameResult.NotFound       => respondAlbumNotFound

@@ -51,7 +51,7 @@ object BookExport:
         case Left(Result.Failed) =>
           Logger[F].error(s"Saved book acquisition failed for ${album.value}").as(Result.Failed)
         case Left(result) => result.pure[F]
-        case Right(book)  => validate(book)
+        case Right(book)  => prepareExport(book)
       }.handleErrorWith(error => Logger[F].error(error)(s"Book export failed for ${album.value}").as(Result.Failed))
 
     private def readBook(id: AlbumId) =
@@ -139,7 +139,7 @@ object BookExport:
     private def raiseUnavailable[A](message: String): F[A] =
       new IllegalStateException(message).raiseError[F, A]
 
-    private def validate(book: SavedBook) =
+    private def prepareExport(book: SavedBook) =
       val readinessResult = (checkInterior(book), checkCover(book)).mapN(checkContent(book) ++ _ ++ _)
       val encodeResult    = readinessResult.flatMap(issues => InDesignBookEncoder.encode(book, warnings = issues).tupleLeft(issues))
       encodeResult.leftMap(new IllegalStateException(_)).liftTo[F].flatMap: (issues, json) =>
