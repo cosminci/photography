@@ -14,7 +14,7 @@ export function BookExportControl(props: {
 }) {
   const feedback = createUniqueId();
   const [pending, setPending] = createSignal(false);
-  const [confirmation, setConfirmation] = createSignal(false);
+  const [confirming, setConfirming] = createSignal(false);
   const [message, setMessage] = createSignal<string>();
   const [issues, setIssues] = createSignal<readonly ExportIssue[]>([]);
   const resolutionIssues = createMemo(() => issues().filter((issue) => issue.code === "low_resolution"));
@@ -30,7 +30,7 @@ export function BookExportControl(props: {
   function clearFeedback() {
     setIssues([]);
     setMessage(undefined);
-    setConfirmation(false);
+    setConfirming(false);
     props.onDismiss?.();
   }
   async function exportBook(confirmed: boolean) {
@@ -38,7 +38,7 @@ export function BookExportControl(props: {
     const year = props.year;
     const focused = document.activeElement === button || document.activeElement === confirm;
     setPending(true);
-    setConfirmation(false);
+    setConfirming(false);
     setMessage("Validating saved book and preparing export.");
     setIssues([]);
     if (focused) status.focus({ preventScroll: true });
@@ -48,7 +48,7 @@ export function BookExportControl(props: {
       setIssues(saved.warnings);
       if (!confirmed && saved.warnings.some((issue) => issue.code === "low_resolution")) {
         setMessage("Some photographs are below 300 DPI. Confirm export to continue.");
-        setConfirmation(true);
+        setConfirming(true);
         return;
       }
       const url = URL.createObjectURL(new Blob([saved.content], { type: "application/json" }));
@@ -69,7 +69,7 @@ export function BookExportControl(props: {
     } finally {
       if (active) {
         setPending(false);
-        if (document.activeElement === status && props.unavailable === undefined) (confirmation() ? confirm : button).focus({ preventScroll: true });
+        if (document.activeElement === status && props.unavailable === undefined) (confirming() ? confirm : button).focus({ preventScroll: true });
       }
     }
   }
@@ -100,11 +100,11 @@ export function BookExportControl(props: {
                   {(issue, index) => (
                     <>
                       {index() > 0 ? ", " : ""}
-                      {issueLocation(issue)}
+                      {describeIssueLocation(issue)}
                     </>
                   )}
                 </For>
-                <Show when={confirmation()}>
+                <Show when={confirming()}>
                   {" "}
                   <span aria-hidden="true">|</span>{" "}
                   <button
@@ -126,7 +126,7 @@ export function BookExportControl(props: {
             <For each={otherIssues()}>
               {(issue) => (
                 <p>
-                  {issue.severity === "warning" ? "Warning" : "Cannot export"}: {issueLocation(issue, issue.message)}
+                  {issue.severity === "warning" ? "Warning" : "Cannot export"}: {describeIssueLocation(issue, issue.message)}
                 </p>
               )}
             </For>
@@ -149,7 +149,7 @@ export function BookExportControl(props: {
       </Show>
     </div>
   );
-  function issueLocation(issue: ExportIssue, label?: string) {
+  function describeIssueLocation(issue: ExportIssue, label?: string) {
     return (
       <Show when={props.issueLink?.(issue)} fallback={issue.message}>
         {(link) => (

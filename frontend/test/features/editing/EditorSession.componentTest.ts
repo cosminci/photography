@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createEditorSession,
   EditorSessionError,
-  sameTarget,
+  isSameTarget,
   type EditorSessionTransport,
   type SessionEvent,
 } from "../../../src/features/editing/EditorSession";
@@ -453,7 +453,7 @@ describe("browser editing session", () => {
     { destination: { kind: "spread" as const, id: tabId }, same: false },
     { destination: { kind: "cover" as const, id: identity }, same: false },
   ])("should compare target identity and kind for $destination", ({ destination, same }) => {
-    expect(sameTarget(target, destination)).toBe(same);
+    expect(isSameTarget(target, destination)).toBe(same);
   });
 
   it.each([

@@ -284,7 +284,7 @@ export function createEditorSession(
     return active() && connection() !== undefined;
   }
 
-  function headers(): Record<string, string> {
+  function requireAuthorityHeaders(): Record<string, string> {
     const maybeConnection = connection();
     if (!active() || maybeConnection === undefined || Date.now() >= sessionDeadline) {
       forgetAuthority("The session is unconfirmed or expired. Reconnect before editing.");
@@ -301,11 +301,11 @@ export function createEditorSession(
     };
   }
 
-  function targetReason(target: EditingTarget) {
+  function explainTargetBlock(target: EditingTarget) {
     if (!available()) return targetMessage();
     if (targetPending()) return "Confirming editing ownership. Please wait.";
     const maybeSaved = grant();
-    if (maybeSaved !== undefined && sameTarget(maybeSaved.target, target)) return undefined;
+    if (maybeSaved !== undefined && isSameTarget(maybeSaved.target, target)) return undefined;
     return targetMessage() ?? "This spread is view only.";
   }
 
@@ -314,7 +314,7 @@ export function createEditorSession(
     if (!active() || maybeConnection === undefined) return false;
     setTargetPending(true);
     const maybeOwner = maybeOtherOwner();
-    if (target === null || (maybeOwner !== undefined && !sameTarget(maybeOwner.target, target))) setOtherOwner(undefined);
+    if (target === null || (maybeOwner !== undefined && !isSameTarget(maybeOwner.target, target))) setOtherOwner(undefined);
     const maybePreviousTarget = maybeLastTarget;
     maybeLastTarget = target;
     try {
@@ -331,8 +331,8 @@ export function createEditorSession(
           revision = released.revision;
         }
         publishGrant(null, observedAt);
-      } else if (state.grant === null || !sameTarget(state.grant.target, target)) {
-        if (!explicit && maybePreviousTarget !== undefined && maybePreviousTarget !== null && sameTarget(maybePreviousTarget, target)) {
+      } else if (state.grant === null || !isSameTarget(state.grant.target, target)) {
+        if (!explicit && maybePreviousTarget !== undefined && maybePreviousTarget !== null && isSameTarget(maybePreviousTarget, target)) {
           setTargetMessage(maybePreviousMessage ?? "View only.");
           return false;
         }
@@ -364,14 +364,14 @@ export function createEditorSession(
     return transition;
   }
 
-  async function heartbeat() {
+  async function renewEditingLeases() {
     const maybeConnection = connection();
     if (maybeConnection === undefined || maybeConnection === maybeHeartbeatConnection || targetPending()) return;
     maybeHeartbeatConnection = maybeConnection;
     const maybeSaved = grant();
     let renewingTarget = false;
     try {
-      headers();
+      requireAuthorityHeaders();
       const observedAt = Date.now();
       const session = await transport.heartbeat(maybeConnection);
       if (!active() || maybeConnection !== connection()) return;
@@ -414,7 +414,7 @@ export function createEditorSession(
       });
   };
   const timer = window.setInterval(() => {
-    void heartbeat();
+    void renewEditingLeases();
   }, 10_000);
   function scheduleExpiry() {
     clearTimeout(maybeExpiry);
@@ -464,10 +464,10 @@ export function createEditorSession(
     ownershipRevision,
     owner: (target: EditingTarget) => {
       const maybeOwner = maybeOtherOwner();
-      return maybeOwner !== undefined && sameTarget(maybeOwner.target, target) ? maybeOwner.alias : undefined;
+      return maybeOwner !== undefined && isSameTarget(maybeOwner.target, target) ? maybeOwner.alias : undefined;
     },
-    headers,
-    targetReason,
+    headers: requireAuthorityHeaders,
+    targetReason: explainTargetBlock,
     rename,
     reconnect,
     select,
@@ -492,7 +492,7 @@ export type WorkspaceEditingSession = Pick<
   | "rename"
 >;
 
-export function sameTarget(left: EditingTarget, right: EditingTarget): boolean {
+export function isSameTarget(left: EditingTarget, right: EditingTarget): boolean {
   return left.kind === right.kind && left.id === right.id;
 }
 

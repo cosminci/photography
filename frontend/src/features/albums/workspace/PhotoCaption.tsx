@@ -62,7 +62,7 @@ export type CaptionEditing = ReturnType<typeof createCaptionEditing>;
 export function PhotoCaption(props: {
   photo: Pick<Photo, "id" | "filename" | "caption">;
   corner: CaptionCorner;
-  reader: boolean;
+  isReadOnly: boolean;
   unavailable: string | undefined;
   ownershipUnavailable?: string | undefined;
   editing: CaptionEditing;
@@ -77,7 +77,7 @@ export function PhotoCaption(props: {
   const save = captionEditing.getPhotoSave(photoId);
   const text = createMemo(() => props.photo.caption ?? "");
   const editing = createMemo(() => save.draft() !== undefined);
-  const editable = createMemo(() => !props.reader);
+  const editable = createMemo(() => !props.isReadOnly);
   const reason = createMemo(
     () =>
       props.ownershipUnavailable ??
@@ -90,7 +90,7 @@ export function PhotoCaption(props: {
   onMount(() => {
     const retained = save.draft();
     if (retained !== undefined) renderDraft(retained.value);
-    window.addEventListener("pointermove", pointerMoved);
+    window.addEventListener("pointermove", commitWhenPointerLeaves);
   });
   createEffect(() => {
     if (captionEditing.focus.requested() === photoId) {
@@ -99,7 +99,7 @@ export function PhotoCaption(props: {
     }
   });
   onCleanup(() => {
-    window.removeEventListener("pointermove", pointerMoved);
+    window.removeEventListener("pointermove", commitWhenPointerLeaves);
     if (editing() && document.activeElement === label) captionEditing.focus.request(photoId);
   });
   function readText() {
@@ -120,7 +120,7 @@ export function PhotoCaption(props: {
   function renderDraft(value: string) {
     label.textContent = value === "" || value.endsWith("\n") ? `${value}\n` : value;
   }
-  function pointerMoved(event: PointerEvent) {
+  function commitWhenPointerLeaves(event: PointerEvent) {
     if (!editable() || !editing()) return;
     const box = label.getBoundingClientRect();
     if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) commit();

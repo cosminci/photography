@@ -38,5 +38,5 @@ export function createContentCompensation<T>(operations: {
     return { kind: "conflict", message: "Saved content differs from both known compensation outcomes." };
   }
 
-  return { label: operations.label, apply, reconcile };
+  return { actionLabel: operations.label, applyHistoryStep: apply, reconcile };
 }

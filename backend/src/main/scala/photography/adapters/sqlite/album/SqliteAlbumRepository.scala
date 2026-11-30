@@ -47,10 +47,10 @@ object SqliteAlbumRepository:
     private val selectMetadata =
       fr"""SELECT id, year, title, synopsis, CASE WHEN typeof(authors) = 'integer' THEN authors ELSE 0 END, created_at_ms FROM album"""
 
-    override def metadata(album: AlbumId): F[MetadataResult] =
+    override def readMetadata(album: AlbumId): F[MetadataResult] =
       execute(load(album.value).map(_.fold[MetadataResult](MetadataResult.NotFound)(MetadataResult.Found(_))), MetadataResult.Failed(_))
 
-    override def chapters(album: AlbumId): F[ChaptersResult] =
+    override def readChapters(album: AlbumId): F[ChaptersResult] =
       val query = hasAlbum(album).flatMap:
         case false => (ChaptersResult.AlbumNotFound: ChaptersResult).pure[ConnectionIO]
         case true  => loadChapterMetadata(album.value).map[ChaptersResult](ChaptersResult.Found(_))

@@ -4,8 +4,8 @@ import { createBookHistory, type HistoryAction, type HistoryOutcome } from "../.
 
 function buildAction(label: string): HistoryAction {
   return {
-    label,
-    apply: vi.fn().mockResolvedValue({ kind: "saved" }),
+    actionLabel: label,
+    applyHistoryStep: vi.fn().mockResolvedValue({ kind: "saved" }),
     reconcile: vi.fn().mockResolvedValue({ kind: "saved" }),
   };
 }
@@ -17,7 +17,7 @@ describe("chronological book history", () => {
     history.record(older);
     history.block("A new spread appeared without a confirmed identity. Review the saved book.");
     await history.traverse("undo");
-    expect(older.apply).not.toHaveBeenCalled();
+    expect(older.applyHistoryStep).not.toHaveBeenCalled();
     expect(history.record(buildAction("Another edit"))).toBe(false);
     expect(history.conflict()).toBe(true);
     history.reset();
@@ -35,10 +35,10 @@ describe("chronological book history", () => {
     await history.traverse("redo");
     await history.traverse("redo");
 
-    expect(lens.apply).toHaveBeenNthCalledWith(1, "undo");
-    expect(caption.apply).toHaveBeenNthCalledWith(1, "undo");
-    expect(caption.apply).toHaveBeenNthCalledWith(2, "redo");
-    expect(lens.apply).toHaveBeenNthCalledWith(2, "redo");
+    expect(lens.applyHistoryStep).toHaveBeenNthCalledWith(1, "undo");
+    expect(caption.applyHistoryStep).toHaveBeenNthCalledWith(1, "undo");
+    expect(caption.applyHistoryStep).toHaveBeenNthCalledWith(2, "redo");
+    expect(lens.applyHistoryStep).toHaveBeenNthCalledWith(2, "redo");
     expect(history.nextUndo()).toBe(lens);
     expect(history.nextRedo()).toBeUndefined();
   });
@@ -55,7 +55,7 @@ describe("chronological book history", () => {
     for (const action of actions) history.record(action);
     for (let index = 0; index < retained; index++) await history.traverse("undo");
 
-    expect(actions[0]?.apply).not.toHaveBeenCalled();
+    expect(actions[0]?.applyHistoryStep).not.toHaveBeenCalled();
     expect(history.nextUndo()).toBeUndefined();
     expect(history.nextRedo()).toBe(actions[1]);
     for (let index = 0; index < retained; index++) await history.traverse("redo");
@@ -70,7 +70,7 @@ describe("chronological book history", () => {
     const history = createRoot(() => createBookHistory());
     const caption = buildAction("Edit caption");
     const lens = buildAction("Change chapter gear");
-    vi.mocked(lens.apply).mockResolvedValue({ kind, message: "The saved gear changed." });
+    vi.mocked(lens.applyHistoryStep).mockResolvedValue({ kind, message: "The saved gear changed." });
     history.record(caption);
     history.record(lens);
 
@@ -80,15 +80,15 @@ describe("chronological book history", () => {
     expect(history.nextUndo()).toBe(lens);
     expect(history.nextRedo()).toBeUndefined();
     expect(history.message()).toBe("The saved gear changed.");
-    expect(caption.apply).not.toHaveBeenCalled();
-    expect(lens.apply).toHaveBeenCalledTimes(kind === "conflict" ? 1 : 2);
+    expect(caption.applyHistoryStep).not.toHaveBeenCalled();
+    expect(lens.applyHistoryStep).toHaveBeenCalledTimes(kind === "conflict" ? 1 : 2);
   });
 
   it("should preserve the pending top action and refuse concurrent traversal and recording", async () => {
     const history = createRoot(() => createBookHistory());
     const action = buildAction("Remove photo");
     let finish!: (outcome: HistoryOutcome) => void;
-    vi.mocked(action.apply).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    vi.mocked(action.applyHistoryStep).mockReturnValue(new Promise((resolve) => (finish = resolve)));
     history.record(action);
 
     const saving = history.traverse("undo");
@@ -97,7 +97,7 @@ describe("chronological book history", () => {
     expect(history.pending()).toBe(true);
     expect(history.nextUndo()).toBe(action);
     expect(history.record(buildAction("Overlapping edit"))).toBe(false);
-    expect(action.apply).toHaveBeenCalledOnce();
+    expect(action.applyHistoryStep).toHaveBeenCalledOnce();
     finish({ kind: "saved" });
     await saving;
     expect(history.pending()).toBe(false);
@@ -107,18 +107,18 @@ describe("chronological book history", () => {
   it.each(["saved", "unchanged", "conflict"] as const)("should reconcile uncertain %s outcomes without replaying the write", async (kind) => {
     const history = createRoot(() => createBookHistory());
     const action = buildAction("Delete spread");
-    vi.mocked(action.apply).mockRejectedValue(new Error("Lost acknowledgement"));
+    vi.mocked(action.applyHistoryStep).mockRejectedValue(new Error("Lost acknowledgement"));
     vi.mocked(action.reconcile).mockResolvedValue(kind === "conflict" ? { kind, message: "Saved state differs from both outcomes." } : { kind });
     history.record(action);
 
     await history.traverse("undo");
     await history.traverse("undo");
     expect(history.uncertain()).toBe(true);
-    expect(action.apply).toHaveBeenCalledOnce();
+    expect(action.applyHistoryStep).toHaveBeenCalledOnce();
     await history.reconcile();
 
     expect(action.reconcile).toHaveBeenCalledWith("undo");
-    expect(action.apply).toHaveBeenCalledOnce();
+    expect(action.applyHistoryStep).toHaveBeenCalledOnce();
     expect(history.uncertain()).toBe(false);
     expect(history.nextRedo()).toBe(kind === "saved" ? action : undefined);
     expect(history.nextUndo()).toBe(kind === "saved" ? undefined : action);
@@ -128,7 +128,7 @@ describe("chronological book history", () => {
   it("should retain uncertainty after a failed recovery read and allow an explicit read retry", async () => {
     const history = createRoot(() => createBookHistory());
     const action = buildAction("Move photo");
-    vi.mocked(action.apply).mockResolvedValue({ kind: "uncertain", message: "Read saved photos." });
+    vi.mocked(action.applyHistoryStep).mockResolvedValue({ kind: "uncertain", message: "Read saved photos." });
     vi.mocked(action.reconcile).mockRejectedValueOnce(new Error("Offline"));
     history.record(action);
 
@@ -139,7 +139,7 @@ describe("chronological book history", () => {
     expect(history.message()).toMatch(/could not be read/);
     await history.reconcile();
     expect(history.nextRedo()).toBe(action);
-    expect(action.apply).toHaveBeenCalledOnce();
+    expect(action.applyHistoryStep).toHaveBeenCalledOnce();
   });
 
   it.each((["apply", "reconcile"] as const).flatMap((operation) => (["saved", "failed"] as const).map((outcome) => ({ operation, outcome }))))(
@@ -153,9 +153,9 @@ describe("chronological book history", () => {
         finish = resolve;
         fail = reject;
       });
-      if (operation === "apply") vi.mocked(action.apply).mockReturnValue(pending);
+      if (operation === "apply") vi.mocked(action.applyHistoryStep).mockReturnValue(pending);
       else {
-        vi.mocked(action.apply).mockResolvedValue({ kind: "uncertain", message: "Read saved state." });
+        vi.mocked(action.applyHistoryStep).mockResolvedValue({ kind: "uncertain", message: "Read saved state." });
         vi.mocked(action.reconcile).mockReturnValue(pending);
       }
       history.record(action);
@@ -179,13 +179,13 @@ describe("chronological book history", () => {
   it("should preserve redo while a blocked inverse is retried and reset explicitly after conflict", async () => {
     const history = createRoot(() => createBookHistory());
     const action = buildAction("Edit synopsis");
-    vi.mocked(action.apply).mockResolvedValueOnce({ kind: "unchanged" });
+    vi.mocked(action.applyHistoryStep).mockResolvedValueOnce({ kind: "unchanged" });
     history.record(action);
 
     await history.traverse("undo");
     expect(history.nextUndo()).toBe(action);
     await history.traverse("undo");
-    vi.mocked(action.apply).mockResolvedValue({ kind: "conflict", message: "Synopsis changed." });
+    vi.mocked(action.applyHistoryStep).mockResolvedValue({ kind: "conflict", message: "Synopsis changed." });
     await history.traverse("redo");
 
     expect(history.nextRedo()).toBe(action);
@@ -209,7 +209,7 @@ describe("chronological book history", () => {
   it("should retain partially saved compensation and allow only an explicit retry of that direction", async () => {
     const history = createRoot(() => createBookHistory());
     const action = buildAction("Remove photo");
-    vi.mocked(action.apply).mockResolvedValueOnce({ kind: "blocked", message: "Framing was not saved.", partial: true });
+    vi.mocked(action.applyHistoryStep).mockResolvedValueOnce({ kind: "blocked", message: "Framing was not saved.", partial: true });
     history.record(action);
 
     await history.traverse("undo");
@@ -217,9 +217,9 @@ describe("chronological book history", () => {
     expect(history.unavailable()).toBe(true);
     expect(history.record(buildAction("Another edit"))).toBe(false);
     await history.traverse("redo");
-    expect(action.apply).toHaveBeenCalledOnce();
+    expect(action.applyHistoryStep).toHaveBeenCalledOnce();
     await history.traverse("undo");
-    expect(action.apply).toHaveBeenCalledTimes(2);
+    expect(action.applyHistoryStep).toHaveBeenCalledTimes(2);
     expect(history.nextRedo()).toBe(action);
     expect(history.unavailable()).toBe(false);
   });

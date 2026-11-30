@@ -16,10 +16,10 @@ describe("content compensating commands", () => {
       equal: (left, right) => left === right,
       prepare,
     });
-    expect(await action.apply("undo")).toEqual({ kind: "blocked", message: "Reconnect first." });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "Reconnect first." });
     expect(read).not.toHaveBeenCalled();
     prepare.mockResolvedValue(undefined);
-    expect(await action.apply("undo")).toEqual({ kind: "blocked", message: "Content is invalid." });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "Content is invalid." });
     expect(await action.reconcile("undo")).toEqual({ kind: "unchanged" });
     read.mockResolvedValue("Unexpected");
     expect(await action.reconcile("undo")).toMatchObject({ kind: "conflict" });
@@ -36,7 +36,7 @@ describe("content compensating commands", () => {
       equal: (left, right) => left === right,
       prepare,
     });
-    expect(await action.apply("undo")).toEqual({ kind: "blocked", message: "Editing access was lost." });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "Editing access was lost." });
     expect(write).not.toHaveBeenCalled();
   });
   it("should reverse and reapply only the saved content after checking current content", async () => {
@@ -52,9 +52,9 @@ describe("content compensating commands", () => {
       prepare: () => Promise.resolve(undefined),
     });
 
-    expect(await action.apply("undo")).toEqual({ kind: "saved" });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(write).toHaveBeenCalledExactlyOnceWith("Before");
-    expect(await action.apply("redo")).toEqual({ kind: "saved" });
+    expect(await action.applyHistoryStep("redo")).toEqual({ kind: "saved" });
     expect(write.mock.calls).toEqual([["Before"], ["After"]]);
   });
 
@@ -71,9 +71,9 @@ describe("content compensating commands", () => {
       prepare: () => Promise.resolve(undefined),
     });
 
-    expect(await action.apply("undo")).toMatchObject({ kind: "uncertain" });
+    expect(await action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
     expect(await action.reconcile("undo")).toEqual({ kind: "saved" });
-    expect(await action.apply("redo")).toMatchObject({ kind: "conflict" });
+    expect(await action.applyHistoryStep("redo")).toMatchObject({ kind: "conflict" });
     expect(write).toHaveBeenCalledOnce();
   });
 });

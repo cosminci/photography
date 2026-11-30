@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertReleaseVersion, releaseVersion } from "../src/version";
+import { assertReleaseVersion, formatReleaseVersion } from "../src/version";
 
 describe("release version", () => {
   it.each([
@@ -7,7 +7,7 @@ describe("release version", () => {
     ["2024-02-29T23:59:59Z", "2024.2.29-T235959"],
     ["2026-01-01T00:00:00Z", "2026.1.1-T000000"],
   ])("should use an unpadded UTC date and padded time for %s", (instant, expected) => {
-    expect(releaseVersion(new Date(instant))).toBe(expected);
+    expect(formatReleaseVersion(new Date(instant))).toBe(expected);
     expect(() => {
       assertReleaseVersion(expected);
     }).not.toThrow();

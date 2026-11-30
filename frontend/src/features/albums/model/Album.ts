@@ -31,7 +31,7 @@ export interface AlbumPage {
 }
 
 export interface AlbumClient extends PlacementClient, GearClient, BookExportClient {
-  readonly photo: (id: string) => Promise<Photo>;
+  readonly readPhoto: (id: string) => Promise<Photo>;
   readonly list: (page: number) => Promise<AlbumPage>;
   readonly create: (year: number) => Promise<AlbumSummary>;
   readonly rename: (id: string, title: string) => Promise<AlbumSummary>;
@@ -40,15 +40,15 @@ export interface AlbumClient extends PlacementClient, GearClient, BookExportClie
   readonly saveAuthors: (id: string, authors: readonly Author[]) => Promise<Album>;
   readonly saveDescription: (id: string, chapterId: string, text: string) => Promise<void>;
   readonly saveCaption: (chapterId: string, photoId: string, text: string) => Promise<void>;
-  readonly chapters: (id: string, signal: AbortSignal) => Promise<readonly Chapter[]>;
-  readonly composition: (id: string, signal: AbortSignal) => Promise<readonly SpreadMembership[]>;
-  readonly countries: (signal: AbortSignal) => Promise<readonly Country[]>;
-  readonly photoSource: (signal: AbortSignal) => Promise<string>;
-  readonly chapterPhotos: (id: string, signal: AbortSignal) => Promise<PhotoInventory>;
+  readonly readChapters: (id: string, signal: AbortSignal) => Promise<readonly Chapter[]>;
+  readonly readComposition: (id: string, signal: AbortSignal) => Promise<readonly SpreadMembership[]>;
+  readonly readCountries: (signal: AbortSignal) => Promise<readonly Country[]>;
+  readonly readPhotoSource: (signal: AbortSignal) => Promise<string>;
+  readonly readChapterPhotos: (id: string, signal: AbortSignal) => Promise<PhotoInventory>;
   readonly refreshPhotos: (id: string) => Promise<"queued" | "coalesced">;
   readonly createChapter: (id: string, details: ChapterDetails) => Promise<ChapterSave>;
   readonly updateChapter: (id: string, chapterId: string, details: ChapterDetails) => Promise<ChapterSave>;
-  readonly templates: (context: SpreadContext) => Promise<readonly SpreadTemplate[]>;
+  readonly readTemplates: (context: SpreadContext) => Promise<readonly SpreadTemplate[]>;
   readonly addSpread: (id: string, chapterId: string, afterSpreadId: string) => Promise<string>;
   readonly replaceChapterComposition: (
     id: string,

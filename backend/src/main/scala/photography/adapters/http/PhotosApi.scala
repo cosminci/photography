@@ -33,11 +33,11 @@ object PhotosApi:
         saveCaption(ChapterId(chapter), PhotoId(photo), request)
       case PUT -> Root / "api" / "chapters" / CanonicalId(_) / "photos" / _ / "caption" =>
         Route.public(NotFound(body = Map("code" -> "photo_not_found")))
-      case request if invalidChapter(request) =>
+      case request if hasInvalidChapter(request) =>
         Route.public(NotFound(body = Map("code" -> "chapter_not_found")))
     }
 
-    private def invalidChapter(request: Request[F]) = request.pathInfo.segments.toList match
+    private def hasInvalidChapter(request: Request[F]) = request.pathInfo.segments.toList match
       case api :: chapters :: chapter :: photos :: _ =>
         api.decoded() === "api" && chapters.decoded() === "chapters" && photos.decoded() === "photos" &&
         CanonicalId.unapply(chapter.decoded()).isEmpty
@@ -75,7 +75,7 @@ object PhotosApi:
       Json.obj(
         "photos"         -> Json.arr(inventory.photos.map(encodePhoto)*),
         "placedPhotoIds" -> Json.arr(inventory.placed.toVector.sortBy(_.value.toString).map(photo => Json.fromString(photo.value.toString))*),
-        "counts"         -> Json.obj("unplaced" -> Json.fromInt(inventory.countUnplaced), "total" -> Json.fromInt(inventory.total)),
+        "counts"         -> Json.obj("unplaced" -> Json.fromInt(inventory.unplacedCount), "total" -> Json.fromInt(inventory.total)),
         "processing"     -> encodeProcessing(snapshot)
       )
 

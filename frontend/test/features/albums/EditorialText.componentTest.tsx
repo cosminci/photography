@@ -34,7 +34,7 @@ describe("editorial text fitting", () => {
       },
     });
     const [text, change] = createSignal("  山\n\n ");
-    const view = render(() => <EditorialText title="Kyoto" text={text()} gear="Body w/ Lens" synopsis={false} textWidth={undefined} />);
+    const view = render(() => <EditorialText title="Kyoto" text={text()} gear="Body w/ Lens" isSynopsis={false} textWidth={undefined} />);
     const box = screen.getByRole("group", { name: "Chapter text" });
     box.style.padding = "0px";
     try {
@@ -60,7 +60,7 @@ describe("editorial text fitting", () => {
   });
   it("should retain synopsis content when ResizeObserver is unavailable and no space is measured", async () => {
     vi.stubGlobal("ResizeObserver", undefined);
-    const view = render(() => <EditorialText title="Album" text="Saved synopsis" gear={undefined} synopsis={true} textWidth={80} />);
+    const view = render(() => <EditorialText title="Album" text="Saved synopsis" gear={undefined} isSynopsis={true} textWidth={80} />);
     await screen.findByRole("group", { name: "Synopsis text" });
     expect(screen.getByText("Saved synopsis")).toBeInTheDocument();
     view.unmount();

@@ -30,13 +30,13 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
   private val encoded      = Vector(1.toByte).refineEither[ThumbnailBytesConstraint].fold[ThumbnailBytes](message => fail(message), identity)
   private val image        = EncodedThumbnail.from(encoded, ThumbnailDimensions(width = 60, height = 40), ThumbnailQuality.Standard)
     .fold(message => fail(message), identity)
-  private val thumbnail = Thumbnail(ThumbnailLocation(new UUID(0L, 3L)), version = "version", image.metadata)
-  private val stored    = thumbnail.copy(location = ThumbnailLocation(new UUID(0L, 9L)))
-  private val existing  = Photo(PhotoId(new UUID(0L, 4L)), chapter, original, metadata, thumbnail, maybeCaption = "Retained".some)
-  private val complete  = PhotoStorage.DiscoveryResult.Complete(Vector(original), unsupportedCount = 2)
-  private val absent    = PhotoStorage.DiscoveryResult.Complete(Vector.empty[OriginalPhotoLocation], unsupportedCount = 0)
-  private val read      = PhotoStorage.ReadResult.Read(content, metadata)
-  private val error     = new RuntimeException("boundary failed")
+  private val thumbnail      = Thumbnail(ThumbnailLocation(new UUID(0L, 3L)), version = "version", image.metadata)
+  private val stored         = thumbnail.copy(location = ThumbnailLocation(new UUID(0L, 9L)))
+  private val existing       = Photo(PhotoId(new UUID(0L, 4L)), chapter, original, metadata, thumbnail, maybeCaption = "Retained".some)
+  private val complete       = PhotoStorage.DiscoveryResult.Complete(Vector(original), unsupportedCount = 2)
+  private val absent         = PhotoStorage.DiscoveryResult.Complete(Vector.empty[OriginalPhotoLocation], unsupportedCount = 0)
+  private val storedOriginal = PhotoStorage.ReadResult.Read(content, metadata)
+  private val error          = new RuntimeException("boundary failed")
 
   test("should read the complete individual photo and distinguish missing, rejected and unavailable repository reads"):
     val cases = Vector(
@@ -393,7 +393,7 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
   private def buildManager(
       refs: Refs,
       discovery: IO[PhotoStorage.DiscoveryResult] = complete.pure[IO],
-      readResult: IO[PhotoStorage.ReadResult] = read.pure[IO],
+      readResult: IO[PhotoStorage.ReadResult] = storedOriginal.pure[IO],
       generation: IO[PhotoThumbnailGenerator.GenerationResult] = PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
       storage: IO[ThumbnailStorage.StoreResult] = ThumbnailStorage.StoreResult.Stored(stored).pure[IO],
       existingPhotos: Vector[Photo] = Vector(existing),

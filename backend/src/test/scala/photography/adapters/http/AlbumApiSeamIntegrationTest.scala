@@ -23,8 +23,8 @@ import java.time.Instant
 import java.util.UUID
 
 final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
-  private val id    = AlbumId(new UUID(0L, 1L))
-  private val start =
+  private val id         = AlbumId(new UUID(0L, 1L))
+  private val albumStart =
     val templateId      = SpreadTemplateId(new UUID(0L, 2L))
     val textSlot        = SpreadSlot.Text(TextSpreadSlotId(new UUID(0L, 4L)), SlotBox(x = 0.0, y = 0.0, width = 100.0, height = 100.0))
     val emptyPhotoSlots = Vector.empty[SpreadSlot.Photo]
@@ -34,7 +34,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val createdAt         = Instant.parse("2026-10-24T10:00:00.123Z")
     val emptyChapters     = Vector.empty[Chapter]
     val title: AlbumTitle = "Journey of the Shepherds 2026"
-    Album(id, year = 2026, title, synopsis = "A synopsis", authors = Author.all, createdAt, start, chapters = emptyChapters)
+    Album(id, year = 2026, title, synopsis = "A synopsis", authors = Author.all, createdAt, albumStart, chapters = emptyChapters)
   private val albumMetadata = AlbumRepository.Metadata(album.id, album.year, album.title, album.synopsis, album.authors, album.createdAt)
   private val metadata      = s"""{"id":"${id.value}","year":2026,"title":"Journey of the Shepherds 2026","createdAt":"2026-10-24T10:00:00.123Z"}"""
   private val albumPath     = s"/api/albums/${id.value}"
@@ -53,7 +53,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     test(s"should deliver ${result.productPrefix} synopsis with exact text ${Json.fromString(text).noSpaces}"):
       val refs     = Refs()
       val server   = buildAlbumApi(refs, synopsisResult = result.pure[IO])
-      val expected = json(metadata).deepMerge(Json.obj(
+      val expected = parseJson(metadata).deepMerge(Json.obj(
         "synopsis" -> Json.fromString(text),
         "authors"  -> Json.arr(
           Json.fromString("Cosmin"),
@@ -84,7 +84,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
       val refs        = Refs()
       val server      = buildAlbumApi(refs, authorsResult = result.pure[IO])
       val requestBody = Json.obj("authors" -> Json.arr(selected.reverse.map(encodeAuthor)*))
-      val expected    = json(metadata).deepMerge(Json.obj("synopsis" -> Json.fromString(album.synopsis), "authors" -> encodedAuthors))
+      val expected    = parseJson(metadata).deepMerge(Json.obj("synopsis" -> Json.fromString(album.synopsis), "authors" -> encodedAuthors))
 
       for
         response     <- send(server, Method.PUT, path = s"$albumPath/authors", body = requestBody.noSpaces)
@@ -169,7 +169,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     }
     val checkTargets = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A").traverse_ { target =>
       Vector("synopsis", "authors").traverse_ { resource =>
-        val expected = ApiResponse(Status.NotFound, jsonMediaType, json("""{"code":"album_not_found"}""").some)
+        val expected = ApiResponse(Status.NotFound, jsonMediaType, parseJson("""{"code":"album_not_found"}""").some)
         send(server, Method.PUT, path = s"/api/albums/$target/$resource", body = "{}").map(response => assertEquals(response, expected))
       }
     }
@@ -190,7 +190,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val savedMetadata                 = AlbumRepository.Metadata(album.id, album.year, album.title, savedSynopsis, selectedAuthors, album.createdAt)
     val server                        = buildAlbumApi(refs, metadataResult = AlbumRepository.MetadataResult.Found(savedMetadata))
     val encodedSynopsis               = Json.fromString(value = savedSynopsis).noSpaces
-    val expected                      = json(
+    val expected                      = parseJson(
       s"""{"id":"${id.value}","year":2026,"title":"Journey of the Shepherds 2026",
          "synopsis":$encodedSynopsis,"authors":["Mara"],"createdAt":"2026-10-24T10:00:00.123Z"}"""
     )
@@ -201,7 +201,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
       calls    <- refs.calls.get
     yield
       assertEquals(response.status, Status.Ok)
-      assertEquals(json(body), expected)
+      assertEquals(parseJson(body), expected)
       assertEquals(response.headers.get[`Cache-Control`], `Cache-Control`(CacheDirective.`no-store`).some)
       assertEquals(calls, Vector(s"metadata:${id.value}"))
 
@@ -214,7 +214,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
       invalid <- send(server, Method.GET, "/api/albums/1-1-1-1-1", body = "")
       calls   <- refs.calls.get
     yield
-      val expected = ApiResponse(Status.NotFound, jsonMediaType, json("""{"code":"album_not_found"}""").some)
+      val expected = ApiResponse(Status.NotFound, jsonMediaType, parseJson("""{"code":"album_not_found"}""").some)
       assertEquals(missing, expected)
       assertEquals(invalid, expected)
       assertEquals(calls, Vector(s"metadata:${id.value}"))
@@ -223,7 +223,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val server = buildAlbumApi(Refs(), metadataResult = AlbumRepository.MetadataResult.Failed(AlbumRepository.Failure.DatabaseFailure))
 
     send(server, Method.GET, albumPath, body = "").map: response =>
-      assertEquals(response, ApiResponse(Status.InternalServerError, jsonMediaType, json("""{"code":"service_failure"}""").some))
+      assertEquals(response, ApiResponse(Status.InternalServerError, jsonMediaType, parseJson("""{"code":"service_failure"}""").some))
 
   test("should list exact album metadata and forward default and explicit pages"):
     val refs         = Refs()
@@ -412,7 +412,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
       override def rename(albumId: AlbumId, title: AlbumTitle): IO[RenameResult] =
         refs.calls.update(_ :+ s"rename:${albumId.value}:$title").as(renameResult)
     val metadata = new AlbumRepository.MetadataRead[IO]:
-      override def metadata(album: AlbumId): IO[AlbumRepository.MetadataResult] =
+      override def readMetadata(album: AlbumId): IO[AlbumRepository.MetadataResult] =
         refs.calls.update(_ :+ s"metadata:${album.value}").as(metadataResult)
     val access = new EditingAccess[IO]:
       override def run[A](
@@ -444,7 +444,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     response.maybeBody.exists: body =>
       body.asObject.exists(_.keys.toSet === Set("message")) && body.hcursor.get[String]("message").toOption.exists(_.nonEmpty)
 
-  private def json(value: String)          = parse(value).fold(error => fail(error.message), identity)
+  private def parseJson(value: String)     = parse(value).fold(error => fail(error.message), identity)
   private def encodeAuthor(author: Author) = Json.fromString(value = author match
     case Author.Cosmin => "Cosmin"
     case Author.Mara   => "Mara"

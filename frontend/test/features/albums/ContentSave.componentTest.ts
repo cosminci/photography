@@ -318,9 +318,9 @@ describe("content save lifecycle", () => {
     for (const reject of [false, true]) {
       let resolve!: (value: string) => void;
       let fail!: (failure: Error) => void;
-      const pending = new Promise<string>((success, failure) => {
-        resolve = success;
-        fail = failure;
+      const pending = new Promise<string>((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        fail = rejectPromise;
       });
       const onSaved = vi.fn();
       const save = vi.fn().mockReturnValue(phase === "write" ? pending : Promise.resolve(undefined));

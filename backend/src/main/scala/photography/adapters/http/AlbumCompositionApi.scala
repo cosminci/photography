@@ -19,16 +19,16 @@ object AlbumCompositionApi:
       with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "albums" / CanonicalId(id) / "composition" => Route.public(read(AlbumId(id)))
-      case GET -> Root / "api" / "albums" / _ / "composition"               => Route.public(missing)
+      case GET -> Root / "api" / "albums" / _ / "composition"               => Route.public(respondAlbumNotFound)
     }
 
     private def read(id: AlbumId) =
-      composition.composition(id).flatMap:
+      composition.readComposition(id).flatMap:
         case AlbumCompositionRepository.CompositionResult.Found(values) => Ok(Json.obj("spreads" -> Json.arr(values.toList.map(encode)*)))
-        case AlbumCompositionRepository.CompositionResult.AlbumNotFound => missing
+        case AlbumCompositionRepository.CompositionResult.AlbumNotFound => respondAlbumNotFound
         case _: AlbumCompositionRepository.CompositionResult.Failed     => InternalServerError(Map("code" -> "service_failure"))
 
-    private def missing = NotFound(Map("code" -> "album_not_found"))
+    private def respondAlbumNotFound = NotFound(Map("code" -> "album_not_found"))
 
     private def encode(value: AlbumCompositionRepository.Member) =
       Json.obj(

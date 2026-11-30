@@ -60,7 +60,7 @@ object EditingAccess:
       sessions.authorizeConnection(connection).flatMap:
         case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
         case ConnectionAuthorizationResult.Authorized       =>
-          membership.opening(album, maybeChapter).flatMap:
+          membership.readOpening(album, maybeChapter).flatMap:
             case OpeningResult.Found(spread)   => admit(connection, EditingTarget.Spread(spread), maybeGrant)(write)
             case OpeningResult.AlbumNotFound   => Result.AlbumNotFound[A]().pure[F]
             case OpeningResult.ChapterNotFound => Result.ChapterNotFound[A]().pure[F]

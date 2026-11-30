@@ -155,7 +155,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       val seed       = sql"INSERT INTO album (id, year, title, synopsis, created_at_ms) VALUES ($album, 2026, 'Album', '', 0)".update.run >>
         sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
           VALUES ($chapter, $album, 'Trip', '', 0, 86400000, 0, '/photos')""".update.run
-      val select = Vector(first, second).traverse_ { body =>
+      val insertSelections = Vector(first, second).traverse_ { body =>
         sql"INSERT INTO chapter_camera (chapter_id, camera_id, use_kind) VALUES ($chapter, ${body.id.value}, 'interchangeable_lenses')".update.run >>
           sql"INSERT INTO chapter_camera_lens (chapter_id, camera_id, lens_id) VALUES ($chapter, ${body.id.value}, ${lens.id.value})".update.run.void
       }
@@ -163,7 +163,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         _          <- Vector(first, second, unused).traverse_(repository.createCamera)
         _          <- repository.createLens(lens)
-        _          <- (seed >> select).transact(xa)
+        _          <- (seed >> insertSelections).transact(xa)
         before     <- repository.readCatalog
         usedCamera <- repository.deleteCamera(first.id)
         usedLens   <- repository.deleteLens(lens.id)

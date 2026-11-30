@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { TemplateSelector, templateCategory } from "../../../src/features/albums/workspace/TemplateSelector";
+import { TemplateSelector, categorizeTemplate } from "../../../src/features/albums/workspace/TemplateSelector";
 import type { SpreadContext, SpreadTemplate } from "../../../src/features/albums/model/Workspace";
 import { SpreadThumbnail } from "../../../src/features/albums/workspace/ChapterOutline";
 
@@ -121,6 +121,6 @@ describe("TemplateSelector", () => {
       ...Array.from({ length: texts }, () => ({ kind: "text" as const, x: 0, y: 0, width: 10, height: 10 })),
     ];
 
-    expect(templateCategory({ slots })).toBe(expected);
+    expect(categorizeTemplate({ slots })).toBe(expected);
   });
 });

@@ -224,7 +224,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should hand committed source retirement to application execution before honoring request cancellation"):
-    Vector(false, true).traverse_ { cancelAtCommit =>
+    Vector(false, true).traverse_ { cancelsAtCommit =>
       val refs = Refs()
 
       (Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap { case (entered, release) =>
@@ -235,8 +235,8 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
         val visit                      = Period.Dates(chapter.period)
         val changedSource: PhotoSource = "/photos/changed"
         val handoff                    = entered.complete(()).void >> release.get
-        val update                     = if cancelAtCommit then handoff else IO.unit
-        val scheduling                 = (if cancelAtCommit then IO.unit else handoff).as(Scheduling.Queued)
+        val update                     = if cancelsAtCommit then handoff else IO.unit
+        val scheduling                 = (if cancelsAtCommit then IO.unit else handoff).as(Scheduling.Queued)
         val program                    =
           for
             manager      <- buildManager(refs, current = current, listed = photoListing, update = update, scheduling = scheduling)

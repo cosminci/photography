@@ -72,7 +72,7 @@ type ResourceOverrides = Partial<{ [Key in keyof ResourceClient]: Mock<ResourceC
 
 describe("live workspace application coordination", () => {
   it("should reject spread projections that disagree with saved chapter membership without publishing a partial workspace", async () => {
-    const client = buildClient({ composition: vi.fn().mockResolvedValue([{ id: "opening", chapter: "a" }]) });
+    const client = buildClient({ readComposition: vi.fn().mockResolvedValue([{ id: "opening", chapter: "a" }]) });
     const receive = vi.fn<(event: PhotoEvent) => void>();
     const { live, dispose } = createRoot((release) => ({
       live: createLiveWorkspace(() => album.id, client, buildEvents(receive, vi.fn())),
@@ -103,7 +103,7 @@ describe("live workspace application coordination", () => {
 
     expect(live.loading()).toBe(false);
     expect(live.workspace()).toBeUndefined();
-    expect(client.chapters).not.toHaveBeenCalled();
+    expect(client.readChapters).not.toHaveBeenCalled();
     receive({ kind: "subscribed" });
     await waitFor(() => {
       expect(live.workspace()).toEqual(workspace);
@@ -138,9 +138,9 @@ describe("live workspace application coordination", () => {
         expect(live.workspace()).toEqual(workspace);
       });
       if (stage === "spread") client.readPlacements.mockReturnValueOnce(spread.promise);
-      if (stage === "inventory") client.chapterPhotos.mockReturnValueOnce(photos.promise);
+      if (stage === "inventory") client.readChapterPhotos.mockReturnValueOnce(photos.promise);
       const spreadReads = client.readPlacements.mock.calls.length;
-      const inventoryReads = client.chapterPhotos.mock.calls.length;
+      const inventoryReads = client.readChapterPhotos.mock.calls.length;
       const refreshing = live.reload();
       await waitFor(() => {
         expect(client.open).toHaveBeenCalledTimes(2);
@@ -151,7 +151,7 @@ describe("live workspace application coordination", () => {
         });
       if (stage === "inventory")
         await waitFor(() => {
-          expect(client.chapterPhotos.mock.calls.length).toBeGreaterThan(inventoryReads);
+          expect(client.readChapterPhotos.mock.calls.length).toBeGreaterThan(inventoryReads);
         });
 
       live.publishAlbum(saved);
@@ -172,7 +172,7 @@ describe("live workspace application coordination", () => {
   it("should abort acquisition after disposal without publishing late spread and inventory results", async () => {
     const photos = pendingRead<PhotoInventory>();
     const receive = vi.fn<(event: PhotoEvent) => void>();
-    const client = buildClient({ chapterPhotos: vi.fn().mockReturnValue(photos.promise) });
+    const client = buildClient({ readChapterPhotos: vi.fn().mockReturnValue(photos.promise) });
     const close = vi.fn();
     const { live, dispose } = createRoot((release) => ({
       live: createLiveWorkspace(() => album.id, client, buildEvents(receive, close)),
@@ -180,7 +180,7 @@ describe("live workspace application coordination", () => {
     }));
     receive({ kind: "subscribed" });
     await waitFor(() => {
-      expect(client.chapterPhotos).toHaveBeenCalledTimes(2);
+      expect(client.readChapterPhotos).toHaveBeenCalledTimes(2);
     });
 
     dispose();
@@ -189,29 +189,29 @@ describe("live workspace application coordination", () => {
 
     expect(live.workspace()).toBeUndefined();
     expect(live.liveStatus()).toBe("catching-up");
-    expect(client.chapterPhotos.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(client.readChapterPhotos.mock.calls[0]?.[1].aborted).toBe(true);
     expect(close).toHaveBeenCalledOnce();
   });
 
   it("should wait for subscription and independently timed resources before publishing a coherent workspace", async () => {
     const metadata = pendingRead<typeof album>();
     const chapters = pendingRead<Workspace["chapters"]>();
-    const composition = pendingRead<Awaited<ReturnType<AlbumClient["composition"]>>>();
+    const composition = pendingRead<Awaited<ReturnType<AlbumClient["readComposition"]>>>();
     const photos = pendingRead<PhotoInventory>();
     const receive = vi.fn<(event: PhotoEvent) => void>();
     const close = vi.fn();
     const client = buildClient({
       open: vi.fn().mockReturnValue(metadata.promise),
-      chapters: vi.fn().mockReturnValue(chapters.promise),
-      composition: vi.fn().mockReturnValue(composition.promise),
-      chapterPhotos: vi.fn().mockReturnValueOnce(photos.promise).mockResolvedValue(inventory),
+      readChapters: vi.fn().mockReturnValue(chapters.promise),
+      readComposition: vi.fn().mockReturnValue(composition.promise),
+      readChapterPhotos: vi.fn().mockReturnValueOnce(photos.promise).mockResolvedValue(inventory),
     });
     const { live, dispose } = createRoot((release) => ({
       live: createLiveWorkspace(() => album.id, client, buildEvents(receive, close)),
       dispose: release,
     }));
 
-    expect(client.chapters).not.toHaveBeenCalled();
+    expect(client.readChapters).not.toHaveBeenCalled();
     receive({ kind: "subscribed" });
     metadata.resolve(album);
     composition.resolve(workspace.spreads.map(({ id, chapter }) => ({ id, chapter })));
@@ -219,7 +219,7 @@ describe("live workspace application coordination", () => {
     expect(client.readPlacements).not.toHaveBeenCalled();
     chapters.resolve(workspace.chapters);
     await waitFor(() => {
-      expect(client.chapterPhotos).toHaveBeenCalledTimes(2);
+      expect(client.readChapterPhotos).toHaveBeenCalledTimes(2);
     });
     receive({ kind: "inventory-changed", chapterId: "b" });
     expect(live.workspace()).toBeUndefined();
@@ -232,7 +232,7 @@ describe("live workspace application coordination", () => {
     expect(client.open).toHaveBeenCalledOnce();
     expect(client.readPlacements).toHaveBeenCalledTimes(3);
     await waitFor(() => {
-      expect(client.chapterPhotos).toHaveBeenCalledTimes(3);
+      expect(client.readChapterPhotos).toHaveBeenCalledTimes(3);
     });
     dispose();
     expect(close).toHaveBeenCalledOnce();
@@ -242,7 +242,7 @@ describe("live workspace application coordination", () => {
     const freshChapters = pendingRead<Workspace["chapters"]>();
     const receive = vi.fn<(event: PhotoEvent) => void>();
     const client = buildClient({
-      chapters: vi.fn().mockResolvedValueOnce(workspace.chapters.slice(0, 1)).mockReturnValueOnce(freshChapters.promise),
+      readChapters: vi.fn().mockResolvedValueOnce(workspace.chapters.slice(0, 1)).mockReturnValueOnce(freshChapters.promise),
     });
     const { live, dispose } = createRoot((release) => ({
       live: createLiveWorkspace(() => album.id, client, buildEvents(receive, vi.fn())),
@@ -251,7 +251,7 @@ describe("live workspace application coordination", () => {
 
     receive({ kind: "subscribed" });
     await waitFor(() => {
-      expect(client.chapters).toHaveBeenCalledTimes(2);
+      expect(client.readChapters).toHaveBeenCalledTimes(2);
     });
     expect(live.workspace()).toBeUndefined();
     expect(live.liveStatus()).toBe("catching-up");
@@ -270,7 +270,7 @@ describe("live workspace application coordination", () => {
     const members = workspace.spreads.map(({ id, chapter }) => ({ id, chapter }));
     const beforeDeletion = [...members.slice(0, 2), { id: "deleted-photo", chapter: "a" }, ...members.slice(2)];
     const client = buildClient({
-      composition: vi.fn().mockResolvedValueOnce(beforeDeletion).mockResolvedValue(members),
+      readComposition: vi.fn().mockResolvedValueOnce(beforeDeletion).mockResolvedValue(members),
       readPlacements: buildClient()
         .readPlacements.mockResolvedValueOnce(readSavedSpread("opening"))
         .mockResolvedValueOnce(readSavedSpread("a-opening"))
@@ -287,7 +287,7 @@ describe("live workspace application coordination", () => {
       expect(live.workspace()).toEqual(workspace);
     });
 
-    expect(client.composition).toHaveBeenCalledTimes(2);
+    expect(client.readComposition).toHaveBeenCalledTimes(2);
     expect(client.readPlacements).toHaveBeenNthCalledWith(3, album.id, { kind: "spread", id: "deleted-photo" }, expect.any(AbortSignal));
     expect(live.error()).toBeUndefined();
     expect(live.liveStatus()).toBe("live");
@@ -299,12 +299,12 @@ describe("live workspace application coordination", () => {
     const remainingChapters = workspace.chapters.filter((chapter) => chapter.id === "b");
     const remainingSpreads = workspace.spreads.filter((spread) => spread.chapter === null || spread.chapter === "b");
     const client = buildClient({
-      chapters: vi.fn().mockResolvedValueOnce(workspace.chapters).mockResolvedValue(remainingChapters),
-      composition: vi
+      readChapters: vi.fn().mockResolvedValueOnce(workspace.chapters).mockResolvedValue(remainingChapters),
+      readComposition: vi
         .fn()
         .mockResolvedValueOnce(workspace.spreads.map(({ id, chapter }) => ({ id, chapter })))
         .mockResolvedValue(remainingSpreads.map(({ id, chapter }) => ({ id, chapter }))),
-      chapterPhotos: vi.fn().mockRejectedValueOnce(new AlbumRequestError(404, "Chapter not found")).mockResolvedValue(inventory),
+      readChapterPhotos: vi.fn().mockRejectedValueOnce(new AlbumRequestError(404, "Chapter not found")).mockResolvedValue(inventory),
     });
     const { live, dispose } = createRoot((release) => ({
       live: createLiveWorkspace(() => album.id, client, buildEvents(receive, vi.fn())),
@@ -319,7 +319,7 @@ describe("live workspace application coordination", () => {
     expect(live.workspace()?.spreads).toEqual(remainingSpreads);
     expect(live.workspace()?.photoInventories).toEqual({ b: inventory });
     expect(live.error()).toBeUndefined();
-    expect(client.chapters).toHaveBeenCalledTimes(2);
+    expect(client.readChapters).toHaveBeenCalledTimes(2);
     dispose();
   });
 
@@ -338,7 +338,7 @@ describe("live workspace application coordination", () => {
     });
 
     expect(live.workspace()).toBeUndefined();
-    expect(client.chapters).toHaveBeenCalledOnce();
+    expect(client.readChapters).toHaveBeenCalledOnce();
     dispose();
   });
 
@@ -354,14 +354,14 @@ describe("live workspace application coordination", () => {
       expect(live.workspace()).toEqual(workspace);
     });
     const invalid = [...workspace.chapters].reverse();
-    client.chapters.mockResolvedValue(invalid);
+    client.readChapters.mockResolvedValue(invalid);
 
     receive({ kind: "subscribed" });
     await waitFor(() => {
       expect(live.error()).toEqual(new Error("Home must be the final chapter"));
     });
 
-    expect(client.chapters).toHaveBeenCalledTimes(4);
+    expect(client.readChapters).toHaveBeenCalledTimes(4);
     expect(live.workspace()).toEqual(workspace);
     expect(live.liveStatus()).toBe("catching-up");
     expect(live.loading()).toBe(false);
@@ -380,7 +380,7 @@ describe("live workspace application coordination", () => {
     };
     const saved = { ...workspace, spreads: [...workspace.spreads.slice(0, 2), photos, ...workspace.spreads.slice(2)] };
     const client = buildClient({
-      composition: vi.fn().mockResolvedValue(saved.spreads.map(({ id, chapter }) => ({ id, chapter }))),
+      readComposition: vi.fn().mockResolvedValue(saved.spreads.map(({ id, chapter }) => ({ id, chapter }))),
       readPlacements: repeatingSpreads(saved.spreads.map(snapshotSpread)),
     });
     const receive = vi.fn<(event: PhotoEvent) => void>();
@@ -406,29 +406,29 @@ describe("live workspace application coordination", () => {
     const cases: readonly { name: string; overrides: ResourceOverrides; message: string; spreadReads?: readonly string[] }[] = [
       {
         name: "duplicate chapters",
-        overrides: { chapters: vi.fn().mockResolvedValue([...workspace.chapters, workspace.chapters[0]]) },
+        overrides: { readChapters: vi.fn().mockResolvedValue([...workspace.chapters, workspace.chapters[0]]) },
         message: "Duplicate chapter identities",
       },
       {
         name: "duplicate spreads",
         overrides: {
-          composition: vi.fn().mockResolvedValue([
+          readComposition: vi.fn().mockResolvedValue([
             { id: "opening", chapter: null },
             { id: "opening", chapter: null },
           ]),
         },
         message: "Duplicate spread identities",
       },
-      { name: "missing opening", overrides: { composition: vi.fn().mockResolvedValue([]) }, message: "Incomplete chapter composition" },
+      { name: "missing opening", overrides: { readComposition: vi.fn().mockResolvedValue([]) }, message: "Incomplete chapter composition" },
       {
         name: "missing chapter blocks",
-        overrides: { composition: vi.fn().mockResolvedValue([{ id: "opening", chapter: null }]) },
+        overrides: { readComposition: vi.fn().mockResolvedValue([{ id: "opening", chapter: null }]) },
         message: "Incomplete chapter composition",
       },
       {
         name: "missing Synopsis",
         overrides: {
-          composition: vi.fn().mockResolvedValue([
+          readComposition: vi.fn().mockResolvedValue([
             { id: "a-opening", chapter: "a" },
             { id: "b-opening", chapter: "b" },
           ]),
@@ -438,7 +438,7 @@ describe("live workspace application coordination", () => {
       {
         name: "changed chapter order",
         overrides: {
-          composition: vi.fn().mockResolvedValue([
+          readComposition: vi.fn().mockResolvedValue([
             { id: "opening", chapter: null },
             { id: "b-opening", chapter: "b" },
             { id: "a-opening", chapter: "a" },
@@ -449,7 +449,7 @@ describe("live workspace application coordination", () => {
       {
         name: "photo spread without its chapter opening",
         overrides: {
-          composition: vi.fn().mockResolvedValue([
+          readComposition: vi.fn().mockResolvedValue([
             { id: "opening", chapter: null },
             { id: "photo", chapter: "a" },
           ]),
@@ -461,7 +461,7 @@ describe("live workspace application coordination", () => {
       {
         name: "photo spread in another chapter block",
         overrides: {
-          composition: vi.fn().mockResolvedValue([
+          readComposition: vi.fn().mockResolvedValue([
             { id: "opening", chapter: null },
             { id: "a-opening", chapter: "a" },
             { id: "photo", chapter: "b" },
@@ -478,13 +478,13 @@ describe("live workspace application coordination", () => {
       },
       {
         name: "changed spread ownership",
-        overrides: { composition: vi.fn().mockResolvedValue([{ id: "opening", chapter: "a" }]) },
+        overrides: { readComposition: vi.fn().mockResolvedValue([{ id: "opening", chapter: "a" }]) },
         message: "Spread identity mismatch",
       },
       {
         name: "another album opening inside a chapter block",
         overrides: {
-          composition: vi.fn().mockResolvedValue([
+          readComposition: vi.fn().mockResolvedValue([
             { id: "opening", chapter: null },
             { id: "another-opening", chapter: null },
           ]),
@@ -508,7 +508,7 @@ describe("live workspace application coordination", () => {
       });
 
       expect(live.workspace(), scenario.name).toBeUndefined();
-      expect(client.chapters, scenario.name).toHaveBeenCalledTimes(3);
+      expect(client.readChapters, scenario.name).toHaveBeenCalledTimes(3);
       scenario.spreadReads?.forEach((id, index) => {
         expect(client.readPlacements).toHaveBeenNthCalledWith(index + 1, album.id, { kind: "spread", id }, expect.any(AbortSignal));
       });
@@ -528,15 +528,15 @@ describe("live workspace application coordination", () => {
     receive({ kind: "subscribed" });
     receive({ kind: "inventory-changed", chapterId: "b" });
     await waitFor(() => {
-      expect(client.chapterPhotos).toHaveBeenCalledTimes(3);
+      expect(client.readChapterPhotos).toHaveBeenCalledTimes(3);
     });
-    client.chapterPhotos.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    client.readChapterPhotos.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 
     receive({ kind: "inventory-changed", chapterId: "b" });
     receive({ kind: "inventory-changed", chapterId: "b" });
     first.resolve({ ...inventory, processing: { ...inventory.processing, state: "running" } });
     await waitFor(() => {
-      expect(client.chapterPhotos).toHaveBeenCalledTimes(5);
+      expect(client.readChapterPhotos).toHaveBeenCalledTimes(5);
     });
     second.resolve({ ...inventory, processing: { ...inventory.processing, state: "completed" } });
     await waitFor(() => {
@@ -560,7 +560,7 @@ describe("live workspace application coordination", () => {
     await waitFor(() => {
       expect(live.workspace()).toEqual(workspace);
     });
-    client.chapterPhotos.mockReturnValueOnce(old.promise);
+    client.readChapterPhotos.mockReturnValueOnce(old.promise);
     receive({ kind: "inventory-changed", chapterId: "a" });
     receive({ kind: "interrupted" });
     expect(live.liveStatus()).toBe("interrupted");
@@ -593,7 +593,7 @@ describe("live workspace application coordination", () => {
     await waitFor(() => {
       expect(live.workspace()).toEqual(workspace);
     });
-    client.chapterPhotos.mockRejectedValueOnce(new Error("offline"));
+    client.readChapterPhotos.mockRejectedValueOnce(new Error("offline"));
 
     live.retryChapter("b");
     await waitFor(() => {
@@ -625,7 +625,7 @@ describe("live workspace application coordination", () => {
         .fn()
         .mockReturnValueOnce(oldMetadata.promise)
         .mockResolvedValue({ ...album, id: "other", year: 2027 }),
-      chapters: vi.fn().mockReturnValueOnce(oldChapters.promise).mockResolvedValue(workspace.chapters),
+      readChapters: vi.fn().mockReturnValueOnce(oldChapters.promise).mockResolvedValue(workspace.chapters),
     });
     const { live, change, dispose } = createRoot((release) => {
       const [id, changeAlbum] = createSignal(album.id);
@@ -648,7 +648,7 @@ describe("live workspace application coordination", () => {
 
     expect(live.album()?.id).toBe("other");
     expect(closers[0]).toHaveBeenCalledOnce();
-    expect(client.chapters.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(client.readChapters.mock.calls[0]?.[1].aborted).toBe(true);
     dispose();
     expect(closers[1]).toHaveBeenCalledOnce();
   });
@@ -677,7 +677,7 @@ describe("live workspace application coordination", () => {
     expect(live.scheduling()["a"]).toBe("pending");
     const supersededInventory = pendingRead<PhotoInventory>();
     const refreshedInventory = pendingRead<PhotoInventory>();
-    client.chapterPhotos.mockClear().mockReturnValueOnce(supersededInventory.promise).mockReturnValueOnce(refreshedInventory.promise);
+    client.readChapterPhotos.mockClear().mockReturnValueOnce(supersededInventory.promise).mockReturnValueOnce(refreshedInventory.promise);
     pending.resolve("queued");
     await Promise.all([refresh, duplicate]);
 
@@ -685,12 +685,12 @@ describe("live workspace application coordination", () => {
     expect(live.scheduling()).toEqual({ a: "queued", b: "failed" });
     expect(live.workspace()?.photoInventories["a"]?.processing.state).toBe("idle");
     const workspaceFailure = new Error("Metadata unavailable");
-    client.chapters.mockRejectedValueOnce(workspaceFailure);
+    client.readChapters.mockRejectedValueOnce(workspaceFailure);
     await live.reload();
     expect(live.error()).toBe(workspaceFailure);
     supersededInventory.resolve(inventory);
     await waitFor(() => {
-      expect(client.chapterPhotos).toHaveBeenCalledTimes(2);
+      expect(client.readChapterPhotos).toHaveBeenCalledTimes(2);
       expect(live.scheduling()["a"]).toBe("queued");
     });
     refreshedInventory.resolve(inventory);
@@ -716,7 +716,7 @@ describe("live workspace application coordination", () => {
       expect(live.workspace()).toEqual(workspace);
     });
     const olderRead = pendingRead<PhotoInventory>();
-    client.chapterPhotos.mockReturnValueOnce(olderRead.promise);
+    client.readChapterPhotos.mockReturnValueOnce(olderRead.promise);
     await live.refresh(["a"]);
     receive({ kind: "interrupted" });
     const newerRequest = pendingRead<"queued" | "coalesced">();
@@ -737,7 +737,7 @@ describe("live workspace application coordination", () => {
     const failure = new Error("Chapter acquisition failed");
     const receive = vi.fn<(event: PhotoEvent) => void>();
     const client = buildClient({
-      chapters: vi.fn().mockRejectedValueOnce(failure).mockReturnValueOnce(pending.promise).mockResolvedValue(workspace.chapters),
+      readChapters: vi.fn().mockRejectedValueOnce(failure).mockReturnValueOnce(pending.promise).mockResolvedValue(workspace.chapters),
     });
     const { live, dispose } = createRoot((release) => ({
       live: createLiveWorkspace(() => album.id, client, buildEvents(receive, vi.fn())),
@@ -755,7 +755,7 @@ describe("live workspace application coordination", () => {
 
     expect(live.error()).toBeUndefined();
     expect(live.workspace()).toEqual(workspace);
-    expect(client.chapters).toHaveBeenCalledTimes(3);
+    expect(client.readChapters).toHaveBeenCalledTimes(3);
     expect(client.refreshPhotos).not.toHaveBeenCalled();
     dispose();
   });
@@ -771,7 +771,7 @@ describe("live workspace application coordination", () => {
     await waitFor(() => {
       expect(live.workspace()).toEqual(workspace);
     });
-    client.chapters.mockRejectedValueOnce("Unreadable chapters");
+    client.readChapters.mockRejectedValueOnce("Unreadable chapters");
 
     receive({ kind: "inventory-changed", chapterId: "new" });
     await waitFor(() => {
@@ -782,14 +782,14 @@ describe("live workspace application coordination", () => {
       expect(live.error()).toBeUndefined();
     });
     dispose();
-    const reads = client.chapterPhotos.mock.calls.length;
+    const readCount = client.readChapterPhotos.mock.calls.length;
     live.retryChapter("a");
     await live.reload();
     await live.refresh(["a"]);
     await live.saved({ id: "a", scheduling: "failed" });
 
-    expect(client.chapters).toHaveBeenCalledTimes(3);
-    expect(client.chapterPhotos).toHaveBeenCalledTimes(reads);
+    expect(client.readChapters).toHaveBeenCalledTimes(3);
+    expect(client.readChapterPhotos).toHaveBeenCalledTimes(readCount);
     expect(client.refreshPhotos).not.toHaveBeenCalled();
   });
 
@@ -812,8 +812,8 @@ describe("live workspace application coordination", () => {
         await waitFor(() => {
           expect(live.workspace()).toEqual(workspace);
         });
-      client.chapters.mockReturnValue(chapters.promise);
-      client.chapterPhotos.mockReturnValue(photos.promise);
+      client.readChapters.mockReturnValue(chapters.promise);
+      client.readChapterPhotos.mockReturnValue(photos.promise);
       client.refreshPhotos.mockReturnValue(command.promise);
 
       const pending = operation === "chapters" ? live.reload() : operation.startsWith("refresh") ? live.refresh(["a"]) : Promise.resolve();
@@ -847,7 +847,7 @@ describe("live workspace application coordination", () => {
     await waitFor(() => {
       expect(live.workspace()).toEqual(workspace);
     });
-    client.chapterPhotos.mockReturnValue(photos.promise);
+    client.readChapterPhotos.mockReturnValue(photos.promise);
     live.retryChapter("a");
 
     change("other");
@@ -875,7 +875,7 @@ describe("live workspace application coordination", () => {
     expect(live.error()).toBe(failure);
     expect(live.loading()).toBe(false);
     expect(live.liveStatus()).toBe("interrupted");
-    expect(client.chapters).not.toHaveBeenCalled();
+    expect(client.readChapters).not.toHaveBeenCalled();
     dispose();
     await Promise.resolve();
 
@@ -897,12 +897,12 @@ describe("live workspace application coordination", () => {
 function buildClient(overrides: ResourceOverrides = {}) {
   return {
     open: vi.fn<ResourceClient["open"]>().mockResolvedValue(album),
-    chapters: vi.fn<ResourceClient["chapters"]>().mockResolvedValue(workspace.chapters),
-    composition: vi.fn<ResourceClient["composition"]>().mockResolvedValue(workspace.spreads.map(({ id, chapter }) => ({ id, chapter }))),
+    readChapters: vi.fn<ResourceClient["readChapters"]>().mockResolvedValue(workspace.chapters),
+    readComposition: vi.fn<ResourceClient["readComposition"]>().mockResolvedValue(workspace.spreads.map(({ id, chapter }) => ({ id, chapter }))),
     readPlacements: vi.fn<ResourceClient["readPlacements"]>().mockImplementation((_album, context) => Promise.resolve(readSavedSpread(context.id))),
-    countries: vi.fn<ResourceClient["countries"]>().mockResolvedValue(workspace.countries),
-    photoSource: vi.fn<ResourceClient["photoSource"]>().mockResolvedValue(workspace.photoRoot),
-    chapterPhotos: vi.fn<ResourceClient["chapterPhotos"]>().mockResolvedValue(inventory),
+    readCountries: vi.fn<ResourceClient["readCountries"]>().mockResolvedValue(workspace.countries),
+    readPhotoSource: vi.fn<ResourceClient["readPhotoSource"]>().mockResolvedValue(workspace.photoRoot),
+    readChapterPhotos: vi.fn<ResourceClient["readChapterPhotos"]>().mockResolvedValue(inventory),
     refreshPhotos: vi.fn<ResourceClient["refreshPhotos"]>().mockResolvedValue("coalesced"),
     ...overrides,
   };

@@ -170,7 +170,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val savedMetadata      = AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, description)
     val server             = buildApi(refs, metadataResult = AlbumRepository.ChaptersResult.Found(Vector(savedMetadata)))
     val encodedDescription = Json.fromString(value = description).noSpaces
-    val expected           = json(
+    val expected           = parseJson(
       s"""{"chapters":[{"id":"${chapter.id.value}","kind":"vacation","name":"Coast","countries":["${country.id.value}"],
          "start":"2024-02-29","end":"2024-03-01","sourceFolder":"/photos/coast","description":$encodedDescription}]}"""
     )
@@ -191,16 +191,16 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       failure <- send(failed, Method.GET, s"$albumPath/chapters")
       invalid <- send(failed, Method.GET, "/api/albums/bad/chapters")
     yield
-      assertEquals(absent, ApiResponse(Status.NotFound, json("""{"code":"album_not_found"}""")))
+      assertEquals(absent, ApiResponse(Status.NotFound, parseJson("""{"code":"album_not_found"}""")))
       assertEquals(invalid, absent)
-      assertEquals(failure, ApiResponse(Status.InternalServerError, json("""{"code":"service_failure"}""")))
+      assertEquals(failure, ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}""")))
 
   test("should decode vacation and Home creation and type-specific updates into minimal manager inputs"):
     val refs             = Refs()
     val server           = buildApi(refs)
     val homeServer       = buildApi(refs)
-    val createdId        = json(s"""{"id":"${chapter.id.value}","scheduling":"queued"}""")
-    val updatedId        = json(s"""{"id":"${chapter.id.value}","scheduling":"not-requested"}""")
+    val createdId        = parseJson(s"""{"id":"${chapter.id.value}","scheduling":"queued"}""")
+    val updatedId        = parseJson(s"""{"id":"${chapter.id.value}","scheduling":"not-requested"}""")
     val expectedVacation = s"Coast|Dates(${chapter.period})|/photos/coast|${country.id.value}"
     val expectedHome     = s"Home|AlbumYear|/photos/Home|${country.id.value}"
     val createPrefix     = s"create:${album.id.value}:"
@@ -280,8 +280,8 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val missingAlbum   = buildApi(refs, updateResult = UpdateResult.AlbumNotFound)
     val foreignChapter = buildApi(refs, updateResult = UpdateResult.ChapterNotFound)
     val normal         = buildApi(refs)
-    val albumError     = json("""{"code":"album_not_found"}""")
-    val chapterError   = json("""{"code":"chapter_not_found"}""")
+    val albumError     = parseJson("""{"code":"album_not_found"}""")
+    val chapterError   = parseJson("""{"code":"chapter_not_found"}""")
 
     for
       missingUpdate    <- send(missingAlbum, Method.PUT, chapterPath, vacation)
@@ -328,14 +328,14 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val refs         = Refs()
     val server       = buildApi(refs, updateResult = UpdateResult.Failed)
     val disappeared  = buildApi(refs, updateResult = UpdateResult.ChapterNotFound)
-    val serviceError = ApiResponse(Status.InternalServerError, json("""{"code":"service_failure"}"""))
+    val serviceError = ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
 
     for
       update  <- send(server, Method.PUT, chapterPath, vacation)
       missing <- send(disappeared, Method.PUT, chapterPath, vacation)
     yield
       assertEquals(update, serviceError)
-      assertEquals(missing, ApiResponse(Status.NotFound, json("""{"code":"chapter_not_found"}""")))
+      assertEquals(missing, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
 
   test("should adapt Refresh with explicit missing and failure outcomes"):
     val scenarios = Vector(
@@ -355,7 +355,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         malformed <- send(server, Method.PUT, "/api/chapters/bad/photo-import")
       yield
         assertEquals(scheduled.status, postStatus)
-        assertEquals(malformed, ApiResponse(Status.NotFound, json("""{"code":"chapter_not_found"}""")))
+        assertEquals(malformed, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
     }
 
   test("should preserve saved scheduling outcomes"):
@@ -629,7 +629,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         val call = s"update:${id.value}:${target.value}:$name|$period|$folder|${countries.toList.map(_.value).mkString(",")}"
         refs.calls.update(_ :+ call).as(updateResult)
     val metadata = new AlbumRepository.ChapterRead[IO]:
-      override def chapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
+      override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
         refs.calls.update(_ :+ s"chapters:${id.value}").as(metadataResult)
     val gear = new ChapterManager[IO]:
       override def readGear(album: AlbumId, chapter: ChapterId): IO[GearReadResult] =
@@ -646,7 +646,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   // scalafix:off DisableSyntax.defaultArgs
   private def send(server: Api, method: Method, path: String, body: String = "") =
     sendRaw(server, method, path = path, body = body).map { case (status, content, _, _) =>
-      ApiResponse(status, json(content))
+      ApiResponse(status, parseJson(content))
     }
   // scalafix:on DisableSyntax.defaultArgs
 
@@ -680,6 +680,6 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     case GearCatalog.Failure.UnknownLens        => "Select a lens from the current catalog"
     case GearCatalog.Failure.IncompatibleLens   => "Select lenses with a compatible mount and coverage"
 
-  private def json(value: String)     = parse(value).fold(error => fail(error.message), identity)
-  private def hasFeedback(body: Json) =
+  private def parseJson(value: String) = parse(value).fold(error => fail(error.message), identity)
+  private def hasFeedback(body: Json)  =
     body.asObject.exists(_.keys.toSet === Set("message")) && body.hcursor.get[String]("message").toOption.exists(_.nonEmpty)

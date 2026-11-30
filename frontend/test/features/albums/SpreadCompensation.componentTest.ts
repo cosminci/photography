@@ -27,8 +27,8 @@ describe("SpreadCompensation", () => {
   beforeEach(() => {
     vi.mocked(createPlacementCompensation).mockReset();
     vi.mocked(createPlacementCompensation).mockReturnValue({
-      label: "Restore placements",
-      apply: vi.fn().mockResolvedValue({ kind: "saved" }),
+      actionLabel: "Restore placements",
+      applyHistoryStep: vi.fn().mockResolvedValue({ kind: "saved" }),
       reconcile: vi.fn().mockResolvedValue({ kind: "saved" }),
     });
   });
@@ -41,9 +41,12 @@ describe("SpreadCompensation", () => {
 
   it("should reject changed membership before granting access or writing", async () => {
     const built = build();
-    built.client.composition.mockResolvedValue([...absent].reverse());
+    built.client.readComposition.mockResolvedValue([...absent].reverse());
 
-    expect(await built.action.apply("undo")).toEqual({ kind: "conflict", message: "The chapter order changed. This action cannot overwrite it." });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({
+      kind: "conflict",
+      message: "The chapter order changed. This action cannot overwrite it.",
+    });
     expect(built.operations.prepare).not.toHaveBeenCalled();
     expect(built.client.addSpread).not.toHaveBeenCalled();
     expect(built.client.deleteSpread).not.toHaveBeenCalled();
@@ -53,12 +56,12 @@ describe("SpreadCompensation", () => {
     const built = build();
     built.operations.prepare.mockResolvedValueOnce("Reconnect first.");
 
-    expect(await built.action.apply("undo")).toEqual({ kind: "blocked", message: "Reconnect first." });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "Reconnect first." });
     expect(built.client.addSpread).not.toHaveBeenCalled();
     built.operations.prepare.mockResolvedValueOnce(undefined).mockResolvedValueOnce("View only.");
-    expect(await built.action.apply("undo")).toEqual({ kind: "blocked", message: "View only.", partial: true });
-    built.client.composition.mockResolvedValue(recreated);
-    expect(await built.action.apply("undo")).toEqual({ kind: "saved" });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "View only.", partial: true });
+    built.client.readComposition.mockResolvedValue(recreated);
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(built.client.addSpread).toHaveBeenCalledExactlyOnceWith("album", "chapter", "opening");
     expect(built.operations.prepare).toHaveBeenLastCalledWith("new", true);
   });
@@ -77,9 +80,12 @@ describe("SpreadCompensation", () => {
     const built = build();
     built.client.addSpread.mockRejectedValue(failure);
 
-    expect(await built.action.apply("undo")).toEqual(expected);
+    expect(await built.action.applyHistoryStep("undo")).toEqual(expected);
     if (expected.kind === "uncertain")
-      expect(await built.action.apply("undo")).toEqual({ kind: "uncertain", message: "Read saved membership before retrying spread creation." });
+      expect(await built.action.applyHistoryStep("undo")).toEqual({
+        kind: "uncertain",
+        message: "Read saved membership before retrying spread creation.",
+      });
     expect(await built.action.reconcile("undo")).toEqual({ kind: "unchanged" });
     expect(built.client.addSpread).toHaveBeenCalledOnce();
   });
@@ -100,7 +106,7 @@ describe("SpreadCompensation", () => {
       ],
     });
 
-    expect(await built.action.apply("undo")).toEqual({
+    expect(await built.action.applyHistoryStep("undo")).toEqual({
       kind: "conflict",
       message: "The recreated spread was edited before restoration could finish.",
     });
@@ -116,12 +122,12 @@ describe("SpreadCompensation", () => {
     async ({ outcome, expected }) => {
       const apply = vi.fn().mockResolvedValue(outcome);
       const reconcile = vi.fn().mockResolvedValue({ kind: "saved" });
-      vi.mocked(createPlacementCompensation).mockReturnValue({ label: "Restore placements", apply, reconcile });
+      vi.mocked(createPlacementCompensation).mockReturnValue({ actionLabel: "Restore placements", applyHistoryStep: apply, reconcile });
       const built = build();
 
-      expect(await built.action.apply("undo")).toEqual(expected);
-      built.client.composition.mockResolvedValue(recreated);
-      if (outcome.kind === "blocked") expect(await built.action.apply("undo")).toEqual(expected);
+      expect(await built.action.applyHistoryStep("undo")).toEqual(expected);
+      built.client.readComposition.mockResolvedValue(recreated);
+      if (outcome.kind === "blocked") expect(await built.action.applyHistoryStep("undo")).toEqual(expected);
       expect(await built.action.reconcile("undo")).toEqual({ kind: "saved" });
       expect(built.client.addSpread).toHaveBeenCalledOnce();
       expect(apply).toHaveBeenCalledWith("undo");
@@ -145,12 +151,12 @@ describe("SpreadCompensation", () => {
     const built = build(true);
     built.operations.prepare.mockResolvedValueOnce("View only.");
 
-    expect(await built.action.apply("undo")).toEqual({ kind: "blocked", message: "View only." });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "View only." });
     expect(built.client.readPlacements).not.toHaveBeenCalled();
     built.operations.prepare.mockResolvedValueOnce(undefined).mockResolvedValueOnce("Expired while reading.");
-    expect(await built.action.apply("undo")).toEqual({ kind: "blocked", message: "Expired while reading." });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "Expired while reading." });
     built.client.readPlacements.mockResolvedValue({ ...spread, layout: { ...spread.layout, templateId: "external" } });
-    expect(await built.action.apply("undo")).toEqual({ kind: "conflict", message: "The spread changed. Compensation cannot delete it." });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "conflict", message: "The spread changed. Compensation cannot delete it." });
     expect(built.client.deleteSpread).not.toHaveBeenCalled();
   });
 
@@ -162,8 +168,8 @@ describe("SpreadCompensation", () => {
     const built = build(true);
     built.client.deleteSpread.mockRejectedValue(failure);
 
-    expect(await built.action.apply("undo")).toMatchObject({ kind });
-    built.client.composition.mockResolvedValue(saved ? absent : present);
+    expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind });
+    built.client.readComposition.mockResolvedValue(saved ? absent : present);
     expect(await built.action.reconcile("undo")).toEqual({ kind: saved ? "saved" : "unchanged" });
     expect(built.client.deleteSpread).toHaveBeenCalledExactlyOnceWith("album", "deleted", true);
     expect(built.operations.removed).toHaveBeenCalledTimes(saved ? 1 : 0);
@@ -171,14 +177,14 @@ describe("SpreadCompensation", () => {
 
   it("should reconcile completed restoration, detect external changes and leave an absent restore unfinished", async () => {
     const built = build();
-    built.client.composition.mockResolvedValue(recreated);
+    built.client.readComposition.mockResolvedValue(recreated);
 
     expect(await built.action.reconcile("undo")).toEqual({ kind: "saved" });
     built.client.readPlacements.mockResolvedValue({ ...spread, layout: { ...spread.layout, templateId: "external" } });
     expect(await built.action.reconcile("undo")).toEqual({ kind: "unchanged" });
-    built.client.composition.mockResolvedValue(absent);
+    built.client.readComposition.mockResolvedValue(absent);
     expect(await built.action.reconcile("undo")).toEqual({ kind: "unchanged" });
-    built.client.composition.mockResolvedValue([{ id: "external", chapter: "chapter" }]);
+    built.client.readComposition.mockResolvedValue([{ id: "external", chapter: "chapter" }]);
     expect(await built.action.reconcile("undo")).toEqual({ kind: "conflict", message: "The saved chapter membership changed." });
     expect(built.client.addSpread).not.toHaveBeenCalled();
   });
@@ -186,9 +192,9 @@ describe("SpreadCompensation", () => {
   it("should recreate under its returned identity and use that identity when redoing removal", async () => {
     const built = build();
 
-    expect(await built.action.apply("undo")).toEqual({ kind: "saved" });
-    built.client.composition.mockResolvedValue(recreated);
-    expect(await built.action.apply("redo")).toEqual({ kind: "saved" });
+    expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
+    built.client.readComposition.mockResolvedValue(recreated);
+    expect(await built.action.applyHistoryStep("redo")).toEqual({ kind: "saved" });
     expect(built.client.addSpread).toHaveBeenCalledExactlyOnceWith("album", "chapter", "opening");
     expect(built.operations.identities.replace).toHaveBeenCalledExactlyOnceWith("deleted", "new");
     expect(built.client.deleteSpread).toHaveBeenCalledExactlyOnceWith("album", "new", true);
@@ -199,8 +205,8 @@ describe("SpreadCompensation", () => {
     const built = build();
     built.client.addSpread.mockRejectedValue(new Error("Lost identity"));
 
-    expect(await built.action.apply("undo")).toMatchObject({ kind: "uncertain" });
-    built.client.composition.mockResolvedValue([...absent, { id: "unconfirmed", chapter: "chapter" }]);
+    expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
+    built.client.readComposition.mockResolvedValue([...absent, { id: "unconfirmed", chapter: "chapter" }]);
     expect(await built.action.reconcile("undo")).toEqual({
       kind: "conflict",
       message: "A spread appeared without a confirmed identity. Review the saved book; creation will not be replayed.",
@@ -216,9 +222,9 @@ function build(included = false) {
     deleteSpread: vi.fn().mockResolvedValue(undefined),
     readPlacements: vi.fn().mockResolvedValue({ ...spread, id: included ? "deleted" : "new" }),
     editPlacements: vi.fn(),
-    templates: vi.fn(),
+    readTemplates: vi.fn(),
     changeSpreadTemplate: vi.fn(),
-    composition: vi.fn().mockResolvedValue(included ? present : absent),
+    readComposition: vi.fn().mockResolvedValue(included ? present : absent),
   };
   const operations = {
     album: "album",

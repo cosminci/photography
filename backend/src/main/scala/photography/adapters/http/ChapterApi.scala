@@ -43,18 +43,18 @@ object ChapterApi:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(album) / "chapters" / CanonicalId(chapter) / "description" =>
         saveDescription(AlbumId(album), ChapterId(chapter), request)
-      case PUT -> Root / "api" / "albums" / CanonicalId(_) / "chapters" / _ / "description"                 => Route.public(chapterNotFound)
-      case PUT -> Root / "api" / "albums" / _ / "chapters" / _ / "description"                              => Route.public(albumNotFound)
+      case PUT -> Root / "api" / "albums" / CanonicalId(_) / "chapters" / _ / "description"                 => Route.public(respondChapterNotFound)
+      case PUT -> Root / "api" / "albums" / _ / "chapters" / _ / "description"                              => Route.public(respondAlbumNotFound)
       case GET -> Root / "api" / "albums" / CanonicalId(album) / "chapters" / CanonicalId(chapter) / "gear" => Route.public {
           readGear(AlbumId(value = album), ChapterId(value = chapter))
         }
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(album) / "chapters" / CanonicalId(chapter) / "gear" => Route.public {
           replaceGear(AlbumId(value = album), ChapterId(value = chapter), request)
         }
-      case (GET | PUT) -> Root / "api" / "albums" / CanonicalId(_) / "chapters" / _ / "gear" => Route.public(chapterNotFound)
-      case (GET | PUT) -> Root / "api" / "albums" / _ / "chapters" / _ / "gear"              => Route.public(albumNotFound)
+      case (GET | PUT) -> Root / "api" / "albums" / CanonicalId(_) / "chapters" / _ / "gear" => Route.public(respondChapterNotFound)
+      case (GET | PUT) -> Root / "api" / "albums" / _ / "chapters" / _ / "gear"              => Route.public(respondAlbumNotFound)
       case GET -> Root / "api" / "albums" / CanonicalId(id) / "chapters"                     => Route.public(read(AlbumId(id)))
-      case GET -> Root / "api" / "albums" / _ / "chapters"                                   => Route.public(albumNotFound)
+      case GET -> Root / "api" / "albums" / _ / "chapters"                                   => Route.public(respondAlbumNotFound)
       case request @ POST -> Root / "api" / "albums" / CanonicalId(id) / "chapters"          => Route.public {
           create(AlbumId(id), request)
         }
@@ -64,10 +64,10 @@ object ChapterApi:
       case PUT -> Root / "api" / "chapters" / CanonicalId(chapter) / "photo-import" => Route.public {
           refresh(ChapterId(chapter))
         }
-      case PUT -> Root / "api" / "chapters" / _ / "photo-import"            => Route.public(chapterNotFound)
-      case POST -> Root / "api" / "albums" / _ / "chapters"                 => Route.public(albumNotFound)
-      case PUT -> Root / "api" / "albums" / CanonicalId(_) / "chapters" / _ => Route.public(chapterNotFound)
-      case PUT -> Root / "api" / "albums" / _ / "chapters" / _              => Route.public(albumNotFound)
+      case PUT -> Root / "api" / "chapters" / _ / "photo-import"            => Route.public(respondChapterNotFound)
+      case POST -> Root / "api" / "albums" / _ / "chapters"                 => Route.public(respondAlbumNotFound)
+      case PUT -> Root / "api" / "albums" / CanonicalId(_) / "chapters" / _ => Route.public(respondChapterNotFound)
+      case PUT -> Root / "api" / "albums" / _ / "chapters" / _              => Route.public(respondAlbumNotFound)
     }
 
     private def saveDescription(album: AlbumId, chapter: ChapterId, request: Request[F]) =
@@ -81,17 +81,17 @@ object ChapterApi:
 
     private def respondDescriptionSave(result: ChapterMetadataManager.SaveDescriptionResult) = result match
       case ChapterMetadataManager.SaveDescriptionResult.Saved           => NoContent()
-      case ChapterMetadataManager.SaveDescriptionResult.AlbumNotFound   => albumNotFound
-      case ChapterMetadataManager.SaveDescriptionResult.ChapterNotFound => chapterNotFound
-      case ChapterMetadataManager.SaveDescriptionResult.Failed          => serviceFailure
+      case ChapterMetadataManager.SaveDescriptionResult.AlbumNotFound   => respondAlbumNotFound
+      case ChapterMetadataManager.SaveDescriptionResult.ChapterNotFound => respondChapterNotFound
+      case ChapterMetadataManager.SaveDescriptionResult.Failed          => respondServiceFailure
       case ChapterMetadataManager.SaveDescriptionResult.Uncertain       => InternalServerError(body = Map("code" -> "mutation_uncertain"))
 
     private def readGear(album: AlbumId, chapter: ChapterId) =
       gear.readGear(album, chapter).flatMap:
         case GearReadResult.Found(selection) =>
           Ok(encodeSelection(selection = selection))
-        case GearReadResult.NotFound => chapterNotFound
-        case GearReadResult.Failed   => serviceFailure
+        case GearReadResult.NotFound => respondChapterNotFound
+        case GearReadResult.Failed   => respondServiceFailure
 
     private def replaceGear(album: AlbumId, chapter: ChapterId, request: Request[F]) =
       decodeGear(request).flatMap:
@@ -99,9 +99,9 @@ object ChapterApi:
         case Right(selection) =>
           gear.replaceGear(album, chapter, selection = selection).flatMap:
             case GearReplaceResult.Saved            => NoContent()
-            case GearReplaceResult.NotFound         => chapterNotFound
+            case GearReplaceResult.NotFound         => respondChapterNotFound
             case GearReplaceResult.Rejected(reason) => BadRequest(body = Map("message" -> explainGear(reason)))
-            case GearReplaceResult.Failed           => serviceFailure
+            case GearReplaceResult.Failed           => respondServiceFailure
             case GearReplaceResult.Uncertain        => InternalServerError(body = Map("code" -> "mutation_uncertain"))
 
     private def decodeGear(request: Request[F]) =
@@ -141,10 +141,10 @@ object ChapterApi:
       case GearCatalog.Failure.IncompatibleLens   => "Select lenses with a compatible mount and coverage"
 
     private def read(id: AlbumId) =
-      metadata.chapters(id).flatMap:
+      metadata.readChapters(id).flatMap:
         case AlbumRepository.ChaptersResult.Found(values) => Ok(Json.obj("chapters" -> Json.arr(values.map(encodeChapter)*)))
-        case AlbumRepository.ChaptersResult.AlbumNotFound => albumNotFound
-        case _: AlbumRepository.ChaptersResult.Failed     => serviceFailure
+        case AlbumRepository.ChaptersResult.AlbumNotFound => respondAlbumNotFound
+        case _: AlbumRepository.ChaptersResult.Failed     => respondServiceFailure
 
     private def encodeChapter(value: AlbumRepository.ChapterMetadata) =
       val destination = value.destination
@@ -168,8 +168,8 @@ object ChapterApi:
             case created: CreateResult.Created =>
               Created(Map("id" -> created.id.value.toString, "scheduling" -> encodeScheduling(created.scheduling)))
             case CreateResult.Rejected(reason) => BadRequest(Map("message" -> explain(reason)))
-            case CreateResult.AlbumNotFound    => albumNotFound
-            case CreateResult.Failed           => serviceFailure
+            case CreateResult.AlbumNotFound    => respondAlbumNotFound
+            case CreateResult.Failed           => respondServiceFailure
       }
 
     private def update(id: AlbumId, target: ChapterId, request: Request[F]) =
@@ -179,24 +179,24 @@ object ChapterApi:
           chapters.update(id, target, name, countries, period, folder).flatMap:
             case updated: UpdateResult.Updated => Ok(Map("id" -> target.value.toString, "scheduling" -> encodeScheduling(updated.scheduling)))
             case UpdateResult.Rejected(reason) => BadRequest(Map("message" -> explain(reason)))
-            case UpdateResult.ChapterNotFound  => chapterNotFound
-            case UpdateResult.AlbumNotFound    => albumNotFound
-            case UpdateResult.Failed           => serviceFailure
+            case UpdateResult.ChapterNotFound  => respondChapterNotFound
+            case UpdateResult.AlbumNotFound    => respondAlbumNotFound
+            case UpdateResult.Failed           => respondServiceFailure
       }
 
     private def refresh(chapter: ChapterId) =
       chapters.refresh(chapter).flatMap:
         case ChapterMetadataManager.RefreshResult.Scheduled(scheduling @ (Scheduling.Queued | Scheduling.Coalesced)) =>
           Accepted(Map("scheduling" -> encodeScheduling(scheduling)))
-        case ChapterMetadataManager.RefreshResult.ChapterNotFound => chapterNotFound
-        case _                                                    => serviceFailure
+        case ChapterMetadataManager.RefreshResult.ChapterNotFound => respondChapterNotFound
+        case _                                                    => respondServiceFailure
 
     private def decode[A](request: Request[F], decoder: Decoder[A]) =
       JsonBody.decode(request, decoder, malformed = "Supply a valid JSON chapter object")(_.getMessage)
 
-    private def albumNotFound   = NotFound(Map("code" -> "album_not_found"))
-    private def chapterNotFound = NotFound(Map("code" -> "chapter_not_found"))
-    private def serviceFailure  = InternalServerError(Map("code" -> "service_failure"))
+    private def respondAlbumNotFound   = NotFound(Map("code" -> "album_not_found"))
+    private def respondChapterNotFound = NotFound(Map("code" -> "chapter_not_found"))
+    private def respondServiceFailure  = InternalServerError(Map("code" -> "service_failure"))
 
     private def encodeScheduling(scheduling: Scheduling) = scheduling match
       case Scheduling.Queued       => "queued"
@@ -238,11 +238,11 @@ object ChapterApi:
 
     private val creationDecoder = Decoder.instance: cursor =>
       cursor.get[String]("kind").flatMap:
-        case "home"     => detailsDecoder(isHome = true)(cursor)
-        case "vacation" => detailsDecoder(isHome = false)(cursor)
+        case "home"     => buildDetailsDecoder(isHome = true)(cursor)
+        case "vacation" => buildDetailsDecoder(isHome = false)(cursor)
         case _ => DecodingFailure("Choose vacation or home", cursor.history).asLeft[(DestinationName, NonEmptyList[CountryId], Period, PhotoSource)]
 
-    private def detailsDecoder(isHome: Boolean) =
+    private def buildDetailsDecoder(isHome: Boolean) =
       Decoder.instance[(DestinationName, NonEmptyList[CountryId], Period, PhotoSource)]: cursor =>
         for
           name      <- decodeName(cursor, isHome)

@@ -1,6 +1,6 @@
 import { Show, createEffect, on, onCleanup, onMount } from "solid-js";
 
-export function EditorialText(props: { title: string; text: string; gear: string | undefined; synopsis: boolean; textWidth: number | undefined }) {
+export function EditorialText(props: { title: string; text: string; gear: string | undefined; isSynopsis: boolean; textWidth: number | undefined }) {
   let box!: HTMLDivElement;
   let copy!: HTMLDivElement;
   let observer: ResizeObserver | undefined;
@@ -39,8 +39,8 @@ export function EditorialText(props: { title: string; text: string; gear: string
       }}
       class="spread-owner-text"
       role="group"
-      aria-label={props.synopsis ? "Synopsis text" : "Chapter text"}
-      classList={{ "synopsis-owner-text": props.synopsis }}
+      aria-label={props.isSynopsis ? "Synopsis text" : "Chapter text"}
+      classList={{ "synopsis-owner-text": props.isSynopsis }}
       style={props.textWidth === undefined ? undefined : { width: `${String(props.textWidth)}%` }}
     >
       <div

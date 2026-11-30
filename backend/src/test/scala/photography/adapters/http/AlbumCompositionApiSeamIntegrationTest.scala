@@ -70,9 +70,9 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildRepository(calls: Ref[IO, Vector[AlbumId]], result: IO[CompositionResult]): AlbumCompositionRepository.MembershipRead[IO] =
     new AlbumCompositionRepository.MembershipRead[IO]:
-      override def composition(id: AlbumId): IO[CompositionResult] =
+      override def readComposition(id: AlbumId): IO[CompositionResult] =
         calls.update(_ :+ id) >> result
-      override def opening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
+      override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         new AssertionError("Unexpected targeted opening read").raiseError[IO, AlbumCompositionRepository.OpeningResult]
 
   private def read(repository: AlbumCompositionRepository.MembershipRead[IO], path: String) =

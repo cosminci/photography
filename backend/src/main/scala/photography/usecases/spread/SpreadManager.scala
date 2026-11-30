@@ -66,7 +66,7 @@ object SpreadManager:
         else replaceCurrent(album, chapter, expected, order)
 
     override def add(album: AlbumId, chapter: ChapterId, after: SpreadId): F[AddResult] =
-      act[AddResult](AddResult.Failed):
+      recoverAsFailed[AddResult](AddResult.Failed):
         templates.findTemplate(defaultPhotoLayout).flatMap[AddResult]:
           case FindTemplateResult.Found(layout: SpreadTemplate.PhotosOnly) =>
             buildPhotoSpread(layout).flatMap: fresh =>
@@ -90,7 +90,7 @@ object SpreadManager:
         template: SpreadTemplateId,
         confirmPlacements: Boolean
     ): F[ChangeTemplateResult] =
-      act[ChangeTemplateResult](ChangeTemplateResult.Failed):
+      recoverAsFailed[ChangeTemplateResult](ChangeTemplateResult.Failed):
         templates.findTemplate(template).flatMap[ChangeTemplateResult]:
           case FindTemplateResult.Found(layout) =>
             buildReplacement(layout).flatMap: replace =>
@@ -128,7 +128,7 @@ object SpreadManager:
           order <- composition.findChapterOrder(album, photo.chapter).orFail(ifEmpty = DeleteResult.SpreadNotFound: DeleteResult)
           _     <- (spreads.remove(spread) >> spreads.reorder(photo.chapter, order = removeFromOrder(order = order, spread))).lift[DeleteResult]
         yield DeleteResult.Deleted: DeleteResult
-      act[DeleteResult](DeleteResult.Failed):
+      recoverAsFailed[DeleteResult](DeleteResult.Failed):
         Transaction[Db, F].run(mutation.merge)
 
     override def readPlacements(album: AlbumId, spread: SpreadId): F[PlacementReadResult] =
@@ -140,10 +140,10 @@ object SpreadManager:
               PlacementReadResult.Found(value.spread)
             }
           }
-      act(PlacementReadResult.Failed)(Transaction[Db, F].run(read))
+      recoverAsFailed(PlacementReadResult.Failed)(Transaction[Db, F].run(read))
 
     override def editPlacements(album: AlbumId, spread: SpreadId, request: Edit): F[PlacementResult] =
-      act(PlacementResult.Failed):
+      recoverAsFailed(PlacementResult.Failed):
         preparePlacementEdit(request).flatMap: change =>
           val mutation = composition.hasAlbum(album).flatMap:
             case false => PlacementResult.AlbumNotFound.pure[Db]
@@ -168,7 +168,7 @@ object SpreadManager:
           changed <- prepareBleedChange
           _       <- spreads.replaceBleed(changed.id, edges = changed.photos.map(slot => slot.id -> slot.bleed).toMap).lift[SetBleedResult]
         yield SetBleedResult.Saved(changed): SetBleedResult
-      act(SetBleedResult.Failed)(Transaction[Db, F].run(mutation.merge))
+      recoverAsFailed(SetBleedResult.Failed)(Transaction[Db, F].run(mutation.merge))
 
     private def isReplacement(expected: NonEmptyList[SpreadId], order: NonEmptyList[SpreadId]) =
       val observed          = expected.toList.map(_.value)
@@ -191,7 +191,7 @@ object SpreadManager:
           Transaction[Db, F].run(spreads.reorder(chapter, order)).as(ReplacementResult.Saved)
             .handleErrorWith(error => Logger[F].error(error)("Composition write acknowledgement failed").as(ReplacementResult.Uncertain))
 
-    private def act[A](failed: A)(body: F[A]) =
+    private def recoverAsFailed[A](failed: A)(body: F[A]) =
       MonadCancelThrow[F].uncancelable: _ =>
         body.handleErrorWith(error => Logger[F].error(error)("Spread action failed").as(failed))
 

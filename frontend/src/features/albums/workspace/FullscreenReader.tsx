@@ -45,10 +45,10 @@ export function FullscreenReader(props: {
     }
   });
   document.addEventListener("fullscreenchange", syncFullscreen);
-  document.addEventListener("keydown", handleKeyDown);
+  document.addEventListener("keydown", exitOrTrapFocusByKey);
   onCleanup(() => {
     document.removeEventListener("fullscreenchange", syncFullscreen);
-    document.removeEventListener("keydown", handleKeyDown);
+    document.removeEventListener("keydown", exitOrTrapFocusByKey);
   });
 
   async function enter() {
@@ -73,7 +73,7 @@ export function FullscreenReader(props: {
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent) {
+  function exitOrTrapFocusByKey(event: KeyboardEvent) {
     if (!active()) return;
     if (event.key === "Escape") {
       event.preventDefault();

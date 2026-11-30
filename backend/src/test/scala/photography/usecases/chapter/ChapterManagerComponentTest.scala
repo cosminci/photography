@@ -42,7 +42,7 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, read = response)
+        manager <- buildManager(refs, gearReadResult = response)
         result  <- manager.readGear(album, chapter)
         calls   <- refs.reads.get
       yield
@@ -62,7 +62,7 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, write = response)
+        manager <- buildManager(refs, gearWriteResult = response)
         result  <- manager.replaceGear(album, chapter, selection = selection)
         events  <- refs.events.get
         writes  <- refs.writes.get
@@ -197,8 +197,8 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
   // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
-      read: ChapterRepository.GearReadResult = ChapterRepository.GearReadResult.Found(selection = selection),
-      write: ChapterRepository.GearWriteResult = ChapterRepository.GearWriteResult.Saved,
+      gearReadResult: ChapterRepository.GearReadResult = ChapterRepository.GearReadResult.Found(selection = selection),
+      gearWriteResult: ChapterRepository.GearWriteResult = ChapterRepository.GearWriteResult.Saved,
       current: GearRepository.CatalogReadResult = GearRepository.CatalogReadResult.Found(catalog),
       maybeMutex: Option[Mutex[IO]] = None,
       beforeCatalog: IO[Unit] = IO.unit,
@@ -206,30 +206,30 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
   ) =
     given Transaction[IO, IO] with
       override def run[A](program: IO[A]): IO[A]     = beforeTransaction >> program
-      override def resolve[A](program: IO[A]): IO[A] = unexpected
+      override def resolve[A](program: IO[A]): IO[A] = failUnexpected
     val chapters = new ChapterRepository[IO]:
       override def readGear(owner: AlbumId, id: ChapterId): IO[ChapterRepository.GearReadResult] =
-        refs.reads.update(_.appended((album = owner, chapter = id))).as(read)
+        refs.reads.update(_.appended((album = owner, chapter = id))).as(gearReadResult)
       override def replaceGear(owner: AlbumId, id: ChapterId, values: GearSelection): IO[ChapterRepository.GearWriteResult] =
-        refs.writes.update(_.appended((album = owner, chapter = id, selection = values))) >> refs.events.update(_ :+ "replace").as(write)
-      override def readSelections: IO[ChapterRepository.SelectionsReadResult]                                                = unexpected
-      override def saveDescription(owner: AlbumId, id: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult] = unexpected
-      override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                             = unexpected
+        refs.writes.update(_.appended((album = owner, chapter = id, selection = values))) >> refs.events.update(_ :+ "replace").as(gearWriteResult)
+      override def readSelections: IO[ChapterRepository.SelectionsReadResult]                                                = failUnexpected
+      override def saveDescription(owner: AlbumId, id: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult] = failUnexpected
+      override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                             = failUnexpected
       override def create(owner: AlbumId, value: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): IO[ChapterRepository.CreateResult] =
-        unexpected
-      override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = unexpected
+        failUnexpected
+      override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = failUnexpected
     val gear = new GearRepository[IO]:
       override def readCatalog: IO[GearRepository.CatalogReadResult] = refs.events.update(_ :+ "catalog") >> beforeCatalog.as(current)
-      override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] = unexpected
-      override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = unexpected
-      override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = unexpected
-      override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = unexpected
-      override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = unexpected
-      override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = unexpected
+      override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] = failUnexpected
+      override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = failUnexpected
+      override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = failUnexpected
+      override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = failUnexpected
+      override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = failUnexpected
+      override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = failUnexpected
     maybeMutex.fold(Mutex[IO])(_.pure[IO]).map { mutex =>
       given Mutex[IO] = mutex
       ChapterManager.make(chapters, gear)
     }
   // scalafix:on DisableSyntax.defaultArgs
 
-  private def unexpected[A]: IO[A] = new AssertionError("Unexpected operation").raiseError[IO, A]
+  private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected operation").raiseError[IO, A]

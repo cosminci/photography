@@ -61,7 +61,7 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
       val expected         = VisitPeriod(firstDay = LocalDate.of(year, 1, 1), days = days)
       val home             = chapter.copy(destination = chapter.destination.copy(name = "Home"), period = expected)
       val saved            = PlanningSnapshot(year, chapters = Vector(home), spreadCount = 2)
-      val update           = planning.planUpdate(saved, home.id, name = "Home", Period.AlbumYear, home.sourceFolder)
+      val updatePlan       = planning.planUpdate(saved, home.id, name = "Home", Period.AlbumYear, home.sourceFolder)
       val expectedUpdate   = ChapterPlanning.UpdatePlan(home.sourceFolder, expected, order = NonEmptyList.one(home.id))
       val created          = newChapter.copy(name = "Home", period = expected, sourceFolder = "/photos/home")
       val expectedCreation = CreationResult.Planned(created, order = NonEmptyList.one(created.id))
@@ -77,7 +77,7 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
 
       result.map: actual =>
         assertEquals(actual, expectedCreation)
-        assertEquals(update, UpdateResult.Planned(expectedUpdate))
+        assertEquals(updatePlan, UpdateResult.Planned(expectedUpdate))
     }
 
   test("should plan edits from saved identity and source facts without conflicting with the edited chapter"):
@@ -134,14 +134,14 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
     )
 
     scenarios.traverse_ { case (existing, proposed, conflict) =>
-      val album  = PlanningSnapshot(year = 2026, chapters = Vector(existing), spreadCount = 2)
-      val period = Period.Dates(proposed.period)
-      val saved  = album.chapters :+ proposed.copy(period = fullYear)
-      val update = planning.planUpdate(album.copy(chapters = saved), proposed.id, proposed.destination.name, period, existing.sourceFolder)
+      val album      = PlanningSnapshot(year = 2026, chapters = Vector(existing), spreadCount = 2)
+      val period     = Period.Dates(proposed.period)
+      val saved      = album.chapters :+ proposed.copy(period = fullYear)
+      val updatePlan = planning.planUpdate(album.copy(chapters = saved), proposed.id, proposed.destination.name, period, existing.sourceFolder)
 
       planning.planCreation(album, proposed.destination.name, countries, period, existing.sourceFolder).map: actual =>
         assertEquals(actual, CreationResult.Rejected(conflict))
-        assertEquals(update, UpdateResult.Rejected(conflict))
+        assertEquals(updatePlan, UpdateResult.Rejected(conflict))
     }
 
   test("should admit the last opening but keep edits available at capacity"):

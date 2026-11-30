@@ -43,17 +43,17 @@ object AlbumManager:
       repository.list(offset = 0, limit = pageSize).flatMap:
         case _: AlbumRepository.ListResult.Failed         => ListAlbumsResult.Failed.pure[F]
         case AlbumRepository.ListResult.Listed(firstPage) =>
-          val totalAlbums  = firstPage.totalAlbums
-          val totalPages   = ((totalAlbums + pageSize - 1) / pageSize).toInt
-          val selectedPage = if totalPages === 0 then 1 else page.max(1).min(totalPages)
-          val offset       = (selectedPage - 1) * pageSize
-          val selected     =
+          val totalAlbums      = firstPage.totalAlbums
+          val totalPages       = ((totalAlbums + pageSize - 1) / pageSize).toInt
+          val selectedPage     = if totalPages === 0 then 1 else page.max(1).min(totalPages)
+          val offset           = (selectedPage - 1) * pageSize
+          val listSelectedPage =
             if offset === 0 then AlbumRepository.ListResult.Listed(firstPage).pure[F] else repository.list(offset = offset, limit = pageSize)
-          selected.map:
+          listSelectedPage.map:
             case AlbumRepository.ListResult.Listed(slice) =>
-              val result =
+              val albumPage =
                 AlbumPage(albums = slice.albums, page = selectedPage, pageSize = pageSize, totalAlbums = totalAlbums, totalPages = totalPages)
-              ListAlbumsResult.Listed(result)
+              ListAlbumsResult.Listed(albumPage)
             case _: AlbumRepository.ListResult.Failed => ListAlbumsResult.Failed
 
     override def create(year: AlbumYear): F[CreateAlbumResult] =

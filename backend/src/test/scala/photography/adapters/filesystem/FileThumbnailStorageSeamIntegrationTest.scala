@@ -42,7 +42,7 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
         missing   <- FileThumbnailStorage.make[IO](root.resolve("absent")).removeThumbnail(location)
       yield
         assertEquals(stored, StoreResult.Stored(expected))
-        assertEquals(failureCause(duplicate).getMessage, "requirement failed: Thumbnail location already exists")
+        assertEquals(extractFailureCause(duplicate).getMessage, "requirement failed: Thumbnail location already exists")
         assertEquals(content, bytes: Vector[Byte])
         assertEquals(removed, RemoveResult.Removed)
         assertEquals(repeated, RemoveResult.Removed)
@@ -58,8 +58,8 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
           stored  <- FileThumbnailStorage.make[IO](invalidRoot).storeThumbnail(location, image)
           removed <- FileThumbnailStorage.make[IO](invalidRoot).removeThumbnail(location)
         yield
-          assertEquals(failureCause(stored).getMessage, "Expected an absolute normalized thumbnail root")
-          assertEquals(failureCause(removed).getMessage, "Expected an absolute normalized thumbnail root")
+          assertEquals(extractFailureCause(stored).getMessage, "Expected an absolute normalized thumbnail root")
+          assertEquals(extractFailureCause(removed).getMessage, "Expected an absolute normalized thumbnail root")
       }
 
   test("should publish each preset at its exact byte and dimension ceilings"):
@@ -122,7 +122,7 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
         _      <- IO.blocking(Files.delete(outside))
       yield assertEquals(result, ReadResult.NotFound)
 
-  private def failureCause(result: StoreResult | RemoveResult) = result match
+  private def extractFailureCause(result: StoreResult | RemoveResult) = result match
     case StoreResult.Failed(cause)  => cause
     case RemoveResult.Failed(cause) => cause
     case other                      => fail(s"Expected a storage failure, got $other")

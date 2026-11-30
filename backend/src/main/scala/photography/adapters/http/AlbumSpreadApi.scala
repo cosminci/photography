@@ -36,10 +36,10 @@ object AlbumSpreadApi:
         spreads.add(album, chapter, after).flatMap:
           case AddResult.Added(id)          => Created(Map("id" -> id.value.toString))
           case AddResult.Rejected(conflict) => BadRequest(Map("message" -> explain(conflict)))
-          case AddResult.AlbumNotFound      => albumNotFound
-          case AddResult.ChapterNotFound    => notFound("chapter_not_found")
-          case AddResult.SpreadNotFound     => notFound("spread_not_found")
-          case AddResult.Failed             => serviceFailure
+          case AddResult.AlbumNotFound      => respondAlbumNotFound
+          case AddResult.ChapterNotFound    => respondNotFound("chapter_not_found")
+          case AddResult.SpreadNotFound     => respondNotFound("spread_not_found")
+          case AddResult.Failed             => respondServiceFailure
       Route(Routes.Access.Editor(Protection.ActiveTab), decode(request, afterDecoder), addSpread)
 
     private def changeTemplate(album: AlbumId, spread: SpreadId, maybeConfirm: Option[String], request: Request[F]) =
@@ -61,9 +61,9 @@ object AlbumSpreadApi:
         Ok(Json.obj("id" -> Json.fromString(id.value.toString), "templateId" -> Json.fromString(layout.value.toString)))
       case ChangeTemplateResult.Occupied(placements) => Conflict(encodeOccupied(placements))
       case ChangeTemplateResult.Rejected(conflict)   => BadRequest(Map("message" -> explain(conflict)))
-      case ChangeTemplateResult.AlbumNotFound        => albumNotFound
-      case ChangeTemplateResult.SpreadNotFound       => notFound("spread_not_found")
-      case ChangeTemplateResult.Failed               => serviceFailure
+      case ChangeTemplateResult.AlbumNotFound        => respondAlbumNotFound
+      case ChangeTemplateResult.SpreadNotFound       => respondNotFound("spread_not_found")
+      case ChangeTemplateResult.Failed               => respondServiceFailure
 
     private def delete(album: AlbumId, spread: SpreadId, maybeConfirm: Option[String]) =
       val parsed = parseConfirmation(maybeValue = maybeConfirm).fold(
@@ -75,9 +75,9 @@ object AlbumSpreadApi:
           case DeleteResult.Deleted              => NoContent()
           case DeleteResult.Occupied(placements) => Conflict(encodeOccupied(placements))
           case DeleteResult.Rejected(conflict)   => BadRequest(Map("message" -> explain(conflict)))
-          case DeleteResult.AlbumNotFound        => albumNotFound
-          case DeleteResult.SpreadNotFound       => notFound("spread_not_found")
-          case DeleteResult.Failed               => serviceFailure
+          case DeleteResult.AlbumNotFound        => respondAlbumNotFound
+          case DeleteResult.SpreadNotFound       => respondNotFound("spread_not_found")
+          case DeleteResult.Failed               => respondServiceFailure
       Route(Routes.Access.Editor(Protection.ChangeSpreads(Set(EditingTarget.Spread(spread)))), parsed, deleteSpread)
 
     private def parseConfirmation(maybeValue: Option[String]) =
@@ -109,8 +109,8 @@ object AlbumSpreadApi:
       case SpreadConflict.OpeningDelete   => "Openings cannot be deleted"
       case SpreadConflict.UnknownTemplate => "Choose a layout from the catalog"
 
-    private def albumNotFound          = NotFound(Map("code" -> "album_not_found"))
-    private def notFound(code: String) = NotFound(Map("code" -> code))
-    private def serviceFailure         = InternalServerError(Map("code" -> "service_failure"))
+    private def respondAlbumNotFound          = NotFound(Map("code" -> "album_not_found"))
+    private def respondNotFound(code: String) = NotFound(Map("code" -> code))
+    private def respondServiceFailure         = InternalServerError(Map("code" -> "service_failure"))
 
     private object ConfirmPlacements extends OptionalQueryParamDecoderMatcher[String]("confirmPlacements")

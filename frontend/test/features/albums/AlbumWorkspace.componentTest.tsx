@@ -156,8 +156,8 @@ const workspace: Workspace = {
   },
 };
 const action: HistoryAction = {
-  label: "Configured compensation",
-  apply: vi.fn().mockResolvedValue({ kind: "saved" }),
+  actionLabel: "Configured compensation",
+  applyHistoryStep: vi.fn().mockResolvedValue({ kind: "saved" }),
   reconcile: vi.fn().mockResolvedValue({ kind: "saved" }),
 };
 const childOwners = new WeakMap<object, Owner | null>();
@@ -221,7 +221,7 @@ describe("AlbumWorkspace", () => {
     await settle();
     expect(refs.placement.load).toHaveBeenCalledWith(album.id, { kind: "cover" });
     expect(latest(CoverCanvas).title).toBe(album.title);
-    expect(latest(CompositionControls).reader).toBe(false);
+    expect(latest(CompositionControls).readerOpen).toBe(false);
     expect(latest(CompositionControls).unavailable).toBeUndefined();
     fireEvent.click(screen.getByRole("button", { name: "Spreads" }));
     expect(window.location.search).toBe("?part=chapter");
@@ -563,13 +563,13 @@ describe("AlbumWorkspace", () => {
     { failure: new AlbumRequestError(409, "Changed composition"), retry: "Reload saved workspace", repeats: false },
     { failure: new AlbumRequestError(500, "Unknown outcome"), retry: "Reload saved workspace", repeats: false },
     { failure: new Error("Lost acknowledgement"), retry: "Reload saved workspace", repeats: false },
-  ])("should distinguish safe retry from uncertain spread outcomes for $retry", async ({ failure, retry, repeats }) => {
+  ])("should distinguish safe retry from uncertain spread outcomes for $retry", async ({ failure, retry: retryButton, repeats }) => {
     const refs = buildRefs();
     refs.spreads.execute.mockRejectedValueOnce(failure).mockResolvedValue({ kind: "part", part: chapter.id });
     renderWorkspace(refs, chapter.id);
     await settle();
     latest(ChapterOutline).onAdd(chapter.id, chapterOpening.id, refs.opener);
-    const button = await screen.findByRole("button", { name: retry });
+    const button = await screen.findByRole("button", { name: retryButton });
 
     fireEvent.click(button);
     await settle();
@@ -647,18 +647,18 @@ describe("AlbumWorkspace", () => {
 
   it("should acquire saved gear for the selected chapter, report failure and retry on reconnection", async () => {
     const refs = buildRefs();
-    vi.mocked(refs.client.gearCatalog).mockRejectedValueOnce(new Error("Gear unavailable")).mockResolvedValue({ cameras: [], lenses: [] });
+    vi.mocked(refs.client.readGearCatalog).mockRejectedValueOnce(new Error("Gear unavailable")).mockResolvedValue({ cameras: [], lenses: [] });
     renderWorkspace(refs, chapter.id);
-    const retry = await screen.findByRole("button", { name: "Read chapter gear" });
+    const retryButton = await screen.findByRole("button", { name: "Read chapter gear" });
 
-    fireEvent.click(retry);
+    fireEvent.click(retryButton);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Read chapter gear" })).not.toBeInTheDocument());
     refs.setLiveStatus("interrupted");
     refs.setLiveStatus("live");
     await settle();
 
-    expect(refs.client.chapterGear).toHaveBeenCalledWith(album.id, chapter.id);
-    expect(refs.client.gearCatalog).toHaveBeenCalledTimes(3);
+    expect(refs.client.readChapterGear).toHaveBeenCalledWith(album.id, chapter.id);
+    expect(refs.client.readGearCatalog).toHaveBeenCalledTimes(3);
     expect(refs.onReady).toHaveBeenCalledOnce();
   });
 
@@ -838,7 +838,7 @@ describe("AlbumWorkspace", () => {
     expect(await operations.prepare()).toBeUndefined();
     expect(refs.client.updateChapter).toHaveBeenCalledExactlyOnceWith(album.id, chapter.id, after.details);
     expect(refs.client.saveChapterGear).toHaveBeenCalledExactlyOnceWith(album.id, chapter.id, []);
-    vi.mocked(refs.client.chapters).mockResolvedValue([]);
+    vi.mocked(refs.client.readChapters).mockResolvedValue([]);
     await expect(operations.readDetails()).rejects.toBeInstanceOf(AlbumRequestError);
     refs.setLossRevision(1);
     provided(dialog.onBookSaved)(before, after);
@@ -1066,7 +1066,7 @@ describe("AlbumWorkspace", () => {
     renderWorkspace(refs, chapter.id);
     await settle();
     const metadata = latest(ChapterMetadata);
-    expect(latest(CompositionControls).reader).toBe(false);
+    expect(latest(CompositionControls).readerOpen).toBe(false);
     expect(latest(CompositionControls).unavailable).toBeUndefined();
     provided(latest(ChapterOutline).onRetry)();
     metadata.onEdit(refs.opener);
@@ -1181,15 +1181,15 @@ describe("AlbumWorkspace", () => {
 
   it("should block Reader for invalid saved gear, explain pending acquisition and ignore a failed obsolete presentation", async () => {
     const refs = buildRefs();
-    vi.mocked(refs.client.chapterGear).mockResolvedValue([{ cameraId: "missing", lensIds: [] }]);
+    vi.mocked(refs.client.readChapterGear).mockResolvedValue([{ cameraId: "missing", lensIds: [] }]);
     renderWorkspace(refs, chapter.id);
     await screen.findByRole("button", { name: "Read chapter gear" });
     expect(latest(FullscreenReader).unavailable).toBe("A selected camera is no longer available.");
     let fail!: (failure: Error) => void;
-    const acquisition = new Promise<Awaited<ReturnType<typeof refs.client.gearCatalog>>>((_, reject) => {
+    const acquisition = new Promise<Awaited<ReturnType<typeof refs.client.readGearCatalog>>>((_, reject) => {
       fail = reject;
     });
-    vi.mocked(refs.client.gearCatalog).mockReturnValueOnce(acquisition);
+    vi.mocked(refs.client.readGearCatalog).mockReturnValueOnce(acquisition);
     fireEvent.click(screen.getByRole("button", { name: "Read chapter gear" }));
     expect(latest(FullscreenReader).unavailable).toBe("Loading saved chapter gear.");
 
@@ -1236,16 +1236,16 @@ describe("AlbumWorkspace", () => {
     refs.session.select.mockReturnValueOnce(coverGrant.promise);
     fireEvent.click(screen.getByRole("button", { name: "Cover" }));
     expect(screen.queryByRole("button", { name: "Edit spread" })).not.toBeInTheDocument();
-    expect(latest(CoverCanvas).editing?.reader).toBe(true);
+    expect(latest(CoverCanvas).editing?.isReadOnly).toBe(true);
     coverGrant.resolve(true);
     await settle();
-    expect(latest(CoverCanvas).editing?.reader).toBe(false);
+    expect(latest(CoverCanvas).editing?.isReadOnly).toBe(false);
 
     const spreadGrant = deferred<boolean>();
     refs.session.select.mockReturnValueOnce(spreadGrant.promise);
     fireEvent.click(screen.getByRole("button", { name: "Spreads" }));
     expect(screen.queryByRole("button", { name: "Edit spread" })).not.toBeInTheDocument();
-    expect(latest(SpreadCanvas).editing?.reader).toBe(true);
+    expect(latest(SpreadCanvas).editing?.isReadOnly).toBe(true);
     const albumPencil = screen.getByRole("button", { name: "Edit album name" });
     expect(albumPencil).toBeDisabled();
     expect(albumPencil).toHaveAccessibleDescription("Read only.");
@@ -1253,7 +1253,7 @@ describe("AlbumWorkspace", () => {
     expect(TextEditor).not.toHaveBeenCalled();
     spreadGrant.resolve(true);
     await settle();
-    expect(latest(SpreadCanvas).editing?.reader).toBe(false);
+    expect(latest(SpreadCanvas).editing?.isReadOnly).toBe(false);
     expect(albumPencil).toBeEnabled();
 
     const chapterGrant = deferred<boolean>();
@@ -1280,14 +1280,14 @@ describe("AlbumWorkspace", () => {
     refs.setLossRevision(1);
 
     expect(refs.session.select).toHaveBeenLastCalledWith({ kind: "spread", id: opening.id }, true);
-    expect(latest(SpreadCanvas).editing?.reader).toBe(true);
+    expect(latest(SpreadCanvas).editing?.isReadOnly).toBe(true);
     expect(screen.queryByRole("button", { name: "Edit spread" })).not.toBeInTheDocument();
     expect(latest(TextEditor).ownership.maybeAuthority).toBeUndefined();
 
     refs.setTargetReason(undefined);
     replacement.resolve(true);
     await settle();
-    expect(latest(SpreadCanvas).editing?.reader).toBe(false);
+    expect(latest(SpreadCanvas).editing?.isReadOnly).toBe(false);
     expect(latest(TextEditor).ownership.maybeAuthority).toBe(refs.session.authority());
     expect(refs.client.saveSynopsis).not.toHaveBeenCalled();
   });
@@ -1430,14 +1430,14 @@ function buildRefs() {
     reconnect: vi.fn<WorkspaceEditingSession["reconnect"]>().mockResolvedValue(undefined),
   };
   const client = buildAlbumClient({
-    gearCatalog: vi.fn().mockResolvedValue({ cameras: [], lenses: [] }),
-    chapterGear: vi.fn().mockResolvedValue([]),
+    readGearCatalog: vi.fn().mockResolvedValue({ cameras: [], lenses: [] }),
+    readChapterGear: vi.fn().mockResolvedValue([]),
     saveChapterGear: vi.fn().mockResolvedValue(undefined),
     saveDescription: vi.fn().mockResolvedValue(undefined),
     saveCaption: vi.fn().mockResolvedValue(undefined),
     createChapter: vi.fn().mockResolvedValue({ id: chapter.id, scheduling: "queued" }),
     updateChapter: vi.fn().mockResolvedValue({ id: chapter.id, scheduling: "queued" }),
-    chapters: vi.fn().mockResolvedValue(workspace.chapters),
+    readChapters: vi.fn().mockResolvedValue(workspace.chapters),
   });
   const historyRefs = buildBookHistory();
   const history = historyRefs.history;

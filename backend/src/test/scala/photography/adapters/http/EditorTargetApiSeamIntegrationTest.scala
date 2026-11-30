@@ -49,13 +49,13 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
             ReleaseResult.Released(revision.next)
           )
           app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-          selected     <- app.run(request(Method.PUT).withEntity(selection(kind, revision = "0")))
+          selected     <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection(kind, revision = "0")))
           selectedBody <- selected.as[Json]
-          read         <- app.run(request(Method.GET))
+          read         <- app.run(buildRequest(Method.GET))
           readBody     <- read.as[Json]
-          renewed      <- app.run(request(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString))
+          renewed      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString))
           renewedBody  <- renewed.as[Json]
-          released     <- app.run(request(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
+          released     <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
             .withEntity(Json.obj("revision" -> Json.fromString("1"))))
           releasedBody <- released.as[Json]
           calls        <- refs.get
@@ -88,9 +88,9 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
           ReleaseResult.Rejected(Failure.StaleTransition)
         )
         app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-        response <- app.run(request(Method.PUT).withEntity(selection("spread", revision = "0")))
+        response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("spread", revision = "0")))
         body     <- response.as[Json]
-        read     <- app.run(request(Method.GET))
+        read     <- app.run(buildRequest(Method.GET))
         current  <- read.as[Json]
       yield
         assertEquals(response.status, Status.Conflict)
@@ -123,10 +123,10 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
         )
         app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
         responses <- Vector(
-          request(Method.GET),
-          request(Method.PUT).withEntity(selection("cover", revision = "0")),
-          request(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString),
-          request(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString).withEntity(Json.obj("revision" -> Json.fromString("0")))
+          buildRequest(Method.GET),
+          buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = "0")),
+          buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString),
+          buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString).withEntity(Json.obj("revision" -> Json.fromString("0")))
         ).traverse(req =>
           app.run(req).flatMap(response =>
             response.as[Json].map(body =>
@@ -139,16 +139,16 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject invalid target representations and noncanonical or missing credentials before calling authority"):
     val invalidBodies = Vector(
-      selection("unknown", revision = "0"),
-      selection("spread", revision = "-1"),
-      selection("spread", revision = "01"),
-      selection("spread", revision = "+1"),
-      selection("spread", revision = "1.0"),
-      selection("spread", revision = ""),
+      encodeSelection("unknown", revision = "0"),
+      encodeSelection("spread", revision = "-1"),
+      encodeSelection("spread", revision = "01"),
+      encodeSelection("spread", revision = "+1"),
+      encodeSelection("spread", revision = "1.0"),
+      encodeSelection("spread", revision = ""),
       Json.obj("revision" -> Json.fromInt(0), "target" -> Json.obj("kind" -> Json.fromString("cover"), "id" -> Json.fromString(targetId.toString))),
-      selection("spread", revision = "0").deepMerge(Json.obj("extra" -> Json.True)),
-      selection("spread", revision = "0").deepMerge(Json.obj("target" -> Json.obj("extra" -> Json.True))),
-      selection("spread", revision = "0").deepMerge(Json.obj("target" -> Json.obj("id" -> Json.fromString("invalid")))),
+      encodeSelection("spread", revision = "0").deepMerge(Json.obj("extra" -> Json.True)),
+      encodeSelection("spread", revision = "0").deepMerge(Json.obj("target" -> Json.obj("extra" -> Json.True))),
+      encodeSelection("spread", revision = "0").deepMerge(Json.obj("target" -> Json.obj("id" -> Json.fromString("invalid")))),
       Json.obj("revision" -> Json.fromString("0"))
     )
 
@@ -162,19 +162,19 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
         ReleaseResult.Rejected(Failure.StaleSession)
       )
       app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-      invalid   <- invalidBodies.traverse(body => app.run(request(Method.PUT).withEntity(body)).flatMap(_.as[Json]))
-      malformed <- app.run(request(Method.PUT).withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode))
+      invalid   <- invalidBodies.traverse(body => app.run(buildRequest(Method.PUT).withEntity(body)).flatMap(_.as[Json]))
+      malformed <- app.run(buildRequest(Method.PUT).withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode))
         .putHeaders("Content-Type" -> "application/json"))
       malformedBody     <- malformed.as[Json]
       missing           <- app.run(Request[IO](uri = Uri.unsafeFromString(base)))
       missingBody       <- missing.as[Json]
-      invalidHeader     <- app.run(request(Method.GET).putHeaders("X-Editor-Generation" -> "invalid"))
+      invalidHeader     <- app.run(buildRequest(Method.GET).putHeaders("X-Editor-Generation" -> "invalid"))
       invalidHeaderBody <- invalidHeader.as[Json]
-      missingGrant      <- app.run(request(Method.POST))
+      missingGrant      <- app.run(buildRequest(Method.POST))
       missingGrantBody  <- missingGrant.as[Json]
-      invalidGrant      <- app.run(request(Method.POST).putHeaders("X-Editor-Grant" -> "invalid"))
+      invalidGrant      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> "invalid"))
       invalidGrantBody  <- invalidGrant.as[Json]
-      badRelease        <- app.run(request(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
+      badRelease        <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
         .withEntity(Json.obj("revision" -> Json.fromString("0"), "extra" -> Json.True)))
       badReleaseBody <- badRelease.as[Json]
       calls          <- refs.get
@@ -209,7 +209,7 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
         )
         app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
         _        <- IO.sleep(2.seconds)
-        response <- app.run(request(Method.PUT).withEntity(selection("cover", revision = decimal)))
+        response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = decimal)))
         body     <- response.as[Json]
         calls    <- refs.get
       yield
@@ -229,7 +229,7 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       releases: Vector[(EditorConnection, TargetRevision, GrantId)]
   )
 
-  private def selection(kind: String, revision: String) = Json.obj(
+  private def encodeSelection(kind: String, revision: String) = Json.obj(
     "revision" -> Json.fromString(revision),
     "target"   -> Json.obj("kind" -> Json.fromString(kind), "id" -> Json.fromString(targetId.toString))
   )
@@ -240,9 +240,9 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
     "remainingMillis" -> Json.fromLong(remainingMillis)
   )
 
-  private def request(method: Method) = connectedRequest(method, connection)
+  private def buildRequest(method: Method) = buildConnectedRequest(method, connection)
 
-  private def connectedRequest(method: Method, active: EditorConnection) =
+  private def buildConnectedRequest(method: Method, active: EditorConnection) =
     Request[IO](method, Uri.unsafeFromString(base)).putHeaders(
       "X-Editor-Session"    -> active.session.value.toString,
       "X-Editor-Tab"        -> active.tab.value.toString,
@@ -276,9 +276,9 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       new AssertionError("Unexpected session read").raiseError[IO, ReadResult]
     override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult] =
       new AssertionError("Unexpected alias change").raiseError[IO, RenameResult]
-    override def ownershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
+    override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
       Stream.raiseError[IO](new AssertionError("Unexpected ownership subscription"))
-    override def heartbeat(connection: EditorConnection): IO[HeartbeatResult] =
+    override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] =
       new AssertionError("Unexpected heartbeat").raiseError[IO, HeartbeatResult]
     override def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): IO[AuthorizationResult] =
       new AssertionError("Unexpected authorization").raiseError[IO, AuthorizationResult]

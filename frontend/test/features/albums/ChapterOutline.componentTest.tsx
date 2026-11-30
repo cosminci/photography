@@ -5,7 +5,7 @@ import {
   ChapterOutline,
   SpreadThumbnail,
   getChapterCapacityReason,
-  spreadActionReasons,
+  explainSpreadActions,
 } from "../../../src/features/albums/workspace/ChapterOutline";
 import { SavedPhoto } from "../../../src/features/albums/workspace/SavedPhoto";
 import type { Spread } from "../../../src/features/albums/model/Workspace";
@@ -264,6 +264,6 @@ describe("ChapterOutline", () => {
       slots: [],
       placements: [],
     }));
-    expect(spreadActionReasons([...spreads, ...remaining], selected, unavailable)).toEqual(expected);
+    expect(explainSpreadActions([...spreads, ...remaining], selected, unavailable)).toEqual(expected);
   });
 });

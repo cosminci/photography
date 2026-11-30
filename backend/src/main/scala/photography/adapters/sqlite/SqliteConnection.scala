@@ -21,7 +21,7 @@ object SqliteConnection:
     override def buildTransactor: Resource[F, Transactor[F]] =
       for
         connectExecutionContext <- ExecutionContexts.fixedThreadPool[F](size = config.connectionAcquisitionThreads)
-        dataSource              <- Resource.make(Async[F].blocking(createDataSource()))(ds => Async[F].blocking(ds.close()))
+        dataSource              <- Resource.make(Async[F].blocking(createDataSource()))(dataSource => Async[F].blocking(dataSource.close()))
       yield Transactor.fromDataSource[F](dataSource, connectExecutionContext)
 
     private def createDataSource() =

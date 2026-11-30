@@ -99,4 +99,4 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
 
   private def buildAlbums(response: IO[MetadataResult]) =
     new MetadataRead[IO]:
-      override def metadata(id: AlbumId): IO[MetadataResult] = response
+      override def readMetadata(id: AlbumId): IO[MetadataResult] = response

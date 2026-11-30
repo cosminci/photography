@@ -91,8 +91,8 @@ describe("same-origin album HTTP client", () => {
     };
     const savedCover = { ...cover, kind: "cover", placements: [coverPlacement] };
 
-    expect(await client.photo(photo.id)).toEqual(photo);
-    expect(await client.chapterPhotos("chapter", new AbortController().signal)).toEqual(savedInventory);
+    expect(await client.readPhoto(photo.id)).toEqual(photo);
+    expect(await client.readChapterPhotos("chapter", new AbortController().signal)).toEqual(savedInventory);
     expect(await client.readPlacements("album", { kind: "spread", id: savedSpreadWire.id })).toEqual(savedSpread);
     expect(await client.readPlacements("album", { kind: "cover" })).toEqual(savedCover);
     expect(fetcher.mock.calls[0]).toEqual(["/api/photos/photo%2Fid", { method: "GET", headers: { Accept: "application/json" } }]);
@@ -174,12 +174,12 @@ describe("same-origin album HTTP client", () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(body)));
     const client = makeHttpAlbumClient(fetcher);
     const reads = {
-      chapters: () => client.chapters("album", new AbortController().signal),
+      chapters: () => client.readChapters("album", new AbortController().signal),
       spread: () => client.readPlacements("album", { kind: "spread", id: "spread" }),
       cover: () => client.readPlacements("album", { kind: "cover" }),
-      catalog: () => client.gearCatalog(),
-      selection: () => client.chapterGear("album", "chapter"),
-      inventory: () => client.chapterPhotos("chapter", new AbortController().signal),
+      catalog: () => client.readGearCatalog(),
+      selection: () => client.readChapterGear("album", "chapter"),
+      inventory: () => client.readChapterPhotos("chapter", new AbortController().signal),
     };
 
     await expect(reads[resource]()).rejects.toThrow();
@@ -345,8 +345,8 @@ describe("same-origin album HTTP client", () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const client = makeHttpAlbumClient(fetcher);
 
-    expect(await client.gearCatalog()).toEqual({ cameras: [camera], lenses: [] });
-    expect(await client.chapterGear("album/id", "chapter/id")).toEqual(selection);
+    expect(await client.readGearCatalog()).toEqual({ cameras: [camera], lenses: [] });
+    expect(await client.readChapterGear("album/id", "chapter/id")).toEqual(selection);
     await client.saveChapterGear("album/id", "chapter/id", selection);
 
     expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
@@ -469,15 +469,15 @@ describe("same-origin album HTTP client", () => {
     const client = makeHttpAlbumClient(fetcher);
     const signal = new AbortController().signal;
 
-    expect(await client.chapters("album", signal)).toEqual([chapter]);
-    expect(await client.composition("album", signal)).toEqual(composition);
+    expect(await client.readChapters("album", signal)).toEqual([chapter]);
+    expect(await client.readComposition("album", signal)).toEqual(composition);
     expect(await client.readPlacements("album", { kind: "spread", id: "spread" }, signal)).toEqual({
       id: spread.id,
       kind: "spread",
       layout: { kind: spread.kind, templateId: spread.templateId, bleed: { state: "disabled", available: false }, slots: [] },
       placements: [],
     });
-    expect(await client.countries(signal)).toEqual([country]);
+    expect(await client.readCountries(signal)).toEqual([country]);
     expect(fetcher.mock.calls.every(([, init]) => init?.signal === signal)).toBe(true);
   });
 
@@ -607,7 +607,7 @@ describe("same-origin album HTTP client", () => {
       "/api/albums/album%2Fid/spreads/new?confirmPlacements=true",
     ];
 
-    const templates = await client.templates("photos_only");
+    const templates = await client.readTemplates("photos_only");
     const inserted = await client.addSpread("album/id", "chapter/id", "opening");
     await client.replaceChapterComposition("album/id", "chapter", ["opening", "before", "new"], ["opening", "new", "before"]);
     const occupied = await client.changeSpreadTemplate("album/id", "new", "layout", false).catch((failure: unknown) => failure);
@@ -633,7 +633,7 @@ describe("same-origin album HTTP client", () => {
         .mockResolvedValue(new Response(JSON.stringify({ templates: [{ id: "invalid", name: "Invalid", slots }] })));
       const client = makeHttpAlbumClient(fetcher);
 
-      await expect(client.templates("album_start")).rejects.toThrow();
+      await expect(client.readTemplates("album_start")).rejects.toThrow();
     },
   );
 
@@ -684,10 +684,10 @@ describe("same-origin album HTTP client", () => {
 
     const signal = new AbortController().signal;
     const [chapters, composition, countries, photoRoot] = await Promise.all([
-      client.chapters("album/id", signal),
-      client.composition("album/id", signal),
-      client.countries(signal),
-      client.photoSource(signal),
+      client.readChapters("album/id", signal),
+      client.readComposition("album/id", signal),
+      client.readCountries(signal),
+      client.readPhotoSource(signal),
     ]);
     const createdVacation = await client.createChapter("album/id", vacation);
     const updatedVacation = await client.updateChapter("album/id", "chapter/id", vacation);
@@ -735,7 +735,7 @@ describe("same-origin album HTTP client", () => {
     const expectedRead = ["/api/chapters/chapter%2Fid/photos", { method: "GET", headers: { Accept: "application/json" }, signal: controller.signal }];
     const expectedRefresh = ["/api/chapters/chapter%2Fid/photo-import", { method: "PUT", headers: { Accept: "application/json" } }];
 
-    const loaded = await client.chapterPhotos("chapter/id", controller.signal);
+    const loaded = await client.readChapterPhotos("chapter/id", controller.signal);
     const queued = await client.refreshPhotos("chapter/id");
     const coalesced = await client.refreshPhotos("chapter/id");
 
@@ -743,7 +743,7 @@ describe("same-origin album HTTP client", () => {
     expect(queued).toBe("queued");
     expect(coalesced).toBe("coalesced");
     await expect(client.refreshPhotos("chapter/id")).rejects.toThrow();
-    await expect(client.chapterPhotos("chapter/id", controller.signal)).rejects.toEqual(expectedFailure);
+    await expect(client.readChapterPhotos("chapter/id", controller.signal)).rejects.toEqual(expectedFailure);
     expect(fetcher.mock.calls[0]).toEqual(expectedRead);
     expect(fetcher.mock.calls[1]).toEqual(expectedRefresh);
   });

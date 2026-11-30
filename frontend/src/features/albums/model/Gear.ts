@@ -30,8 +30,8 @@ export interface CameraSelection {
   readonly lensIds: readonly string[];
 }
 export interface GearClient {
-  readonly gearCatalog: (signal?: AbortSignal) => Promise<GearCatalog>;
-  readonly chapterGear: (albumId: string, chapterId: string, signal?: AbortSignal) => Promise<readonly CameraSelection[]>;
+  readonly readGearCatalog: (signal?: AbortSignal) => Promise<GearCatalog>;
+  readonly readChapterGear: (albumId: string, chapterId: string, signal?: AbortSignal) => Promise<readonly CameraSelection[]>;
   readonly saveChapterGear: (albumId: string, chapterId: string, cameras: readonly CameraSelection[]) => Promise<void>;
   readonly createCamera: (details: CameraDetails) => Promise<Camera>;
   readonly updateCamera: (id: string, details: CameraDetails) => Promise<void>;
@@ -70,7 +70,7 @@ export function validateGear(selected: readonly CameraSelection[], catalog: Gear
   return undefined;
 }
 
-export function sameGear(left: readonly CameraSelection[], right: readonly CameraSelection[]): boolean {
+export function isSameGear(left: readonly CameraSelection[], right: readonly CameraSelection[]): boolean {
   return (
     left.length === right.length &&
     left.every((row, index) => {

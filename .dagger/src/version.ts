@@ -1,4 +1,4 @@
-export function releaseVersion(now: Date): string {
+export function formatReleaseVersion(now: Date): string {
   const day = [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()].join(".");
   const time = [now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds()]
     .map((value) => String(value).padStart(2, "0"))

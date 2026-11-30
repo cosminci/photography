@@ -58,7 +58,7 @@ export function AlbumDialog(props: {
     if (active()) props.onClose();
   }
 
-  async function finish() {
+  async function publishSavedAlbum() {
     if (!active() || !confirmed()) return;
     setPublishing(true);
     setError(undefined);
@@ -77,7 +77,7 @@ export function AlbumDialog(props: {
 
   async function reconcile() {
     await save.reconcile();
-    await finish();
+    await publishSavedAlbum();
   }
 
   async function submit(event: SubmitEvent) {
@@ -85,7 +85,7 @@ export function AlbumDialog(props: {
     /* v8 ignore next */
     if (unavailable() !== undefined) return;
     if (confirmed()) {
-      await finish();
+      await publishSavedAlbum();
       return;
     }
     const validation = validateYear(year());
@@ -98,7 +98,7 @@ export function AlbumDialog(props: {
     if (save.draft() === undefined) save.begin(selectedYear);
     else save.change(selectedYear);
     await save.commit();
-    await finish();
+    await publishSavedAlbum();
   }
 
   return (

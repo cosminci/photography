@@ -44,14 +44,14 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         _        <- repository.create(album, buildCover(album))
         _        <- sql"DELETE FROM cover".update.run.transact(xa)
-        metadata <- repository.metadata(album.id)
-        chapters <- repository.chapters(album.id)
+        metadata <- repository.readMetadata(album.id)
+        chapters <- repository.readChapters(album.id)
         planning <- repository.readPlanning(album.id)
         _        <- sql"DELETE FROM spread".update.run.transact(xa)
         changed  <- repository.rename(album.id, changedTitle)
         synopsis <- repository.saveSynopsis(album.id, text = "Replacement")
         authors  <- repository.saveAuthors(album.id, Author.all)
-        retained <- repository.metadata(album.id)
+        retained <- repository.readMetadata(album.id)
       yield
         assertEquals(metadata, MetadataResult.Found(buildMetadata(album)))
         assertEquals(chapters, ChaptersResult.Found(Vector.empty[ChapterMetadata]))
@@ -83,14 +83,14 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         _                <- repository.create(album, buildCover(album))
         country          <- saveMetadata.transact(xa)
-        chapters         <- repository.chapters(album.id)
+        chapters         <- repository.readChapters(album.id)
         planning         <- repository.readPlanning(album.id)
         _                <- sql"UPDATE chapter SET position = -1 WHERE id = $chapter".update.run.transact(xa)
-        invalidOrder     <- repository.chapters(album.id)
+        invalidOrder     <- repository.readChapters(album.id)
         _                <- misalignPeriod.transact(xa)
-        invalidPeriod    <- repository.chapters(album.id)
+        invalidPeriod    <- repository.readChapters(album.id)
         _                <- (restorePeriod >> sql"DELETE FROM chapter_country".update.run).transact(xa)
-        missingCountries <- repository.chapters(album.id)
+        missingCountries <- repository.readChapters(album.id)
       yield
         val expected = ChapterMetadata(
           ChapterId(chapter),
@@ -122,7 +122,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         val expected = SpreadResult.Found(Located.AlbumOpening(album.opening))
         for
           created  <- repository.create(album, buildCover(album).copy(spineOwner = owner))
-          found    <- repository.metadata(album.id)
+          found    <- repository.readMetadata(album.id)
           opening  <- composition.findSpread(album.id, album.opening.id).transact(xa)
           spine    <- sql"SELECT spine_owner FROM cover".query[String].unique.transact(xa)
           sides    <- sql"SELECT side FROM cover_slot ORDER BY side".query[String].to[Vector].transact(xa)
@@ -165,7 +165,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         results <- Vector(first, second).parTraverse(album => repository.create(album, buildCover(album)))
         before  <- countInitialRows.transact(xa)
         _       <- repository.create(later, buildCover(later))
-        loaded  <- repository.metadata(later.id)
+        loaded  <- repository.readMetadata(later.id)
         after   <- countInitialRows.transact(xa)
       yield
         val created   = results.collect { case CreateResult.Created => () }.size
@@ -183,13 +183,13 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         _         <- repository.create(album, buildCover(album))
         before    <- countInitialRows.transact(xa)
-        metadata  <- repository.metadata(missing)
-        chapters  <- repository.chapters(missing)
+        metadata  <- repository.readMetadata(missing)
+        chapters  <- repository.readChapters(missing)
         planning  <- repository.readPlanning(missing)
         renamed   <- repository.rename(missing, changedTitle)
         synopsis  <- repository.saveSynopsis(missing, text = "")
         authors   <- repository.saveAuthors(missing, Author.all)
-        retained  <- repository.metadata(album.id)
+        retained  <- repository.readMetadata(album.id)
         owned     <- countInitialRows.transact(xa)
         templates <- sql"SELECT count(*) FROM spread_template".query[Long].unique.transact(xa)
       yield
@@ -247,7 +247,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         for
           _        <- repository.create(album, buildCover(album))
           _        <- (sql"PRAGMA ignore_check_constraints=ON".update.run >> Fragment.const(s"UPDATE album SET $invalid").update.run).transact(xa)
-          metadata <- repository.metadata(album.id)
+          metadata <- repository.readMetadata(album.id)
           listed   <- repository.list(offset = 0, limit = 6)
           renamed  <- repository.rename(album.id, changedTitle)
           synopsis <- repository.saveSynopsis(album.id, text = "Replacement")
@@ -255,9 +255,9 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         yield
           assertEquals(metadata, MetadataResult.Failed(Failure.DatabaseFailure))
           assertEquals(listed, ListResult.Failed(Failure.DatabaseFailure))
-          assert(fieldFailure(renamed).getMessage.nonEmpty)
-          assert(fieldFailure(synopsis).getMessage.nonEmpty)
-          assert(fieldFailure(authors).getMessage.nonEmpty)
+          assert(extractFieldFailure(renamed).getMessage.nonEmpty)
+          assert(extractFieldFailure(synopsis).getMessage.nonEmpty)
+          assert(extractFieldFailure(authors).getMessage.nonEmpty)
     }
 
   test("should report unavailable persistence explicitly"):
@@ -268,8 +268,8 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         _        <- sql"DROP TABLE album".update.run.transact(xa)
         listed   <- repository.list(offset = 0, limit = 6)
         created  <- repository.create(album, buildCover(album))
-        found    <- repository.metadata(album.id)
-        chapters <- repository.chapters(album.id)
+        found    <- repository.readMetadata(album.id)
+        chapters <- repository.readChapters(album.id)
         planning <- repository.readPlanning(album.id)
         renamed  <- repository.rename(album.id, changedTitle)
       yield
@@ -278,7 +278,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         assertEquals(found, MetadataResult.Failed(Failure.DatabaseFailure))
         assertEquals(chapters, ChaptersResult.Failed(Failure.DatabaseFailure))
         assertEquals(planning, PlanningResult.Failed(Failure.DatabaseFailure))
-        assert(fieldFailure(renamed).getMessage.nonEmpty)
+        assert(extractFieldFailure(renamed).getMessage.nonEmpty)
 
   test("should preserve Unicode synopsis text and all nonempty author combinations, including synopsis clearing"):
     buildTransactor.use: xa =>
@@ -293,7 +293,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
           val expected = buildMetadata(album).copy(synopsis = text, authors = authors)
           for
             result   <- repository.saveAuthors(album.id, authors)
-            metadata <- repository.metadata(album.id)
+            metadata <- repository.readMetadata(album.id)
           yield
             assertEquals(result, SaveAuthorsResult.Saved(expected))
             assertEquals(metadata, MetadataResult.Found(expected))
@@ -315,11 +315,11 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
           synopsis <- repository.saveSynopsis(album.id, text = "changed")
           authors  <- repository.saveAuthors(album.id, Set(Author.Mara).refineUnsafe[MinLength[1]])
           renamed  <- repository.rename(album.id, changedTitle)
-          found    <- repository.metadata(album.id)
+          found    <- repository.readMetadata(album.id)
         yield
-          assert(fieldFailure(synopsis).getMessage.nonEmpty)
-          assert(fieldFailure(authors).getMessage.nonEmpty)
-          assert(fieldFailure(renamed).getMessage.nonEmpty)
+          assert(extractFieldFailure(synopsis).getMessage.nonEmpty)
+          assert(extractFieldFailure(authors).getMessage.nonEmpty)
+          assert(extractFieldFailure(renamed).getMessage.nonEmpty)
           assertEquals(found, MetadataResult.Found(buildMetadata(album)))
     }
 
@@ -331,7 +331,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         _        <- repository.create(album, buildCover(album))
         failures <- invalid.traverse(value => Fragment.const(s"UPDATE album SET authors = $value").update.run.transact(xa).attempt)
-        retained <- repository.metadata(album.id)
+        retained <- repository.readMetadata(album.id)
       yield
         assert(failures.forall(_.isLeft))
         assertEquals(retained, MetadataResult.Found(buildMetadata(album)))
@@ -347,7 +347,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         repository.create(album, buildCover(album)) >>
           repository.saveAuthors(album.id, authors).map(assertEquals(_, SaveAuthorsResult.Saved(expected)))
       val read = buildConnection(path).use: xa =>
-        SqliteAlbumRepository.make[IO](xa).metadata(album.id).map(assertEquals(_, MetadataResult.Found(expected)))
+        SqliteAlbumRepository.make[IO](xa).readMetadata(album.id).map(assertEquals(_, MetadataResult.Found(expected)))
       FlywayMigrator.make[IO](path).use(_.migrate) >> save >> read
 
   test("should report lost commit acknowledgements without replaying field mutations"):
@@ -372,7 +372,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
             synopsis <- uncertain.saveSynopsis(album.id, text = "Saved once")
             authors  <- uncertain.saveAuthors(album.id, selected)
             renamed  <- uncertain.rename(album.id, changedTitle)
-            found    <- repository.metadata(album.id)
+            found    <- repository.readMetadata(album.id)
             writes   <- sql"SELECT field, count(*) FROM field_audit GROUP BY field ORDER BY field".query[(String, Long)].to[Vector].transact(xa)
           yield
             val expected = buildMetadata(album).copy(title = changedTitle, synopsis = "Saved once", authors = selected)
@@ -395,14 +395,14 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         synopsis <- unavailable.saveSynopsis(album.id, text = "unsaved")
         authors  <- unavailable.saveAuthors(album.id, Author.all)
         renamed  <- unavailable.rename(album.id, changedTitle)
-        retained <- repository.metadata(album.id)
+        retained <- repository.readMetadata(album.id)
       yield
         assertEquals(synopsis, SaveSynopsisResult.Uncertain(failure))
         assertEquals(authors, SaveAuthorsResult.Uncertain(failure))
         assertEquals(renamed, RenameResult.Failed(failure))
         assertEquals(retained, MetadataResult.Found(buildMetadata(album)))
 
-  private def fieldFailure(result: SaveSynopsisResult | SaveAuthorsResult | RenameResult) = result match
+  private def extractFieldFailure(result: SaveSynopsisResult | SaveAuthorsResult | RenameResult) = result match
     case RenameResult.Failed(cause)       => cause
     case SaveSynopsisResult.Failed(cause) => cause
     case SaveAuthorsResult.Failed(cause)  => cause

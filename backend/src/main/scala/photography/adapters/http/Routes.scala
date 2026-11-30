@@ -29,15 +29,15 @@ object Routes:
 
   def make[F[_]: Monad](access: EditingAccess[F])(definitions: Routes[F]): HttpRoutes[F] =
     def serve[A](request: Request[F], route: Route[F, A]): F[Response[F]] =
-      def decoded: F[Response[F]] = route.decode.flatMap(_.fold(_.pure[F], route.handle))
+      def decodeAndHandle: F[Response[F]] = route.decode.flatMap(_.fold(_.pure[F], route.handle))
       route.access match
-        case Access.Public             => decoded
+        case Access.Public             => decodeAndHandle
         case Access.Editor(protection) =>
           val grantIdResult = protection match
             case Protection.ActiveTab                                                                      => none[GrantId].asRight[String]
             case _: Protection.OwnSpread | _: Protection.OwnAlbumOpening | _: Protection.OwnChapterOpening =>
-              requiredId(request, "X-Editor-Grant").map(value => GrantId(value).some)
-            case _: Protection.ChangeSpreads | _: Protection.OwnPhotoSpread => optionalId(request, "X-Editor-Grant").map(_.map(GrantId(_)))
+              parseRequiredId(request, "X-Editor-Grant").map(value => GrantId(value).some)
+            case _: Protection.ChangeSpreads | _: Protection.OwnPhotoSpread => parseOptionalId(request, "X-Editor-Grant").map(_.map(GrantId(_)))
           (readConnection(request), grantIdResult).tupled match
             case Left(message)                   => Response[F](Status.BadRequest).withEntity(Map("code" -> message)).pure[F]
             case Right((connection, maybeGrant)) =>

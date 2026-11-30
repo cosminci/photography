@@ -128,13 +128,13 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
           response  <- app.run(bind(session.id, tab))
           events    <- response.body.through(ServerSentEvent.decoder[IO]).compile.toVector
           bound     <- IO.fromEither(events.flatMap(_.data).headOption.toRight[Throwable](new AssertionError("Missing bound event")).flatMap(parse))
-          read      <- app.run(connected(Method.GET, suffix = "", bound))
+          read      <- app.run(buildConnectedRequest(Method.GET, suffix = "", bound))
           readBody  <- read.as[Json]
-          heartbeat <- app.run(connected(Method.POST, "/heartbeat", bound))
+          heartbeat <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", bound))
           heartbeatBody <- heartbeat.as[Json]
-          rename        <- app.run(connected(Method.PATCH, suffix = "", bound).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
+          rename        <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", bound).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
           renameBody    <- rename.as[Json]
-          departure     <- app.run(connected(Method.DELETE, "/binding", bound))
+          departure     <- app.run(buildConnectedRequest(Method.DELETE, "/binding", bound))
           departureBody <- departure.as[Json]
         yield
           val expected = Json.obj("code" -> Json.fromString(code))
@@ -173,15 +173,15 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         before         <- refs.get
         events         <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
         elapsed        <- IO.monotonic
-        read           <- app.run(connected(Method.GET, suffix = "", binding))
-        heartbeat      <- app.run(connected(Method.POST, "/heartbeat", binding))
-        renamed        <- app.run(connected(Method.PATCH, suffix = "", binding).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
+        read           <- app.run(buildConnectedRequest(Method.GET, suffix = "", binding))
+        heartbeat      <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", binding))
+        renamed        <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
         renamedBody    <- renamed.as[Json]
         invalidNames   <-
           Vector(Json.obj("alias" -> Json.fromString(" ")), Json.obj("alias" -> Json.fromInt(1)), Json.obj("extra" -> Json.True)).traverse(body =>
-            app.run(connected(Method.PATCH, suffix = "", binding).withEntity(body)).map(_.status)
+            app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(body)).map(_.status)
           )
-        departure     <- app.run(connected(Method.DELETE, "/binding", binding))
+        departure     <- app.run(buildConnectedRequest(Method.DELETE, "/binding", binding))
         departureBody <- departure.as[Json]
         after         <- refs.get
       yield
@@ -232,7 +232,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     Request[IO](uri = Uri.unsafeFromString(s"$base/events"))
       .putHeaders("X-Editor-Session" -> session.value.toString, "X-Editor-Tab" -> document)
 
-  private def connected(method: Method, suffix: String, binding: Json) =
+  private def buildConnectedRequest(method: Method, suffix: String, binding: Json) =
     val cursor  = binding.hcursor
     val headers =
       for
@@ -261,11 +261,11 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     override def authorizeConnection(connection: EditorConnection): IO[ConnectionAuthorizationResult] = manager.authorizeConnection(connection)
     override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] =
       manager.register(owner, alias, maybeSession)
-    override def bind(session: SessionId, tab: TabId): IO[BindResult]                              = manager.bind(session, tab)
-    override def unbind(connection: EditorConnection): IO[UnbindResult]                            = UnbindResult.Rejected(failure).pure[IO]
-    override def heartbeat(connection: EditorConnection): IO[HeartbeatResult]                      = HeartbeatResult.Rejected(failure).pure[IO]
-    override def read(connection: EditorConnection): IO[ReadResult]                                = ReadResult.Rejected(failure).pure[IO]
-    override def ownershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
+    override def bind(session: SessionId, tab: TabId): IO[BindResult]               = manager.bind(session, tab)
+    override def unbind(connection: EditorConnection): IO[UnbindResult]             = UnbindResult.Rejected(failure).pure[IO]
+    override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] = HeartbeatResult.Rejected(failure).pure[IO]
+    override def read(connection: EditorConnection): IO[ReadResult]                 = ReadResult.Rejected(failure).pure[IO]
+    override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
       Stream.emit(OwnershipChangeResult.Rejected(failure))
     override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
       manager.select(connection, revision, target)
@@ -293,11 +293,11 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         refs.update(calls => calls.copy(bindings = calls.bindings :+ (session, tab))).as(binding)
       override def unbind(connection: EditorConnection): IO[UnbindResult] =
         refs.update(calls => calls.copy(releases = calls.releases :+ connection)).as(UnbindResult.Released)
-      override def heartbeat(connection: EditorConnection): IO[HeartbeatResult] =
+      override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] =
         refs.update(calls => calls.copy(heartbeats = calls.heartbeats :+ connection)).as(HeartbeatResult.Alive(session))
       override def read(connection: EditorConnection): IO[ReadResult] =
         refs.update(calls => calls.copy(reads = calls.reads :+ connection)).as(ReadResult.Current(session))
-      override def ownershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
+      override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
         Stream.emit(OwnershipChangeResult.Changed) ++ Stream.never[IO]
       override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
         new AssertionError("Unexpected target selection").raiseError[IO, SelectResult]

@@ -410,7 +410,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
         case value: Spread.PhotosOnly   => buildAlbumWithSpreads(spreads = Vector(value))
       val expected   = SpreadPlacement(SpreadPlacementId(buildUuid(index = 1000L)), slot, photo, untouched, CaptionCorner.BottomRight)
       val populated  = replaceTestPlacements(target, placements = Vector(expected))
-      val savedReads = responses(Vector(target, populated, populated, target).map: spread =>
+      val savedReads = replayResponses(Vector(target, populated, populated, target).map: spread =>
         AlbumCompositionRepository.SpreadResult.Found(spread match
           case value: Spread.AlbumStart   => Located.AlbumOpening(value)
           case value: Spread.ChapterStart => Located.ChapterOpening(chapter.id, value)
@@ -424,10 +424,10 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
         fresh   <- manager.editPlacements(album.id, target.id, Edit.Place(slot, photo))
         writes  <- refs.placementWrites.get
       yield
-        assertEquals(describePlacementResult(placed), Vector(expected))
+        assertEquals(extractSavedPlacements(placed), Vector(expected))
         assertEquals(read, PlacementReadResult.Found(populated))
         assertEquals(removed, PlacementResult.Saved(target))
-        assertEquals(describePlacementResult(fresh), Vector(expected.copy(id = SpreadPlacementId(buildUuid(index = 1001L)))))
+        assertEquals(extractSavedPlacements(fresh), Vector(expected.copy(id = SpreadPlacementId(buildUuid(index = 1001L)))))
         val expectedWrites = Vector(
           target.id -> Vector(expected),
           target.id -> Vector.empty[SpreadPlacement],
@@ -455,7 +455,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       firstOccupied.copy(placements = Vector(movedSource, incoming)),
       firstOccupied.copy(placements = Vector(movedSource))
     )
-    val savedReads = responses(snapshots.map(spread => AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, spread))))
+    val savedReads = replayResponses(snapshots.map(spread => AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, spread))))
 
     for
       manager      <- buildManager(refs, maybeAlbum = current.some, spreadReads = savedReads.some)
@@ -516,7 +516,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val photo        = PhotoId(buildUuid(index = 570L))
     val foreignPhoto = PhotoId(buildUuid(index = 590L))
     val missing      = PhotoId(buildUuid(index = 9999L))
-    val inspections  = responses(Vector(
+    val inspections  = replayResponses(Vector(
       PhotoPlacementRepository.InspectResult.Found(inCollection = false, placed = false),
       PhotoPlacementRepository.InspectResult.NotFound,
       PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = false),
@@ -586,7 +586,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val refs        = Refs()
     val observed    = NonEmptyList.of(chapterOpening.id, first.id, second.id)
     val proposed    = NonEmptyList.of(chapterOpening.id, second.id, first.id)
-    val savedOrders = responses(Vector(observed.some, proposed.some))
+    val savedOrders = replayResponses(Vector(observed.some, proposed.some))
 
     for
       manager <- buildManager(refs, orderReads = savedOrders.some)
@@ -656,7 +656,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       )
     )
     val populated  = buildAlbumWithSpreads(Vector(firstOccupied, second))
-    val savedReads = responses(Vector(
+    val savedReads = replayResponses(Vector(
       AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, firstOccupied)),
       AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, expected)),
       AlbumCompositionRepository.SpreadResult.Found(Located.AlbumOpening(albumOpening))
@@ -742,7 +742,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     case value: Spread.ChapterStart => value.copy(placements = placements)
     case value: Spread.PhotosOnly   => value.copy(placements = placements)
 
-  private def describePlacementResult(result: PlacementResult) = result match
+  private def extractSavedPlacements(result: PlacementResult) = result match
     case PlacementResult.Saved(spread) => spread.placements
     case other                         => fail(s"Expected saved placements, obtained $other")
 
@@ -822,7 +822,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
   private def buildUuid(index: Long) = new UUID(0L, index)
 
-  private def responses[A](values: Vector[A]): IO[A] =
+  private def replayResponses[A](values: Vector[A]): IO[A] =
     val remaining = Ref.unsafe[IO, Vector[A]](values)
     val next      = remaining.modify:
       case head +: tail => (tail, head.some)

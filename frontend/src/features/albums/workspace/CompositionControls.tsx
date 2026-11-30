@@ -3,7 +3,7 @@ import type { PlacementSession } from "./PlacementSession";
 import type { PlacementEdit } from "../model/Placement";
 import "./preview.css";
 
-export function CompositionControls(props: { session: PlacementSession; unavailable: string | undefined; reader: boolean; feedbackId?: string }) {
+export function CompositionControls(props: { session: PlacementSession; unavailable: string | undefined; readerOpen: boolean; feedbackId?: string }) {
   const [restoreFocus, setRestoreFocus] = createSignal(false);
   let control: HTMLButtonElement | undefined;
   const spread = createMemo(() => {
@@ -40,7 +40,7 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
   });
 
   return (
-    <Show when={!props.reader}>
+    <Show when={!props.readerOpen}>
       <div class="composition-controls" role="group" aria-label="Saved composition settings">
         <Show when={spread()}>
           {(saved) => (

@@ -1,10 +1,10 @@
 import * as Dagger from "@dagger.io/dagger";
 import { JDK_IMAGE, TARGET_PLATFORM } from "../buildEnv";
 import { buildFrontend } from "./frontend";
-import { backendCache } from "./cache";
+import { mountBackendCaches } from "./cache";
 
 export function stageBackend(source: Dagger.Directory): Dagger.Directory {
-  return backendCache(
+  return mountBackendCaches(
     Dagger.dag
       .container({ platform: TARGET_PLATFORM as Dagger.Platform })
       .from(JDK_IMAGE)
@@ -19,7 +19,7 @@ export function stageBackend(source: Dagger.Directory): Dagger.Directory {
 }
 
 export function checkBackend(source: Dagger.Directory): Dagger.Container {
-  return backendCache(
+  return mountBackendCaches(
     Dagger.dag
       .container()
       .from(JDK_IMAGE)

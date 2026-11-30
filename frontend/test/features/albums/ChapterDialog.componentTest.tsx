@@ -185,9 +185,9 @@ describe("ChapterDialog", () => {
           albumId: "album",
           maybeChapterId: kind === "created" ? undefined : chapter.id,
           client: buildAlbumClient({
-            gearCatalog: vi.fn().mockResolvedValue(catalog),
-            chapterGear: vi.fn().mockResolvedValue([]),
-            chapters: vi.fn().mockResolvedValue([chapter]),
+            readGearCatalog: vi.fn().mockResolvedValue(catalog),
+            readChapterGear: vi.fn().mockResolvedValue([]),
+            readChapters: vi.fn().mockResolvedValue([chapter]),
           }),
         },
       },
@@ -206,7 +206,7 @@ describe("ChapterDialog", () => {
   });
 
   it("should preserve an acknowledged identity and report its absence instead of guessing another chapter", async () => {
-    const built = build({ client: { chapters: vi.fn().mockResolvedValue([]) } });
+    const built = build({ client: { readChapters: vi.fn().mockResolvedValue([]) } });
     await ready();
     built.metadata.setRecovery("acknowledged");
 
@@ -216,7 +216,7 @@ describe("ChapterDialog", () => {
 
   it("should compare uncertain metadata against the saved chapter and use its observed details when recording a later correction", async () => {
     const observed = { ...chapter, name: "Saved by another editor" };
-    const built = build({ client: { chapters: vi.fn().mockResolvedValue([observed]) } });
+    const built = build({ client: { readChapters: vi.fn().mockResolvedValue([observed]) } });
     await ready();
 
     expect(await built.metadata.options().read(details)).toBeUndefined();
@@ -241,7 +241,7 @@ describe("ChapterDialog", () => {
       sensorFormat: "aps_c" as const,
     };
     const lens = { id: "lens", code: "lens", name: "Lens", mount: "sony_e" as const, coverage: "aps_c" as const };
-    const built = build({ client: { gearCatalog: vi.fn().mockResolvedValue({ cameras: [body], lenses: [lens] }) } });
+    const built = build({ client: { readGearCatalog: vi.fn().mockResolvedValue({ cameras: [body], lenses: [lens] }) } });
     await ready();
     const fields = required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]);
 
@@ -278,7 +278,7 @@ describe("ChapterDialog", () => {
 
   it("should retain a failed gear acquisition and metadata draft until retry and forward catalog management", async () => {
     const gearCatalog = vi.fn().mockRejectedValueOnce(new Error("Catalog offline")).mockResolvedValue(catalog);
-    const built = build({ client: { gearCatalog } });
+    const built = build({ client: { readGearCatalog: gearCatalog } });
     await screen.findByRole("alert");
     fireEvent.input(screen.getByRole("textbox", { name: "Location / name" }), { target: { value: "Retained location" } });
     fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
@@ -303,8 +303,8 @@ describe("ChapterDialog", () => {
 
   it.each(["resolve", "reject"] as const)("should abort pending initial gear acquisition and ignore its late $outcome", async (outcome) => {
     const pending = deferred<typeof catalog>();
-    const gearCatalog = vi.fn<Props["resources"]["client"]["gearCatalog"]>().mockReturnValue(pending.promise);
-    const built = build({ client: { gearCatalog } });
+    const gearCatalog = vi.fn<Props["resources"]["client"]["readGearCatalog"]>().mockReturnValue(pending.promise);
+    const built = build({ client: { readGearCatalog: gearCatalog } });
     const signal = required(gearCatalog.mock.lastCall?.[0]);
 
     fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
@@ -366,7 +366,7 @@ describe("ChapterDialog", () => {
     expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith({ ...details, start: "2025-12-30", end: "2026-01-02" });
   });
   it("should acquire creation defaults, require an explicit type and submit Home metadata without vacation fields", async () => {
-    const client = buildAlbumClient({ gearCatalog: vi.fn().mockResolvedValue(catalog), chapters: vi.fn().mockResolvedValue([]) });
+    const client = buildAlbumClient({ readGearCatalog: vi.fn().mockResolvedValue(catalog), readChapters: vi.fn().mockResolvedValue([]) });
     const built = build({
       props: {
         chapter: undefined,
@@ -397,7 +397,7 @@ describe("ChapterDialog", () => {
     built.metadata.setUnavailable("Saving content. Please wait.");
     fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
     expect(built.metadata.state.commit).toHaveBeenCalledTimes(2);
-    expect(client.chapterGear).not.toHaveBeenCalled();
+    expect(client.readChapterGear).not.toHaveBeenCalled();
   });
 
   it("should reacquire book metadata on a new access generation and fence a superseded read before rebasing gear", async () => {
@@ -411,23 +411,23 @@ describe("ChapterDialog", () => {
     built.gear.options().onCompleted?.(draft, selection);
     expect(built.props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
     const metadata = deferred<readonly (typeof chapter)[]>();
-    vi.mocked(built.client.chapters).mockReturnValueOnce(metadata.promise);
+    vi.mocked(built.client.readChapters).mockReturnValueOnce(metadata.promise);
     setAuthority(3);
     const read = built.gear.options().read(draft);
     await waitFor(() => {
-      expect(built.client.chapters).toHaveBeenCalledTimes(2);
+      expect(built.client.readChapters).toHaveBeenCalledTimes(2);
     });
     setAuthority(4);
     metadata.resolve([chapter]);
     expect(await read).toEqual([]);
-    vi.mocked(built.client.chapters).mockResolvedValue([]);
+    vi.mocked(built.client.readChapters).mockResolvedValue([]);
     await expect(built.gear.options().read(draft)).rejects.toBeInstanceOf(AlbumRequestError);
-    vi.mocked(built.client.chapters).mockResolvedValue([chapter]);
+    vi.mocked(built.client.readChapters).mockResolvedValue([chapter]);
     expect(await built.gear.options().read(draft)).toEqual([]);
-    const metadataReads = vi.mocked(built.client.chapters).mock.calls.length;
+    const metadataReads = vi.mocked(built.client.readChapters).mock.calls.length;
     expect(await built.gear.options().read({ chapterId: chapter.id, cameras: [] })).toEqual([]);
-    expect(built.client.chapters).toHaveBeenCalledTimes(metadataReads);
-    expect(built.client.chapterGear).toHaveBeenCalledWith("album", chapter.id, expect.any(AbortSignal));
+    expect(built.client.readChapters).toHaveBeenCalledTimes(metadataReads);
+    expect(built.client.readChapterGear).toHaveBeenCalledWith("album", chapter.id, expect.any(AbortSignal));
   });
 
   it("should resume remaining gear only after independently confirmed metadata readback and retain subsequent gear reconciliation", async () => {
@@ -480,9 +480,9 @@ function build(overrides: { props?: Partial<Props>; client?: Partial<Props["reso
     return metadata.state;
   });
   const client = buildAlbumClient({
-    gearCatalog: vi.fn().mockResolvedValue(catalog),
-    chapterGear: vi.fn().mockResolvedValue([]),
-    chapters: vi.fn().mockResolvedValue([chapter]),
+    readGearCatalog: vi.fn().mockResolvedValue(catalog),
+    readChapterGear: vi.fn().mockResolvedValue([]),
+    readChapters: vi.fn().mockResolvedValue([chapter]),
     saveChapterGear: vi.fn().mockResolvedValue(undefined),
     ...overrides.client,
   });

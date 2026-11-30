@@ -316,9 +316,9 @@ describe("photo pane browser controls", () => {
   });
 
   it("should measure fractional content bounds, coalesce observer work and cancel its pending frame on exit", () => {
-    let frame: FrameRequestCallback | undefined;
+    let runFrame: FrameRequestCallback | undefined;
     const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frame = callback;
+      runFrame = callback;
       return 7;
     });
     const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
@@ -346,8 +346,8 @@ describe("photo pane browser controls", () => {
     notify();
     notify();
     expect(request).toHaveBeenCalledOnce();
-    if (frame === undefined) throw new Error("Missing scheduled measurement");
-    frame(0);
+    if (runFrame === undefined) throw new Error("Missing scheduled measurement");
+    runFrame(0);
     expect(screen.getByRole("img", { name: "Photo.jpg" })).toBe(image);
     expect(image).toHaveStyle({ width: "308.5px" });
     notify();
@@ -360,7 +360,7 @@ describe("photo pane browser controls", () => {
     const retryInventory = vi.fn();
     const refresh = vi.fn();
     const [state, setState] = createSignal<PhotoInventory["processing"]["state"]>("queued");
-    const [other, setOther] = createSignal<PhotoInventory["processing"]["state"]>("running");
+    const [homeState, setHomeState] = createSignal<PhotoInventory["processing"]["state"]>("running");
     const [failedRead, setFailedRead] = createSignal(false);
     render(() => (
       <PhotoPane
@@ -371,7 +371,7 @@ describe("photo pane browser controls", () => {
         ]}
         inventories={{
           chapter: { ...inventory, processing: { ...inventory.processing, state: state() } },
-          home: { ...inventory, photos: [], processing: { ...inventory.processing, state: other() } },
+          home: { ...inventory, photos: [], processing: { ...inventory.processing, state: homeState() } },
         }}
         inventoryErrors={failedRead() ? { home: "Unavailable inventory" } : {}}
         scheduling={{}}
@@ -392,13 +392,13 @@ describe("photo pane browser controls", () => {
     expect(refresh).not.toHaveBeenCalled();
 
     setState("running");
-    setOther("completed");
+    setHomeState("completed");
     expect(button).toHaveAttribute("aria-disabled", "true");
     setState("failed");
     expect(button).not.toHaveAttribute("aria-disabled");
     expect(button).toHaveFocus();
 
-    setOther("running");
+    setHomeState("running");
     setFailedRead(true);
     expect(button).not.toHaveAttribute("aria-disabled");
     fireEvent.click(button);

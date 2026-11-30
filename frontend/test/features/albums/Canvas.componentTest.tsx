@@ -59,7 +59,7 @@ describe("Canvas", () => {
       onChoose,
       onEditText,
       unavailable: undefined,
-      reader: false,
+      isReadOnly: false,
       highlightedSlot: photo.id,
     };
     render(() => <SpreadCanvas slots={slots()} title="Title" text="Saved text" label="Chapter" gear="Saved gear" editing={editing} />);
@@ -75,7 +75,7 @@ describe("Canvas", () => {
       choice: editing.choice,
       onChoose,
       unavailable: undefined,
-      reader: false,
+      isReadOnly: false,
       highlighted: true,
     });
     expect(vi.mocked(EditorialText).mock.lastCall?.[0].text).toBe("Saved text");
@@ -83,7 +83,7 @@ describe("Canvas", () => {
       title: "Title",
       text: "Saved text",
       gear: "Saved gear",
-      synopsis: false,
+      isSynopsis: false,
       textWidth: undefined,
     });
     const edit = screen.getByRole("button", { name: "Edit chapter description" });
@@ -119,7 +119,7 @@ describe("Canvas", () => {
       onEditText: vi.fn(),
       unavailable: undefined,
       textUnavailable: "Read content",
-      reader: false,
+      isReadOnly: false,
     };
     render(() => <SpreadCanvas slots={[text]} title="Title" text="Synopsis" label="Synopsis" synopsisCountries={countries()} editing={editing} />);
 
@@ -151,7 +151,7 @@ describe("Canvas", () => {
       choice: undefined,
       onChoose: vi.fn(),
       unavailable: undefined,
-      get reader() {
+      get isReadOnly() {
         return reader();
       },
     };

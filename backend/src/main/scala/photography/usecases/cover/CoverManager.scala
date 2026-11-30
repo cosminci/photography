@@ -34,7 +34,7 @@ object CoverManager:
       val read = covers.read(album).map:
         case CoverRepository.ReadResult.Found(value) => ReadResult.Found(compose(value))
         case CoverRepository.ReadResult.NotFound     => ReadResult.CoverNotFound
-      coordinate(ReadResult.Failed)(Transaction[Db, F].run(read))
+      recoverAsFailed(ReadResult.Failed)(Transaction[Db, F].run(read))
 
     override def setSpineOwner(album: AlbumId, owner: SpineOwner): F[SetSpineOwnerResult] =
       val mutation = covers.read(album).flatMap:
@@ -45,10 +45,10 @@ object CoverManager:
             case CoverRepository.SetSpineOwnerResult.NotFound => SetSpineOwnerResult.CoverNotFound
             case CoverRepository.SetSpineOwnerResult.Updated  =>
               SetSpineOwnerResult.Saved(current.copy(cover = current.cover.copy(spineOwner = owner)))
-      coordinate(SetSpineOwnerResult.Failed)(Transaction[Db, F].run(mutation))
+      recoverAsFailed(SetSpineOwnerResult.Failed)(Transaction[Db, F].run(mutation))
 
     override def edit(album: AlbumId, request: Edit): F[Result] =
-      coordinate(Result.Failed):
+      recoverAsFailed(Result.Failed):
         prepareEdit(request).flatMap: change =>
           val mutation = covers.read(album).flatMap:
             case CoverRepository.ReadResult.NotFound      => Result.CoverNotFound.pure[Db]
@@ -115,7 +115,7 @@ object CoverManager:
     private def findPlacement(values: Vector[CoverPlacement], id: CoverPlacementId) =
       values.find(_.id.value === id.value).toRight(Failure.PlacementNotFound)
 
-    private def coordinate[A](failed: A)(body: F[A]) =
+    private def recoverAsFailed[A](failed: A)(body: F[A]) =
       MonadCancelThrow[F].uncancelable: _ =>
         body.handleErrorWith(error => Logger[F].error(error)("Cover action failed").as(failed))
 

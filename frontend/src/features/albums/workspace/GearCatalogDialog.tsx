@@ -34,16 +34,16 @@ export function GearCatalogDialog(props: {
       return undefined;
     },
     read: async (command) => {
-      const current = await props.client.gearCatalog(controller.signal);
+      const current = await props.client.readGearCatalog(controller.signal);
       if (!active) throw new Error("Catalog editor is closed");
       setCatalog(current);
       props.onChanged(current);
       const id = command.operation === "delete" ? command.id : (maybeReceipt?.id ?? command.maybeId);
-      const entries: readonly (Camera | Lens)[] = command.kind === "camera" ? current.cameras : current.lenses;
+      const gearEntries: readonly (Camera | Lens)[] = command.kind === "camera" ? current.cameras : current.lenses;
       const entry =
         id === undefined && command.operation === "save"
-          ? entries.find((item) => item.code === command.details.code)
-          : entries.find((item) => item.id === id);
+          ? gearEntries.find((item) => item.code === command.details.code)
+          : gearEntries.find((item) => item.id === id);
       if (entry === undefined && command.operation === "save" && save.recovery() === "acknowledged")
         throw new AlbumRequestError(404, "The saved catalog entry could not be found. Read saved gear again.");
       return entry;
@@ -77,7 +77,7 @@ export function GearCatalogDialog(props: {
     setLoading(true);
     setError(undefined);
     try {
-      const current = await props.client.gearCatalog(controller.signal);
+      const current = await props.client.readGearCatalog(controller.signal);
       if (active) {
         setCatalog(current);
         props.onChanged(current);
