@@ -1,130 +1,138 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { CoverCanvas, SpreadCanvas, getCoverCredits, type CanvasPhotos } from "../../../src/features/albums/workspace/Canvas";
-import { PhotoSlot } from "../../../src/features/albums/workspace/PhotoSlot";
-import { EditorialText } from "../../../src/features/albums/workspace/EditorialText";
-import { CoverSurface } from "../../../src/features/albums/workspace/CoverSurface";
-import type { Slot } from "../../../src/features/albums/model/Workspace";
+import { createCaptionEditing } from "../../../src/features/albums/workspace/PhotoCaption";
 import { buildPlacementSession } from "./PlacementSessionStub";
 import { coverGeometries } from "./CoverGeometry";
 
-vi.mock("../../../src/features/albums/workspace/PhotoSlot", () => ({ PhotoSlot: vi.fn(() => null) }));
-vi.mock("../../../src/features/albums/workspace/EditorialText", () => ({ EditorialText: vi.fn(() => null) }));
-vi.mock("../../../src/features/albums/workspace/CoverSurface", () => ({
-  CoverSurface: vi.fn((props: Parameters<typeof CoverSurface>[0]) => (
-    <>
-      {props.back}
-      {props.front}
-      {props.children}
-    </>
-  )),
-}));
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
-});
+afterEach(cleanup);
 
 const text = { id: "text", kind: "text" as const, x: 50, y: 4, width: 40, height: 90 };
 const photo = { id: "slot", kind: "photo" as const, x: 2, y: 4, width: 23, height: 42 };
+const transform = { x: 0, y: 0, zoom: 1, mirrored: false };
+const savedPhoto = {
+  id: "photo",
+  filename: "Saved.jpg",
+  width: 1200,
+  height: 800,
+  capturedLocal: null,
+  caption: "Saved caption",
+  thumbnail: { url: "/saved.jpg", width: 600, height: 400 },
+};
+const spreadPlacement = {
+  id: "placement",
+  kind: "spread",
+  slotId: photo.id,
+  photoId: savedPhoto.id,
+  captionCorner: "bottom_right",
+  transform,
+} as const;
+
+function buildEditing(session: CanvasPhotos["session"], options?: Partial<Omit<CanvasPhotos, "session" | "isReadOnly">>): CanvasPhotos {
+  return { session, photos: [], choice: undefined, onChoose: vi.fn(), unavailable: undefined, isReadOnly: false, ...options };
+}
 
 describe("Canvas", () => {
-  it("should project text, visible photo geometry and independent placement data into child inputs", () => {
+  it("should render saved chapter content and focus the highlighted photo slot", () => {
     const refs = buildPlacementSession();
-    const savedPhoto = {
-      id: "photo",
-      filename: "Saved.jpg",
-      width: 1200,
-      height: 800,
-      capturedLocal: null,
-      caption: null,
-      thumbnail: { url: "/saved.jpg", width: 600, height: 400 },
-    };
-    const placement = {
-      id: "placement",
-      kind: "spread" as const,
-      slotId: photo.id,
-      photoId: savedPhoto.id,
-      captionCorner: "bottom_right" as const,
-      transform: { x: 0, y: 0, zoom: 1, mirrored: false },
-    };
-    refs.setPlacements([placement]);
-    const [slots, setSlots] = createSignal<readonly Slot[]>([text, photo]);
-    const onChoose = vi.fn();
-    const onEditText = vi.fn();
-    const editing: CanvasPhotos = {
-      session: refs.session,
-      photos: [savedPhoto],
-      choice: { kind: "photo", photoId: savedPhoto.id },
-      onChoose,
-      onEditText,
-      unavailable: undefined,
-      isReadOnly: false,
-      highlightedSlot: photo.id,
-    };
-    render(() => <SpreadCanvas slots={slots()} title="Title" text="Saved text" label="Chapter" gear="Saved gear" editing={editing} />);
-    const child = vi.mocked(PhotoSlot).mock.lastCall?.[0];
-    if (child === undefined) throw new Error("Photo slot was not supplied");
+    refs.setPlacements([spreadPlacement]);
+    const editing = buildEditing(refs.session, { photos: [savedPhoto], highlightedSlot: photo.id });
 
-    expect({ ...child }).toMatchObject({
-      slotId: photo.id,
-      label: "Photo slot 1",
-      placement,
-      photo: savedPhoto,
-      session: refs.session,
-      choice: editing.choice,
-      onChoose,
-      unavailable: undefined,
-      isReadOnly: false,
-      highlighted: true,
-    });
-    expect(vi.mocked(EditorialText).mock.lastCall?.[0].text).toBe("Saved text");
-    expect({ ...vi.mocked(EditorialText).mock.lastCall?.[0] }).toEqual({
-      title: "Title",
-      text: "Saved text",
-      gear: "Saved gear",
-      isSynopsis: false,
-      textWidth: undefined,
-    });
+    render(() => <SpreadCanvas slots={[text, photo]} title="Title" text="Saved text" label="Chapter" gear="Saved gear" editing={editing} />);
+
+    const composition = within(screen.getByRole("group", { name: "Chapter composition" }));
+    const chapter = within(composition.getByRole("group", { name: "Chapter text" }));
+    expect(chapter.getByText("Title")).toBeVisible();
+    expect(chapter.getByText("Saved text")).toBeVisible();
+    expect(chapter.getByRole("group", { name: "Chapter gear" })).toHaveTextContent("Saved gear");
+    const slot = composition.getByRole("group", { name: "Photo slot 1" });
+    expect(slot).toHaveFocus();
+    expect(within(slot).getByRole("img", { name: "Saved.jpg" })).toHaveAttribute("src", "/saved.jpg");
+    expect(within(slot).getByText("Saved caption")).toHaveAttribute("data-corner", "bottom_right");
+  });
+
+  it("should open the chapter description editor from its visible command", async () => {
+    const user = userEvent.setup();
+    const onEditText = vi.fn();
+    const editing = buildEditing(buildPlacementSession().session, { onEditText });
+    render(() => <SpreadCanvas slots={[text]} title="Title" text="Saved text" label="Chapter" editing={editing} />);
     const edit = screen.getByRole("button", { name: "Edit chapter description" });
-    fireEvent.click(edit);
+
+    await user.click(edit);
+
+    expect(edit).toHaveFocus();
     expect(onEditText).toHaveBeenCalledExactlyOnceWith(edit);
-    setSlots([
-      text,
-      {
-        ...photo,
-        presentation: {
-          bleed: ["left"],
-          contentBox: photo,
-          visibleBox: { x: 0, y: 4, width: 25, height: 42 },
-        },
-      },
-    ]);
-    expect(vi.mocked(PhotoSlot).mock.lastCall?.[0].width).toBe(595.2755);
+  });
+
+  it("should use the bleed box for the photo frame and keep the caption inset", () => {
+    const refs = buildPlacementSession();
+    refs.setPlacements([spreadPlacement]);
+    const editing = buildEditing(refs.session, { photos: [savedPhoto] });
+    const bleedPhoto = {
+      ...photo,
+      presentation: { bleed: ["left"] as const, contentBox: photo, visibleBox: { x: 0, y: 4, width: 25, height: 42 } },
+    };
+
+    render(() => <SpreadCanvas slots={[bleedPhoto]} title="Title" text="Saved text" label="Chapter" editing={editing} />);
+
+    const slot = screen.getByRole("group", { name: "Photo slot 1" });
+    expect(slot.parentElement).toHaveStyle({
+      left: "0%",
+      top: "4%",
+      width: "25%",
+      height: "42%",
+      "--caption-left": "8%",
+    });
+    const image = within(slot).getByRole<HTMLImageElement>("img", { name: "Saved.jpg" });
+    expect(Number.parseFloat(image.style.height)).toBeCloseTo(123.46);
+  });
+
+  it("should show an empty slot after its acknowledged placement is removed", () => {
+    const refs = buildPlacementSession();
+    refs.setPlacements([spreadPlacement]);
+    const editing = buildEditing(refs.session, { photos: [savedPhoto] });
+    render(() => <SpreadCanvas slots={[photo]} title="Title" text="" label="Chapter" editing={editing} />);
+    const slot = within(screen.getByRole("group", { name: "Photo slot 1" }));
+    expect(slot.getByRole("img", { name: "Saved.jpg" })).toBeVisible();
+
     refs.setPlacements([]);
-    expect(vi.mocked(PhotoSlot).mock.lastCall?.[0].placement).toBeUndefined();
-    expect(vi.mocked(PhotoSlot).mock.lastCall?.[0].photo).toBeUndefined();
-    setSlots([]);
-    expect(screen.queryByRole("button", { name: "Edit chapter description" })).not.toBeInTheDocument();
+
+    expect(slot.getByRole("button", { name: "Photo slot 1: empty" })).toBeEnabled();
+    expect(slot.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("should explain why a caption cannot be edited after losing ownership", () => {
+    const refs = buildPlacementSession();
+    refs.setPlacements([spreadPlacement]);
+    const reason = "This editor no longer owns the chapter.";
+
+    render(() => {
+      const editing = buildEditing(refs.session, {
+        photos: [savedPhoto],
+        ownershipUnavailable: reason,
+        captions: createCaptionEditing({ save: vi.fn(), read: vi.fn(), onBlock: vi.fn() }),
+      });
+      return <SpreadCanvas slots={[photo]} title="Title" text="" label="Chapter" editing={editing} />;
+    });
+
+    const slot = within(screen.getByRole("group", { name: "Photo slot 1" }));
+    const caption = slot.getByRole("button", { name: "Edit caption for Saved.jpg" });
+    expect(caption).toHaveAttribute("aria-disabled", "true");
+    expect(caption).toHaveAccessibleDescription(reason);
   });
 
   it("should render synopsis artwork, report failed flags and restore changed country artwork", () => {
     const refs = buildPlacementSession();
     const [countries, setCountries] = createSignal<readonly { id: string; name: string; code: string }[]>([{ id: "jp", name: "Japan", code: "JP" }]);
-    const editing: CanvasPhotos = {
-      session: refs.session,
-      photos: [],
-      choice: undefined,
-      onChoose: vi.fn(),
-      onEditText: vi.fn(),
-      unavailable: undefined,
-      textUnavailable: "Read content",
-      isReadOnly: false,
-    };
+    const editing = buildEditing(refs.session, { onEditText: vi.fn(), textUnavailable: "Read content" });
     render(() => <SpreadCanvas slots={[text]} title="Title" text="Synopsis" label="Synopsis" synopsisCountries={countries()} editing={editing} />);
 
     expect(screen.getByRole("img", { name: "Japan flag" })).toHaveAttribute("href", "/flags/jp.png");
-    expect(vi.mocked(EditorialText).mock.lastCall?.[0].textWidth).toBe(50);
+    const synopsis = screen.getByRole("group", { name: "Synopsis text" });
+    expect(synopsis).toHaveTextContent("Synopsis");
+    expect(synopsis).toHaveStyle({ width: "50%" });
     expect(screen.getByRole("button", { name: "Edit synopsis" })).toBeDisabled();
     fireEvent.error(screen.getByRole("img", { name: "Japan flag" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Flag artwork is unavailable for Japan.");
@@ -142,15 +150,16 @@ describe("Canvas", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("should project acknowledged cover sides and ownership while leaving acquisition and placement to collaborators", () => {
+  it("should render acknowledged cover geometry and update the visible spine owner", () => {
     const refs = buildPlacementSession();
+    const frontPhoto = { ...savedPhoto, id: "front-photo", filename: "Front.jpg", thumbnail: { ...savedPhoto.thumbnail, url: "/front.jpg" } };
+    refs.setPlacements([
+      { kind: "cover", id: "back-placement", slotId: "back", photoId: savedPhoto.id, transform },
+      { kind: "cover", id: "front-placement", slotId: "front", photoId: frontPhoto.id, transform },
+    ]);
     const [reader, setReader] = createSignal(false);
     const editing: CanvasPhotos = {
-      session: refs.session,
-      photos: [],
-      choice: undefined,
-      onChoose: vi.fn(),
-      unavailable: undefined,
+      ...buildEditing(refs.session, { photos: [savedPhoto, frontPhoto] }),
       get isReadOnly() {
         return reader();
       },
@@ -167,15 +176,15 @@ describe("Canvas", () => {
       geometry: coverGeometries.front,
     });
 
-    expect(
-      vi
-        .mocked(PhotoSlot)
-        .mock.calls.map(([props]) => ({ ...props }))
-        .map((props) => props.slotId),
-    ).toEqual(["back", "front"]);
-    expect(screen.getByText("by Cosmin & Mara · 2026")).toBeInTheDocument();
-    expect(vi.mocked(CoverSurface).mock.lastCall?.[0].geometry).toBe(coverGeometries.front);
-    expect(vi.mocked(CoverSurface).mock.lastCall?.[0].spineOwner).toBe("front");
+    const cover = within(screen.getByRole("group", { name: /Cover: back/ }));
+    expect(cover.getByText("by Cosmin & Mara · 2026")).toBeVisible();
+    const back = cover.getByRole("group", { name: "Back cover" });
+    const front = cover.getByRole("group", { name: "Front cover" });
+    expect(back.parentElement).toHaveStyle({ left: "0%", width: "49%" });
+    expect(front.parentElement).toHaveStyle({ left: "49%", width: "51%" });
+    expect(within(back).getByRole("img", { name: "Saved.jpg" })).toHaveAttribute("src", "/saved.jpg");
+    expect(within(front).getByRole("img", { name: "Front.jpg" })).toHaveAttribute("src", "/front.jpg");
+    expect(cover.getByRole("img", { name: "Spine: front cover" })).toHaveStyle({ left: "49%", width: "2%" });
     refs.setSnapshot({
       kind: "cover",
       placements: [],
@@ -185,7 +194,9 @@ describe("Canvas", () => {
       pageCount: 30,
       geometry: coverGeometries.back,
     });
-    expect(screen.getByText("Spine/gutter: back cover")).toBeInTheDocument();
+    expect(cover.getByRole("img", { name: "Spine: back cover" })).toBeVisible();
+    expect(cover.getByRole("group", { name: "Front cover" }).parentElement).toHaveStyle({ left: "51%", width: "49%" });
+    expect(cover.getByText("Spine/gutter: back cover")).toBeVisible();
     setReader(true);
     expect(screen.getByRole("img", { name: /Cover: back/ })).toHaveAttribute("aria-busy", "false");
     refs.setSnapshot({
@@ -195,6 +206,37 @@ describe("Canvas", () => {
       layout: { kind: "photos_only", templateId: "layout", slots: [], bleed: { state: "disabled", available: true } },
     });
     expect(screen.getByRole("img", { name: /Cover: back/ })).toHaveAttribute("aria-busy", "true");
+  });
+
+  it.each([
+    ["Back cover", "back"],
+    ["Front cover", "front"],
+  ] as const)("should place a chosen photo on the acknowledged %s slot", async (label, slotId) => {
+    const user = userEvent.setup();
+    const refs = buildPlacementSession();
+    refs.setSnapshot({
+      kind: "cover",
+      placements: [],
+      frontSlotId: "front",
+      backSlotId: "back",
+      spineOwner: "front",
+      pageCount: 30,
+      geometry: coverGeometries.front,
+    });
+    const onChoose = vi.fn();
+    const editing = buildEditing(refs.session, {
+      photos: [savedPhoto],
+      choice: { kind: "photo", photoId: savedPhoto.id },
+      onChoose,
+    });
+    render(() => <CoverCanvas title="Title" year={2026} authors={["Mara"]} editing={editing} />);
+    const cover = within(screen.getByRole("group", { name: /Cover: back/ }));
+    const target = within(cover.getByRole("group", { name: label })).getByRole("button", { name: `${label}: empty` });
+
+    await user.click(target);
+
+    expect(refs.session.edit).toHaveBeenCalledExactlyOnceWith({ operation: "place", photoId: savedPhoto.id, slotId });
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it("should reject unavailable attribution and preserve display order independently of selection order", () => {
