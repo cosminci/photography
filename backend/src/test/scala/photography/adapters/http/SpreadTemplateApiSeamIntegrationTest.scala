@@ -57,12 +57,13 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
         ListPhotosOnlyTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure),
         ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
       )
-    val photosRequest    = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/photos-only"))
-    val chapterRequest   = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/chapter-start"))
-    val expectedPhoto    = """{"kind":"photo","x":0.0,"y":0.0,"width":21.0,"height":28.0}"""
-    val expectedText     = """{"kind":"text","x":21.0,"y":0.0,"width":21.0,"height":28.0}"""
-    val expectedPhotos   = parse(s"""{"templates":[{"id":"${photoLayout.id.value}","name":"Single","slots":[$expectedPhoto]}]}""")
-    val expectedChapters = parse(s"""{"templates":[{"id":"${chapterLayout.id.value}","name":"Opening","slots":[$expectedPhoto,$expectedText]}]}""")
+    val photosRequest                  = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/photos-only"))
+    val chapterRequest                 = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/chapter-start"))
+    val expectedPhoto                  = """{"kind":"photo","x":0.0,"y":0.0,"width":21.0,"height":28.0}"""
+    val expectedText                   = """{"kind":"text","x":21.0,"y":0.0,"width":21.0,"height":28.0}"""
+    val expectedPhotoTemplatesResult   = parse(s"""{"templates":[{"id":"${photoLayout.id.value}","name":"Single","slots":[$expectedPhoto]}]}""")
+    val expectedChapterTemplatesResult =
+      parse(s"""{"templates":[{"id":"${chapterLayout.id.value}","name":"Opening","slots":[$expectedPhoto,$expectedText]}]}""")
 
     for
       photos            <- catalogs.run(photosRequest)
@@ -74,9 +75,9 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
       failedChapters    <- unavailable.run(chapterRequest)
       failedChapterBody <- failedChapters.as[Json]
     yield
-      assertEquals(photos.status   -> photoBody, Status.Ok                   -> expectedPhotos.fold(error => fail(error.message), identity))
-      assertEquals(chapters.status -> chapterBody, Status.Ok                 -> expectedChapters.fold(error => fail(error.message), identity))
-      assertEquals(failed.status   -> failedBody, Status.InternalServerError -> Json.obj("code" -> Json.fromString("service_failure")))
+      assertEquals(photos.status   -> photoBody, Status.Ok   -> expectedPhotoTemplatesResult.fold(error => fail(error.message), identity))
+      assertEquals(chapters.status -> chapterBody, Status.Ok -> expectedChapterTemplatesResult.fold(error => fail(error.message), identity))
+      assertEquals(failed.status         -> failedBody, Status.InternalServerError        -> Json.obj("code" -> Json.fromString("service_failure")))
       assertEquals(failedChapters.status -> failedChapterBody, Status.InternalServerError -> Json.obj("code" -> Json.fromString("service_failure")))
 
   private def buildCatalogApi(

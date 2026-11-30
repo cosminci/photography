@@ -57,10 +57,10 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
         val invalidReplacements = invalidSlots.traverse: slot =>
           val replacement = Vector(first.copy(slot = slot))
           for
-            result  <- repository.replace(album, placements = replacement).transact(xa).attempt
-            current <- repository.read(album).transact(xa)
-            foreign <- repository.read(foreignAlbum).transact(xa)
-          yield (result.isLeft, current, foreign)
+            replaceResult <- repository.replace(album, placements = replacement).transact(xa).attempt
+            current       <- repository.read(album).transact(xa)
+            foreign       <- repository.read(foreignAlbum).transact(xa)
+          yield (replaceResult.isLeft, current, foreign)
         val expectedForeign =
           ReadResult.Found(Stored(foreignCover, placements = Vector.empty[CoverPlacement], interiorSpreads = 0, specifications = specifications))
         val expectedMoved = ReadResult.Found(Stored(cover, placements = swapped, interiorSpreads = 1, specifications = specifications))
@@ -71,22 +71,22 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
         val interrupted   = Transactor.after.set(xa, xa.strategy.after >> cause.raiseError[ConnectionIO, Unit])
 
         for
-          _                  <- seedComposition.transact(xa)
-          empty              <- repository.read(album).transact(xa)
-          missing            <- repository.read(absent).transact(xa)
-          missingReplacement <- repository.replace(absent, placements = Vector.empty[CoverPlacement]).transact(xa)
-          firstSave          <- repository.replace(album, placements = Vector(first, second)).transact(xa)
-          saved              <- repository.read(album).transact(xa)
-          swapSave           <- repository.replace(album, placements = swapped).transact(xa)
-          moved              <- repository.read(album).transact(xa)
-          failed             <- repository.replace(album, placements = Vector(first, second.copy(photo = firstPhoto))).transact(xa).attempt
-          retained           <- repository.read(album).transact(xa)
-          rejectedSlots      <- invalidReplacements
-          uncertain          <- repository.replace(album, placements = Vector(first)).transact(interrupted).attempt
-          committed          <- repository.read(album).transact(xa)
-          release            <- repository.replace(album, placements = Vector.empty[CoverPlacement]).transact(xa)
-          removed            <- repository.read(album).transact(xa)
-          title              <- sql"SELECT title FROM album WHERE id = ${album.value}".query[String].unique.transact(xa)
+          _                      <- seedComposition.transact(xa)
+          empty                  <- repository.read(album).transact(xa)
+          missing                <- repository.read(absent).transact(xa)
+          missingReplacement     <- repository.replace(absent, placements = Vector.empty[CoverPlacement]).transact(xa)
+          firstSave              <- repository.replace(album, placements = Vector(first, second)).transact(xa)
+          saved                  <- repository.read(album).transact(xa)
+          swapSave               <- repository.replace(album, placements = swapped).transact(xa)
+          moved                  <- repository.read(album).transact(xa)
+          duplicatePhotoResult   <- repository.replace(album, placements = Vector(first, second.copy(photo = firstPhoto))).transact(xa).attempt
+          retained               <- repository.read(album).transact(xa)
+          rejectedSlots          <- invalidReplacements
+          uncertainReplaceResult <- repository.replace(album, placements = Vector(first)).transact(interrupted).attempt
+          committed              <- repository.read(album).transact(xa)
+          release                <- repository.replace(album, placements = Vector.empty[CoverPlacement]).transact(xa)
+          removed                <- repository.read(album).transact(xa)
+          title                  <- sql"SELECT title FROM album WHERE id = ${album.value}".query[String].unique.transact(xa)
         yield
           assertEquals(empty, expectedEmpty)
           assertEquals(missing, ReadResult.NotFound)
@@ -96,10 +96,10 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
           assertEquals(release, ReplaceResult.Replaced)
           assertEquals(saved, expectedSaved)
           assertEquals(moved, expectedMoved)
-          assert(failed.isLeft)
+          assert(duplicatePhotoResult.isLeft)
           assertEquals(retained, moved)
           assertEquals(rejectedSlots, Vector.fill(invalidSlots.size)((true, expectedMoved, expectedForeign)))
-          assertEquals(uncertain, cause.asLeft[ReplaceResult])
+          assertEquals(uncertainReplaceResult, cause.asLeft[ReplaceResult])
           assertEquals(committed, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
           assertEquals(removed, empty)
           assertEquals(title, "Album")
@@ -119,21 +119,21 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
         val interrupted = Transactor.after.set(xa, xa.strategy.after >> cause.raiseError[ConnectionIO, Unit])
 
         for
-          _         <- seedComposition.transact(xa)
-          _         <- repository.replace(album, placements = Vector(first, second)).transact(xa)
-          front     <- repository.setSpineOwner(album, SpineOwner.Front).transact(xa)
-          saved     <- repository.read(album).transact(xa)
-          _         <- repository.replace(album, placements = Vector(first)).transact(xa)
-          later     <- repository.read(album).transact(xa)
-          missing   <- repository.setSpineOwner(absent, SpineOwner.Front).transact(xa)
-          lost      <- repository.setSpineOwner(album, SpineOwner.Back).transact(interrupted).attempt
-          finalRead <- repository.read(album).transact(xa)
+          _                         <- seedComposition.transact(xa)
+          _                         <- repository.replace(album, placements = Vector(first, second)).transact(xa)
+          front                     <- repository.setSpineOwner(album, SpineOwner.Front).transact(xa)
+          saved                     <- repository.read(album).transact(xa)
+          _                         <- repository.replace(album, placements = Vector(first)).transact(xa)
+          later                     <- repository.read(album).transact(xa)
+          missing                   <- repository.setSpineOwner(absent, SpineOwner.Front).transact(xa)
+          uncertainSpineOwnerResult <- repository.setSpineOwner(album, SpineOwner.Back).transact(interrupted).attempt
+          finalRead                 <- repository.read(album).transact(xa)
         yield
           assertEquals(front, SetSpineOwnerResult.Updated)
           assertEquals(saved, expectedSaved)
           assertEquals(later, ReadResult.Found(Stored(changed, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
           assertEquals(missing, SetSpineOwnerResult.NotFound)
-          assertEquals(lost, cause.asLeft[SetSpineOwnerResult])
+          assertEquals(uncertainSpineOwnerResult, cause.asLeft[SetSpineOwnerResult])
           assertEquals(finalRead, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
 
   test("should reject invalid persisted cover shape, identities and transforms and propagate unavailable reads"):
@@ -150,18 +150,18 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
         val unavailable      = sql"ALTER TABLE placement RENAME TO inaccessible".update.run >> repository.read(album)
 
         for
-          _         <- seedComposition.transact(xa)
-          missing   <- missingSide.transact(xa).attempt
-          identity  <- invalidIdentity.transact(xa).attempt
-          _         <- repository.replace(album, placements = Vector(first)).transact(xa)
-          transform <- invalidTransform.transact(xa).attempt
-          failed    <- unavailable.transact(xa).attempt
-          retained  <- repository.read(album).transact(xa)
+          _                      <- seedComposition.transact(xa)
+          missingSideResult      <- missingSide.transact(xa).attempt
+          invalidIdentityResult  <- invalidIdentity.transact(xa).attempt
+          _                      <- repository.replace(album, placements = Vector(first)).transact(xa)
+          invalidTransformResult <- invalidTransform.transact(xa).attempt
+          unavailableCoverResult <- unavailable.transact(xa).attempt
+          retained               <- repository.read(album).transact(xa)
         yield
-          assert(missing.isLeft)
-          assert(identity.isLeft)
-          assert(transform.isLeft)
-          assert(failed.isLeft)
+          assert(missingSideResult.isLeft)
+          assert(invalidIdentityResult.isLeft)
+          assert(invalidTransformResult.isLeft)
+          assert(unavailableCoverResult.isLeft)
           assertEquals(retained, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
 
   test("should return owned opening and photo spread counts and the sizing catalog and fail explicitly without specifications"):
@@ -181,31 +181,29 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
                 SELECT $id, id, 'photos_only', NULL, 'c', $position FROM spread_template WHERE kind = 'photos_only' LIMIT 1""".update.run.void
         }
         val clearSpecifications = sql"DELETE FROM cover_specification".update.run >> repository.read(album)
+        val addChapterOpening   = sql"""INSERT INTO spread
+          SELECT $chapterOpening, id, 'chapter_start', NULL, 'c', 0 FROM spread_template WHERE kind = 'chapter_start' LIMIT 1""".update.run
+        val addSixteenthSpread = sql"""INSERT INTO spread
+          SELECT $sixteenth, id, 'photos_only', NULL, 'c', 14 FROM spread_template WHERE kind = 'photos_only' LIMIT 1""".update.run
 
         for
-          _ <- seedComposition.transact(xa)
-          _ <- sql"""INSERT INTO spread
-                     SELECT $chapterOpening, id, 'chapter_start', NULL, 'c', 0 FROM spread_template WHERE kind = 'chapter_start' LIMIT 1""".update.run.transact(
-            xa
-          )
-          _       <- addSpreads.transact(xa)
-          fifteen <- repository.read(album).transact(xa)
-          _       <- sql"""INSERT INTO spread
-                     SELECT $sixteenth, id, 'photos_only', NULL, 'c', 14 FROM spread_template WHERE kind = 'photos_only' LIMIT 1""".update.run.transact(
-            xa
-          )
-          sixteen  <- repository.read(album).transact(xa)
-          foreign  <- repository.read(foreignAlbum).transact(xa)
-          _        <- sql"DELETE FROM spread WHERE id = $sixteenth".update.run.transact(xa)
-          restored <- repository.read(album).transact(xa)
-          failed   <- clearSpecifications.transact(xa).attempt
-          retained <- repository.read(album).transact(xa)
+          _                         <- seedComposition.transact(xa)
+          _                         <- addChapterOpening.transact(xa)
+          _                         <- addSpreads.transact(xa)
+          fifteen                   <- repository.read(album).transact(xa)
+          _                         <- addSixteenthSpread.transact(xa)
+          sixteen                   <- repository.read(album).transact(xa)
+          foreign                   <- repository.read(foreignAlbum).transact(xa)
+          _                         <- sql"DELETE FROM spread WHERE id = $sixteenth".update.run.transact(xa)
+          restored                  <- repository.read(album).transact(xa)
+          clearSpecificationsResult <- clearSpecifications.transact(xa).attempt
+          retained                  <- repository.read(album).transact(xa)
         yield
           assertEquals(fifteen, ReadResult.Found(empty))
           assertEquals(sixteen, ReadResult.Found(empty.copy(interiorSpreads = 16)))
           assertEquals(foreign, ReadResult.Found(empty.copy(cover = foreignCover, interiorSpreads = 0)))
           assertEquals(restored, fifteen)
-          assertEquals(failed.isLeft, true)
+          assertEquals(clearSpecificationsResult.isLeft, true)
           assertEquals(retained, restored)
 
   private def seedComposition =

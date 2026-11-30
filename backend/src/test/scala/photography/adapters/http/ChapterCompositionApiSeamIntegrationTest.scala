@@ -36,52 +36,54 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
     "spreadIds"         -> Json.arr(Json.fromString(opening.value.toString))
   )
 
+  private def invalidMembership = Scenario(
+    "reject invalid membership",
+    ReplacementResult.Invalid,
+    Status.BadRequest,
+    Json.obj("message" -> Json.fromString("Retain the opening and every spread exactly once")).some
+  )
+  private def missingComposition = Scenario(
+    "report missing scoped composition",
+    ReplacementResult.NotFound,
+    Status.NotFound,
+    Json.obj("code" -> Json.fromString("chapter_not_found")).some
+  )
+  private def staleOrder = Scenario(
+    "reject stale observed order",
+    ReplacementResult.Stale,
+    Status.Conflict,
+    Json.obj("code" -> Json.fromString("composition_changed")).some
+  )
+  private def failedAcquisition = Scenario(
+    "distinguish failed pre-write acquisition",
+    ReplacementResult.Failed,
+    Status.InternalServerError,
+    Json.obj("code" -> Json.fromString("service_failure")).some
+  )
+  private def uncertainWrite = Scenario(
+    "preserve an uncertain write outcome",
+    ReplacementResult.Uncertain,
+    Status.InternalServerError,
+    Json.obj("code" -> Json.fromString("write_uncertain")).some
+  )
   private val scenarios = Vector(
     Scenario("save the observed order", ReplacementResult.Saved, Status.NoContent, none[Json]),
-    Scenario(
-      "reject invalid membership",
-      ReplacementResult.Invalid,
-      Status.BadRequest,
-      Json.obj("message" -> Json.fromString("Retain the opening and every spread exactly once")).some
-    ),
-    Scenario(
-      "report missing scoped composition",
-      ReplacementResult.NotFound,
-      Status.NotFound,
-      Json.obj("code" -> Json.fromString("chapter_not_found")).some
-    ),
-    Scenario(
-      "reject stale observed order",
-      ReplacementResult.Stale,
-      Status.Conflict,
-      Json.obj("code" -> Json.fromString("composition_changed")).some
-    ),
-    Scenario(
-      "distinguish failed pre-write acquisition",
-      ReplacementResult.Failed,
-      Status.InternalServerError,
-      Json.obj("code" -> Json.fromString("service_failure")).some
-    ),
-    Scenario(
-      "preserve an uncertain write outcome",
-      ReplacementResult.Uncertain,
-      Status.InternalServerError,
-      Json.obj("code" -> Json.fromString("write_uncertain")).some
-    )
+    invalidMembership,
+    missingComposition,
+    staleOrder,
+    failedAcquisition,
+    uncertainWrite
   )
   scenarios.foreach { scenario =>
     test(s"should ${scenario.name}"):
-      val refs        = Refs()
-      val program     = buildManager(refs, scenario.result)
-      val definitions = ChapterCompositionApi.make(program)
-      val declaration = definitions.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
-      assertEquals(declaration, Routes.Access.Editor(EditingAccess.Protection.ActiveTab).some)
+      val refs                = Refs()
+      val program             = buildManager(refs, scenario.result)
+      val definitions         = ChapterCompositionApi.make(program)
+      val maybeDeclaredAccess = definitions.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
+      val replacement         = Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials).withEntity(body)
+      assertEquals(maybeDeclaredAccess, Routes.Access.Editor(EditingAccess.Protection.ActiveTab).some)
       for
-        response <- Routes.make(buildAccess(refs))(definitions).orNotFound.run(Request[IO](
-          Method.PUT,
-          Uri.unsafeFromString(path),
-          headers = credentials
-        ).withEntity(body))
+        response   <- Routes.make(buildAccess(refs))(definitions).orNotFound.run(replacement)
         text       <- response.bodyText.compile.string
         calls      <- refs.orders.get
         admissions <- refs.admissions.get
@@ -103,15 +105,19 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       """{"expectedSpreadIds":["1-1-1-1-1"],"spreadIds":["invalid"]}"""
     )
     val malformed = invalid.traverse_ { value =>
-      routes.run(Request[IO](
-        Method.PUT,
-        Uri.unsafeFromString(path),
-        headers = credentials
-      ).withEntity(value).putHeaders(org.http4s.headers.`Content-Type`(org.http4s.MediaType.application.json)))
+      routes.run {
+        Request[IO](
+          Method.PUT,
+          Uri.unsafeFromString(path),
+          headers = credentials
+        ).withEntity(value).putHeaders(org.http4s.headers.`Content-Type`(org.http4s.MediaType.application.json))
+      }
         .map(response => assertEquals(response.status, Status.BadRequest))
-    } *> routes.run(Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials)
-      .withBodyStream(Stream.emits("{".getBytes(StandardCharsets.UTF_8)).covary[IO])
-      .putHeaders(org.http4s.headers.`Content-Type`(org.http4s.MediaType.application.json))).flatMap: response =>
+    } *> routes.run {
+      Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials)
+        .withBodyStream(Stream.emits("{".getBytes(StandardCharsets.UTF_8)).covary[IO])
+        .putHeaders(org.http4s.headers.`Content-Type`(org.http4s.MediaType.application.json))
+    }.flatMap: response =>
       response.as[Json].map: body =>
         assertEquals(response.status, Status.BadRequest)
         assertEquals(body, Json.obj("message" -> Json.fromString("Supply a valid composition")))

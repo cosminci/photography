@@ -35,57 +35,66 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(requested, Vector(album))
 
   test("should report scoped blocking issues without an attachment"):
-    val chapter = ChapterId(new UUID(0L, 2L))
-    val spread  = SpreadId(new UUID(0L, 3L))
-    val slot    = PhotoSpreadSlotId(new UUID(0L, 4L))
-    val cover   = CoverSlotId(new UUID(0L, 5L))
-    val photo   = PhotoId(new UUID(0L, 6L))
-    val issues  = Vector(
-      (
-        issue = Issue(Code.EmptySynopsis, Severity.Blocking, Target.Album, "Album synopsis is empty."),
-        code = "empty_synopsis",
-        severity = "blocking",
-        target = Json.obj("kind" -> Json.fromString("album"))
-      ),
-      (
-        issue = Issue(Code.EmptyDescription, Severity.Blocking, Target.Chapter(chapter), "Chapter description is empty."),
-        code = "empty_description",
-        severity = "blocking",
-        target = Json.obj("kind" -> Json.fromString("chapter"), "chapter" -> Json.fromString(chapter.value.toString))
-      ),
-      (
-        issue = Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.Slot(spread, slot), "Spread photograph is missing."),
-        code = "empty_photo_slot",
-        severity = "blocking",
-        target = Json.obj(
-          "kind"   -> Json.fromString("slot"),
-          "spread" -> Json.fromString(spread.value.toString),
-          "slot"   -> Json.fromString(slot.value.toString)
-        )
-      ),
-      (
-        issue = Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.CoverSlot(cover), "Cover photograph is missing."),
-        code = "empty_photo_slot",
-        severity = "blocking",
-        target = Json.obj("kind" -> Json.fromString("cover"), "slot" -> Json.fromString(cover.value.toString))
-      ),
-      (
-        issue = Issue(Code.LowResolution, Severity.Warning, Target.Photo(photo), "Photograph has low resolution."),
-        code = "low_resolution",
-        severity = "warning",
-        target = Json.obj("kind" -> Json.fromString("photo"), "photo" -> Json.fromString(photo.value.toString))
-      )
+    val chapter       = ChapterId(new UUID(0L, 2L))
+    val spread        = SpreadId(new UUID(0L, 3L))
+    val slot          = PhotoSpreadSlotId(new UUID(0L, 4L))
+    val cover         = CoverSlotId(new UUID(0L, 5L))
+    val photo         = PhotoId(new UUID(0L, 6L))
+    val emptySynopsis = (
+      issue = Issue(Code.EmptySynopsis, Severity.Blocking, Target.Album, "Album synopsis is empty."),
+      code = "empty_synopsis",
+      severity = "blocking",
+      target = Json.obj("kind" -> Json.fromString("album"))
     )
-    val expected = Json.obj(
-      "code"   -> Json.fromString("export_blocked"),
-      "issues" -> Json.fromValues(issues.map { case (issue, code, severity, target) =>
+    val emptyDescription = (
+      issue = Issue(Code.EmptyDescription, Severity.Blocking, Target.Chapter(chapter), "Chapter description is empty."),
+      code = "empty_description",
+      severity = "blocking",
+      target = Json.obj("kind" -> Json.fromString("chapter"), "chapter" -> Json.fromString(chapter.value.toString))
+    )
+    val spreadSlotTarget = Json.obj(
+      "kind"   -> Json.fromString("slot"),
+      "spread" -> Json.fromString(spread.value.toString),
+      "slot"   -> Json.fromString(slot.value.toString)
+    )
+    val emptySpreadSlot = (
+      issue = Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.Slot(spread, slot), "Spread photograph is missing."),
+      code = "empty_photo_slot",
+      severity = "blocking",
+      target = spreadSlotTarget
+    )
+    val emptyCoverSlot = (
+      issue = Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.CoverSlot(cover), "Cover photograph is missing."),
+      code = "empty_photo_slot",
+      severity = "blocking",
+      target = Json.obj("kind" -> Json.fromString("cover"), "slot" -> Json.fromString(cover.value.toString))
+    )
+    val lowResolution = (
+      issue = Issue(Code.LowResolution, Severity.Warning, Target.Photo(photo), "Photograph has low resolution."),
+      code = "low_resolution",
+      severity = "warning",
+      target = Json.obj("kind" -> Json.fromString("photo"), "photo" -> Json.fromString(photo.value.toString))
+    )
+    val issues = Vector(
+      emptySynopsis,
+      emptyDescription,
+      emptySpreadSlot,
+      emptyCoverSlot,
+      lowResolution
+    )
+    val issuesField = "issues" -> Json.fromValues {
+      issues.map { case (issue, code, severity, target) =>
         Json.obj(
           "code"     -> Json.fromString(code),
           "severity" -> Json.fromString(severity),
           "target"   -> target,
           "message"  -> Json.fromString(issue.message)
         )
-      })
+      }
+    }
+    val expected = Json.obj(
+      "code" -> Json.fromString("export_blocked"),
+      issuesField
     )
 
     for
@@ -120,12 +129,10 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
     val forbidden = new BookExport[IO]:
       override def exportBook(id: AlbumId): IO[Result] = fail("Invalid IDs must not trigger acquisition")
 
+    val invalidAlbum = Request[IO](Method.GET, Uri.unsafeFromString("/api/albums/1-1-1-1-1/indesign-export"))
     for
-      response <- PublicRoutes(BookExportApi.make(forbidden)).orNotFound.run(Request[IO](
-        Method.GET,
-        Uri.unsafeFromString("/api/albums/1-1-1-1-1/indesign-export")
-      ))
-      body <- response.as[Json]
+      response <- PublicRoutes(BookExportApi.make(forbidden)).orNotFound.run(invalidAlbum)
+      body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.NotFound)
       assertEquals(body, Json.obj("code" -> Json.fromString("album_not_found")))

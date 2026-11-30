@@ -22,12 +22,13 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   private val path           = s"/api/albums/${album.value}/composition"
 
   test("should expose ordered membership without acquiring spread geometry"):
-    val calls    = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
-    val members  = NonEmptyList.of(opening, chapterOpening)
-    val expected = Json.obj("spreads" -> Json.arr(
+    val calls        = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
+    val members      = NonEmptyList.of(opening, chapterOpening)
+    val spreadsField = "spreads" -> Json.arr(
       Json.obj("id" -> Json.fromString(opening.id.value.toString), "chapter"        -> Json.Null),
       Json.obj("id" -> Json.fromString(chapterOpening.id.value.toString), "chapter" -> Json.fromString(chapter.value.toString))
-    ))
+    )
+    val expected = Json.obj(spreadsField)
 
     for
       response  <- read(buildRepository(calls, CompositionResult.Found(members).pure[IO]), path)
