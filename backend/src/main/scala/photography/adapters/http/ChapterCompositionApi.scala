@@ -19,11 +19,11 @@ object ChapterCompositionApi:
   final private class LiveChapterCompositionApi[F[_]: Async](spreads: SpreadManager[F]) extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(album) / "chapters" / CanonicalId(chapter) / "composition" =>
-        replace(AlbumId(album), ChapterId(chapter), request)
+        buildReplacementRoute(AlbumId(album), ChapterId(chapter), request)
     }
 
-    private def replace(album: AlbumId, chapter: ChapterId, request: Request[F]) =
-      val save = (order: Order) =>
+    private def buildReplacementRoute(album: AlbumId, chapter: ChapterId, request: Request[F]) =
+      val replacementHandler = (order: Order) =>
         spreads.replaceChapterOrder(album, chapter, order.expected, order.proposed).flatMap:
           case SpreadManager.ReplacementResult.Saved     => NoContent()
           case SpreadManager.ReplacementResult.Invalid   => BadRequest(Map("message" -> "Retain the opening and every spread exactly once"))
@@ -31,9 +31,9 @@ object ChapterCompositionApi:
           case SpreadManager.ReplacementResult.Stale     => Conflict(Map("code" -> "composition_changed"))
           case SpreadManager.ReplacementResult.Failed    => InternalServerError(Map("code" -> "service_failure"))
           case SpreadManager.ReplacementResult.Uncertain => InternalServerError(Map("code" -> "write_uncertain"))
-      Route(Routes.Access.Editor(Protection.ActiveTab), decode(request), save)
+      Route(Routes.Access.Editor(Protection.ActiveTab), decodeReplacementOrder(request), replacementHandler)
 
-    private def decode(request: Request[F]) =
+    private def decodeReplacementOrder(request: Request[F]) =
       JsonBody.decode(request, Decoder[Order], malformed = "Supply a valid composition")(_.message)
         .flatMap(_.fold(message => BadRequest(Map("message" -> message)).map(_.asLeft[Order]), _.asRight[Response[F]].pure[F]))
 
