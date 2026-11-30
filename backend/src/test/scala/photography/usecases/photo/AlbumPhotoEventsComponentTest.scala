@@ -43,13 +43,12 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
 
   test("should register before acknowledgement, coalesce chapter changes, isolate albums and release canceled subscribers"):
     for
-      events       <- AlbumPhotoEvents.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
-      stream       <- events.subscribe(album)
-      received     <- Queue.unbounded[IO, Event]
-      acknowledged <- Deferred[IO, Unit]
-      release      <- Deferred[IO, Unit]
-      pausedSubscriber = readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release))
-      worker          <- pausedSubscriber.compile.drain.start
+      events          <- AlbumPhotoEvents.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
+      stream          <- events.subscribe(album)
+      received        <- Queue.unbounded[IO, Event]
+      acknowledged    <- Deferred[IO, Unit]
+      release         <- Deferred[IO, Unit]
+      worker          <- readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release)).compile.drain.start
       _               <- acknowledged.get
       _               <- (1 to 100).toVector.traverse_(_ => events.invalidate(album, chapter))
       _               <- events.invalidate(album, other)

@@ -50,19 +50,19 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
           assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
       }
 
+    val refs        = Refs()
+    val protection  = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
+    val access      = buildAccess(refs, Result.Completed(()))
+    val server      = Routes.make(access)(buildRoutes(protection, refs.bodyDecodes.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
+    val invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
+
     for
-      decoded <- Ref.of[IO, Int](0)
-      calls   <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-      protection = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
-      access     = buildAccess(calls, Result.Completed(()))
-      server     = Routes.make(access)(buildRoutes(protection, decoded.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
-      _      <- verifyInvalidHeaders(server)
-      before <- decoded.get
-      invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
+      _         <- verifyInvalidHeaders(server)
+      before    <- refs.bodyDecodes.get
       rejected  <- invalidBody.run(request)
-      untouched <- calls.get
+      untouched <- refs.admissions.get
       saved     <- server.run(request)
-      admitted  <- calls.get
+      admitted  <- refs.admissions.get
     yield
       assertEquals(before, 0)
       assertEquals(rejected.status, Status.UnprocessableContent)
@@ -84,16 +84,18 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
     (Protection.OwnPhotoSpread(ChapterId(new UUID(0L, 5L)), PhotoId(new UUID(0L, 6L))), none[GrantId], none[String], Status.Ok)
   ).foreach { case (protection, maybeGrant, maybeSuppliedGrant, status) =>
     test(s"should forward $protection with grant header $maybeSuppliedGrant without implementing its authorization policy"):
+      val refs         = Refs()
+      val server       = Routes.make(buildAccess(refs, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
+      val withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
+
       for
-        calls <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-        server       = Routes.make(buildAccess(calls, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
-        withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
         response <- server.run(maybeSuppliedGrant.fold(withoutGrant)(value => withoutGrant.putHeaders("X-Editor-Grant" -> value)))
-        admitted <- calls.get
+        admitted <- refs.admissions.get
       yield
         assertEquals(response.status, status)
         val expectedAdmissions =
-          if status === Status.Ok then Vector((connection, protection, maybeGrant)) else Vector.empty[(EditorConnection, Protection, Option[GrantId])]
+          if status === Status.Ok then Vector((connection, protection, maybeGrant))
+          else Vector.empty[(EditorConnection, Protection, Option[GrantId])]
         assertEquals(admitted, expectedAdmissions)
   }
 
@@ -131,9 +133,9 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
         override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
           case value if value.uri.path.renderString === "/api/write" =>
             Routes.Route.write(Protection.ActiveTab)(fail("Rejected admission constructed its handler"))
+      val server = Routes.make(buildAccess(Refs(), result))(definitions).orNotFound
+
       for
-        calls <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-        server = Routes.make(buildAccess(calls, result))(definitions).orNotFound
         response <- server.run(request)
         body     <- response.as[Json]
       yield
@@ -152,27 +154,32 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
             Response[IO](Status.BadRequest).asLeft[Unit].pure[IO],
             (_: Unit) => new AssertionError("Invalid body reached handler").raiseError[IO, Response[IO]]
           )
+    val refs   = Refs()
+    val server = Routes.make(buildAccess(refs, Result.Failed[Unit]()))(definitions).orNotFound
+
     for
-      calls <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-      server = Routes.make(buildAccess(calls, Result.Failed[Unit]()))(definitions).orNotFound
       read     <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/read")))
       invalid  <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/invalid")))
       absent   <- server.run(request)
-      admitted <- calls.get
+      admitted <- refs.admissions.get
     yield
       assertEquals(read.status, Status.Ok)
       assertEquals(invalid.status, Status.BadRequest)
       assertEquals(absent.status, Status.NotFound)
       assertEquals(admitted, Vector.empty)
 
+  final private case class Refs():
+    val bodyDecodes: Ref[IO, Int]                                                    = Ref.unsafe(a = 0)
+    val admissions: Ref[IO, Vector[(EditorConnection, Protection, Option[GrantId])]] = Ref.unsafe(Vector.empty)
+
   private def buildRoutes(protection: Protection, decode: IO[Either[Response[IO], Unit]]) = new Routes[IO]:
     override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
       case value if value.uri.path.renderString === "/api/write" =>
         Routes.Route(Routes.Access.Editor(protection), decode, (_: Unit) => Response[IO](Status.Ok).pure[IO])
 
-  private def buildAccess(calls: Ref[IO, Vector[(EditorConnection, Protection, Option[GrantId])]], result: Result[Unit]) = new EditingAccess[IO]:
+  private def buildAccess(refs: Refs, result: Result[Unit]) = new EditingAccess[IO]:
     override def run[A](editor: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: IO[A]): IO[Result[A]] =
-      calls.update(_ :+ (editor, protection, maybeGrant)) >> {
+      refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> {
         result match
           case Result.Completed(_)          => write.map(Result.Completed(_))
           case Result.Rejected(reason)      => Result.Rejected[A](reason).pure[IO]

@@ -18,51 +18,56 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
   private val uri     = Uri.unsafeFromString(s"/api/albums/${album.value}/photo-events")
 
   test("should encode exact events, heartbeat and uncached unbuffered headers and release the stream on disconnect"):
-    val program =
+    val refs         = Refs()
+    val subscription = Resource.make(IO.unit)(_ => refs.subscriptionReleased.set(true))
+    val albumEvents  = Stream.resource(subscription) >>
+      (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
+    val photoEvents = buildAlbumPhotoEvents(refs, SubscribeResult.Opened(albumEvents))
+
+    TestControl.executeEmbed {
       for
-        released <- Ref.of[IO, Boolean](false)
-        calls    <- Ref.of[IO, Vector[AlbumId]](Vector.empty)
-        lifecycle = Resource.make(IO.unit)(_ => released.set(true))
-        events    = Stream.resource(lifecycle) >> (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
-        service   = buildEvents(calls, SubscribeResult.Opened(events))
-        response  <- PublicRoutes(AlbumPhotoEventsApi.make(service)).orNotFound.run(Request[IO](uri = uri))
-        received  <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
-        closed    <- released.get
-        requested <- calls.get
+        response             <- PublicRoutes(AlbumPhotoEventsApi.make(photoEvents)).orNotFound.run(Request[IO](uri = uri))
+        streamedEvents       <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
+        subscriptionReleased <- refs.subscriptionReleased.get
+        requested            <- refs.subscriptions.get
       yield
         assertEquals(response.status, Status.Ok)
         assertEquals(response.contentType.map(_.mediaType), MediaType.`text/event-stream`.some)
         assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
         assertEquals(response.headers.get(CIString("X-Accel-Buffering")).map(_.head.value), "no".some)
-        assertEquals(received.flatMap(_.eventType), Vector("subscribed", "inventory-changed"))
-        assertEquals(received.flatMap(_.data), Vector("{}", s"""{"chapterId":"${chapter.value}"}"""))
-        assert(received.exists(_.comment.nonEmpty))
-        assert(closed)
+        assertEquals(streamedEvents.flatMap(_.eventType), Vector("subscribed", "inventory-changed"))
+        assertEquals(streamedEvents.flatMap(_.data), Vector("{}", s"""{"chapterId":"${chapter.value}"}"""))
+        assert(streamedEvents.exists(_.comment.nonEmpty))
+        assert(subscriptionReleased)
         assertEquals(requested, Vector(album))
-
-    TestControl.executeEmbed(program)
+    }
 
   test("should reject invalid albums and failed validation before opening a stream"):
     Vector(
       SubscribeResult.AlbumNotFound[IO]() -> Status.NotFound,
       SubscribeResult.Failed[IO]()        -> Status.InternalServerError
-    ).traverse_ { case (result, expected) =>
-      val calls = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
-      val app   = PublicRoutes(AlbumPhotoEventsApi.make(buildEvents(calls, result))).orNotFound
+    ).traverse_ { case (result, expectedStatus) =>
+      val refs = Refs()
+      val app  = PublicRoutes(AlbumPhotoEventsApi.make(buildAlbumPhotoEvents(refs, result))).orNotFound
 
       for
         response  <- app.run(Request[IO](uri = uri))
         body      <- response.as[String]
         malformed <- app.run(Request[IO](uri = Uri.unsafeFromString("/api/albums/not-an-id/photo-events")))
-        requested <- calls.get
+        requested <- refs.subscriptions.get
       yield
-        assertEquals(response.status, expected)
-        assertEquals(body, if expected === Status.NotFound then """{"code":"album_not_found"}""" else """{"code":"service_failure"}""")
+        assertEquals(response.status, expectedStatus)
+        val expectedError = if expectedStatus === Status.NotFound then """{"code":"album_not_found"}""" else """{"code":"service_failure"}"""
+        assertEquals(body, expectedError)
         assertEquals(malformed.status, Status.NotFound)
         assertEquals(requested, Vector(album))
     }
 
-  private def buildEvents(calls: Ref[IO, Vector[AlbumId]], result: SubscribeResult[IO]) =
+  final private case class Refs():
+    val subscriptionReleased: Ref[IO, Boolean]  = Ref.unsafe(a = false)
+    val subscriptions: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
+
+  private def buildAlbumPhotoEvents(refs: Refs, result: SubscribeResult[IO]) =
     new AlbumPhotoEvents[IO]:
-      override def subscribe(id: AlbumId): IO[SubscribeResult[IO]]       = calls.update(_ :+ id).as(result)
+      override def subscribe(id: AlbumId): IO[SubscribeResult[IO]]       = refs.subscriptions.update(_ :+ id).as(result)
       override def invalidate(id: AlbumId, chapter: ChapterId): IO[Unit] = new AssertionError("Unexpected invalidation").raiseError[IO, Unit]

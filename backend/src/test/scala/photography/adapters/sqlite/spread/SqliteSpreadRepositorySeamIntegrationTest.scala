@@ -77,26 +77,25 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         opening       <- seedChapter(xa)
         albumTemplate <- loadAlbumTemplate(xa)
-        albumOpening = buildAlbum(albumTemplate).opening
-        _          <- spreads.replace(albumOpening).transact(xa)
-        _          <- spreads.replace(opening).transact(xa)
-        photo      <- buildPhotoSpread(xa, index = 5L, layout = defaultLayout)
-        _          <- (spreads.insert(chapterId, photo) >> spreads.reorder(chapterId, order = NonEmptyList.of(opening.id, photo.id))).transact(xa)
-        _          <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
-        before     <- readSpreads(xa)
-        replaced   <- retemplate(xa, photo)
-        _          <- spreads.replace(replaced).transact(xa)
-        after      <- readSpreads(xa)
-        _          <- protectGeometry.transact(xa)
-        _          <- verifyCaptionCorners(replaced)
-        _          <- spreads.replacePlacements(replaced.id, placements = replaced.placements).transact(xa)
-        _          <- protectPlacements.transact(xa)
-        _          <- verifyBleedEdits(replaced)
-        _          <- (sql"DROP TRIGGER protect_placements".update.run >> sql"DROP TRIGGER protect_geometry".update.run).transact(xa)
-        _          <- spreads.remove(photo.id).transact(xa)
-        removed    <- readSpreads(xa)
-        photos     <- photoRows.transact(xa)
-        placements <- placementRows.transact(xa)
+        _             <- spreads.replace(buildAlbum(albumTemplate).opening).transact(xa)
+        _             <- spreads.replace(opening).transact(xa)
+        photo         <- buildPhotoSpread(xa, index = 5L, layout = defaultLayout)
+        _             <- (spreads.insert(chapterId, photo) >> spreads.reorder(chapterId, order = NonEmptyList.of(opening.id, photo.id))).transact(xa)
+        _             <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
+        before        <- readSpreads(xa)
+        replaced      <- retemplate(xa, photo)
+        _             <- spreads.replace(replaced).transact(xa)
+        after         <- readSpreads(xa)
+        _             <- protectGeometry.transact(xa)
+        _             <- verifyCaptionCorners(replaced)
+        _             <- spreads.replacePlacements(replaced.id, placements = replaced.placements).transact(xa)
+        _             <- protectPlacements.transact(xa)
+        _             <- verifyBleedEdits(replaced)
+        _             <- (sql"DROP TRIGGER protect_placements".update.run >> sql"DROP TRIGGER protect_geometry".update.run).transact(xa)
+        _             <- spreads.remove(photo.id).transact(xa)
+        removed       <- readSpreads(xa)
+        photos        <- photoRows.transact(xa)
+        placements    <- placementRows.transact(xa)
         uncertainInsertResult  <- insertWithLostAcknowledgement(opening.id, photo)
         inserted               <- readSpreads(xa)
         uncertainReplaceResult <- spreads.replace(replaced).transact(interrupted).attempt
@@ -141,21 +140,18 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
   test("should roll back a destructive replacement when its final placement insert fails"):
     buildTransactor.use: xa =>
       for
-        _           <- seedChapter(xa)
-        photo       <- buildPhotoSpread(xa, index = 21L, layout = defaultLayout)
-        _           <- spreads.insert(chapterId, photo).transact(xa)
-        _           <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
-        maybeBefore <- composition.findSpread(albumId, photo.id).transact(xa)
-        replacement <- retemplate(xa, photo)
-        broken = replacement.copy(placements = replacement.placements.map(_.copy(photo = PhotoId(new UUID(99L, 99L)))))
-        brokenSpreadResult     <- spreads.replace(broken).transact(xa).attempt
-        partialPlacementResult <- spreads.replacePlacements(photo.id, placements = broken.placements).transact(xa).attempt
-        invalidBleedResult     <- spreads.replaceBleed(photo.id, edges = Map.empty[PhotoSpreadSlotId, Set[SpreadEdge]]).transact(xa).attempt
+        _                  <- seedChapter(xa)
+        photo              <- buildPhotoSpread(xa, index = 21L, layout = defaultLayout)
+        _                  <- spreads.insert(chapterId, photo).transact(xa)
+        _                  <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
+        maybeBefore        <- composition.findSpread(albumId, photo.id).transact(xa)
+        failures           <- attemptBrokenReplacement(xa, photo)
+        invalidBleedResult <- spreads.replaceBleed(photo.id, edges = Map.empty[PhotoSpreadSlotId, Set[SpreadEdge]]).transact(xa).attempt
         absentSpreadResult <- spreads.replacePlacements(SpreadId(new UUID(99L, 99L)), placements = Vector.empty[SpreadPlacement]).transact(xa).attempt
         maybeAfter         <- composition.findSpread(albumId, photo.id).transact(xa)
       yield
-        assert(brokenSpreadResult.isLeft)
-        assert(partialPlacementResult.isLeft)
+        assert(failures.replacement.isLeft)
+        assert(failures.placements.isLeft)
         assert(invalidBleedResult.isLeft)
         assert(absentSpreadResult.isLeft)
         assertEquals(maybeAfter, maybeBefore)
@@ -172,6 +168,14 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
       yield
         assertEquals(maybeForeign, none[NonEmptyList[SpreadId]])
         assert(malformedOrderResult.isLeft)
+
+  private def attemptBrokenReplacement(xa: Transactor[IO], photo: Spread.PhotosOnly) =
+    retemplate(xa, photo).flatMap: replacement =>
+      val broken = replacement.copy(placements = replacement.placements.map(_.copy(photo = PhotoId(new UUID(99L, 99L)))))
+      for
+        replacementResult <- spreads.replace(broken).transact(xa).attempt
+        placementResult   <- spreads.replacePlacements(photo.id, placements = broken.placements).transact(xa).attempt
+      yield (replacement = replacementResult, placements = placementResult)
 
   private def readSpreads(xa: Transactor[IO]) =
     composition.findChapterOrder(albumId, chapterId).flatMap:
