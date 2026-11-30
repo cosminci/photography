@@ -58,19 +58,19 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
           assertEquals(retained, ExecutionOutcome(Status.Uncertain, Vector.empty))
       }
       for
-        control <- TestControl.execute(program)
-        _       <- control.tick
-        before  <- refs.refreshes.get
-        _       <- release.complete(())
-        _       <- control.tick
-        _       <- observe.complete(())
-        _       <- control.tick
-        after   <- refs.refreshes.get
-        result  <- control.results
+        control            <- TestControl.execute(program)
+        _                  <- control.tick
+        before             <- refs.refreshes.get
+        _                  <- release.complete(())
+        _                  <- control.tick
+        _                  <- observe.complete(())
+        _                  <- control.tick
+        after              <- refs.refreshes.get
+        maybeImportOutcome <- control.results
       yield
         assertEquals(before, Vector((chapter, source)))
         assertEquals(after, Vector((chapter, source), (secondChapter, secondSource)))
-        assertEquals(result, Outcome.succeeded[Id, Throwable, Unit](()).some)
+        assertEquals(maybeImportOutcome, Outcome.succeeded[Id, Throwable, Unit](()).some)
     }
 
   test("should coalesce active requests, ignore duplicate launches and allow a fresh pass after completion"):
@@ -135,12 +135,12 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             assertEquals(refreshes, Vector.fill(2)((chapter, source)))
         }
         for
-          control <- TestControl.execute(program)
-          _       <- control.tick
-          _       <- release.complete(())
-          _       <- control.tick
-          result  <- control.results
-        yield assertEquals(result, Outcome.succeeded[Id, Throwable, Unit](()).some)
+          control            <- TestControl.execute(program)
+          _                  <- control.tick
+          _                  <- release.complete(())
+          _                  <- control.tick
+          maybeImportOutcome <- control.results
+        yield assertEquals(maybeImportOutcome, Outcome.succeeded[Id, Throwable, Unit](()).some)
     }
 
   test("should suspend uncertain source work without allowing its queued request to launch"):
@@ -202,13 +202,14 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
         val refs    = Refs()
         val refresh = finished.pure[IO]
         buildImport(refs, refresh, recovery)(using mutex).use { imports =>
+          val awaitRetirementIssues = recovery match
+            case PhotoWriteRecovery.RecoveryResult.Recovered => IO.unit
+            case PhotoWriteRecovery.RecoveryResult.Failed(_) =>
+              (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
           for
-            _ <- imports.retire(album, Vector(intent))
-            _ <- (IO.cede >> refs.retirements.get).iterateUntil(_.nonEmpty)
-            _ <- recovery match
-              case PhotoWriteRecovery.RecoveryResult.Recovered => IO.unit
-              case PhotoWriteRecovery.RecoveryResult.Failed(_) =>
-                (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
+            _       <- imports.retire(album, Vector(intent))
+            _       <- (IO.cede >> refs.retirements.get).iterateUntil(_.nonEmpty)
+            _       <- awaitRetirementIssues
             request <- imports.prepare(album, chapter, source)
             _       <- imports.launch(request)
             _       <- awaitFinished(imports, chapter)
@@ -227,9 +228,11 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
   private def awaitFinished(
       imports: ChapterPhotoImport[IO],
       chapter: ChapterId
-  ) = (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.status match
-    case _: Status.Finished => true
-    case _                  => false).void
+  ) = (IO.cede >> imports.readStatus(chapter)).iterateUntil {
+    _.status match
+      case _: Status.Finished => true
+      case _                  => false
+  }.void
 
   final private case class Refs():
     val refreshes     = Ref.unsafe[IO, Vector[(ChapterId, PhotoSource)]](Vector.empty)

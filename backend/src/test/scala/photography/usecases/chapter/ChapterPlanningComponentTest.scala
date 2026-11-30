@@ -25,13 +25,14 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
   private val inset     = SlotBox(x = 10.0, y = 20.0, width = 30.0, height = 40.0)
   private val template  =
     SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 3L)), name = "Opening", photoSlots = Vector(box, inset), textSlot = box)
+  private val openingPhotoSlots = Vector(
+    SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), box, bleed = Set.empty),
+    SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 4L)), inset, bleed = Set.empty)
+  )
   private val opening = Spread.ChapterStart(
     SpreadId(new UUID(0L, 2L)),
     template.id,
-    photoSlots = Vector(
-      SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), box, bleed = Set.empty),
-      SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 4L)), inset, bleed = Set.empty)
-    ),
+    photoSlots = openingPhotoSlots,
     textSlot = SpreadSlot.Text(TextSpreadSlotId(new UUID(0L, 5L)), box),
     placements = Vector.empty[SpreadPlacement]
   )

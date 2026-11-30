@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import io.circe.Json
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, Method, Request, Response, Status, Uri}
+import org.http4s.{Header, Headers, HttpApp, Method, Request, Response, Status, Uri}
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
@@ -39,25 +39,30 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
         (remaining :+ header.copy(value = s"${header.value},${header.value}"), "invalid_credentials")
       )
     }
-    val protection = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
-    (Ref.of[IO, Int](0), Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)).flatMapN { (decoded, calls) =>
-      val access = buildAccess(calls, Result.Completed(()))
-      val server = Routes.make(access)(buildRoutes(protection, decoded.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
+    def verifyInvalidHeaders(server: HttpApp[IO]) =
+      invalid.traverse_ { case (values, code) =>
+        for
+          response <- server.run(request.withHeaders(Headers(values)))
+          body     <- response.as[Json]
+        yield
+          assertEquals(response.status, Status.BadRequest)
+          assertEquals(body, Json.obj("code" -> Json.fromString(code)))
+          assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+      }
+
+    (
+      Ref.of[IO, Int](0),
+      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
+    ).flatMapN { (decoded, calls) =>
+      val protection  = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
+      val access      = buildAccess(calls, Result.Completed(()))
+      val server      = Routes.make(access)(buildRoutes(protection, decoded.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
+      val invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
 
       for
-        _ <- invalid.traverse_ { case (values, code) =>
-          for
-            response <- server.run(request.withHeaders(Headers(values)))
-            body     <- response.as[Json]
-          yield
-            assertEquals(response.status, Status.BadRequest)
-            assertEquals(body, Json.obj("code" -> Json.fromString(code)))
-            assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-        }
-        before   <- decoded.get
-        rejected <-
-          val invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
-          invalidBody.run(request)
+        _         <- verifyInvalidHeaders(server)
+        before    <- decoded.get
+        rejected  <- invalidBody.run(request)
         untouched <- calls.get
         saved     <- server.run(request)
         admitted  <- calls.get
@@ -81,14 +86,14 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
     (Protection.OwnChapterOpening(AlbumId(new UUID(0L, 5L)), ChapterId(new UUID(0L, 6L))), none[GrantId], none[String], Status.BadRequest),
     (Protection.OwnPhotoSpread(ChapterId(new UUID(0L, 5L)), PhotoId(new UUID(0L, 6L))), grant.some, grant.value.toString.some, Status.Ok),
     (Protection.OwnPhotoSpread(ChapterId(new UUID(0L, 5L)), PhotoId(new UUID(0L, 6L))), none[GrantId], none[String], Status.Ok)
-  ).foreach { case (protection, maybeGrant, supplied, status) =>
-    test(s"should forward $protection with grant header $supplied without implementing its authorization policy"):
-      val withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
-      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap { calls =>
+  ).foreach { case (protection, maybeGrant, maybeSuppliedGrant, status) =>
+    test(s"should forward $protection with grant header $maybeSuppliedGrant without implementing its authorization policy"):
+      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap: calls =>
         val server = Routes.make(buildAccess(calls, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
+        val withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
 
         for
-          response <- server.run(supplied.fold(withoutGrant)(value => withoutGrant.putHeaders("X-Editor-Grant" -> value)))
+          response <- server.run(maybeSuppliedGrant.fold(withoutGrant)(value => withoutGrant.putHeaders("X-Editor-Grant" -> value)))
           admitted <- calls.get
         yield
           assertEquals(response.status, status)
@@ -96,42 +101,43 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
             if status === Status.Ok then Vector((connection, protection, maybeGrant))
             else Vector.empty[(EditorConnection, Protection, Option[GrantId])]
           assertEquals(admitted, expectedAdmissions)
-      }
   }
 
+  private def obsoleteConnection = (
+    result = Result.Rejected[Unit](Failure.ObsoleteConnection),
+    status = Status.Conflict,
+    body = Json.obj("code" -> Json.fromString("obsolete_connection"))
+  )
+  private def staleTransition = (
+    result = Result.Rejected[Unit](Failure.StaleTransition),
+    status = Status.Conflict,
+    body = Json.obj("code" -> Json.fromString("stale_transition"))
+  )
+  private def blockedTarget =
+    val owner = new UUID(0L, 6L)
+    val body  = Json.obj(
+      "code"    -> Json.fromString("target_locked"),
+      "ownerId" -> Json.fromString(owner.toString),
+      "alias"   -> Json.fromString("Other")
+    )
+    (result = Result.Blocked[Unit](EditorId(owner), "Other"), status = Status.Conflict, body = body)
   Vector(
     (result = Result.Rejected[Unit](Failure.StaleSession), status = Status.Conflict, body = Json.obj("code" -> Json.fromString("stale_session"))),
-    (
-      result = Result.Rejected[Unit](Failure.ObsoleteConnection),
-      status = Status.Conflict,
-      body = Json.obj("code" -> Json.fromString("obsolete_connection"))
-    ),
+    obsoleteConnection,
     (result = Result.Rejected[Unit](Failure.StaleGrant), status = Status.Conflict, body = Json.obj("code" -> Json.fromString("stale_grant"))),
-    (
-      result = Result.Rejected[Unit](Failure.StaleTransition),
-      status = Status.Conflict,
-      body = Json.obj("code" -> Json.fromString("stale_transition"))
-    ),
+    staleTransition,
     (result = Result.AlbumNotFound[Unit](), status = Status.NotFound, body = Json.obj("code" -> Json.fromString("album_not_found"))),
     (result = Result.ChapterNotFound[Unit](), status = Status.NotFound, body = Json.obj("code" -> Json.fromString("chapter_not_found"))),
     (result = Result.PhotoNotFound[Unit](), status = Status.NotFound, body = Json.obj("code" -> Json.fromString("photo_not_found"))),
     (result = Result.Failed[Unit](), status = Status.InternalServerError, body = Json.obj("code" -> Json.fromString("service_failure"))),
-    (
-      result = Result.Blocked[Unit](EditorId(new UUID(0L, 6L)), "Other"),
-      status = Status.Conflict,
-      body = Json.obj(
-        "code"    -> Json.fromString("target_locked"),
-        "ownerId" -> Json.fromString(new UUID(0L, 6L).toString),
-        "alias"   -> Json.fromString("Other")
-      )
-    )
+    blockedTarget
   ).foreach { case (result, status, expected) =>
     test(s"should encode $result without executing its handler"):
-      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap { calls =>
-        val definitions = new Routes[IO]:
-          override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
-            case value if value.uri.path.renderString === "/api/write" =>
-              Routes.Route.write(Protection.ActiveTab)(fail("Rejected admission constructed its handler"))
+      val definitions = new Routes[IO]:
+        override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
+          case value if value.uri.path.renderString === "/api/write" =>
+            Routes.Route.write(Protection.ActiveTab)(fail("Rejected admission constructed its handler"))
+      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap: calls =>
         val server = Routes.make(buildAccess(calls, result))(definitions).orNotFound
 
         for
@@ -141,20 +147,19 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
           assertEquals(response.status, status)
           assertEquals(body, expected)
           assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-      }
   }
 
   test("should leave public and unmatched routes outside admission, preserving public decode failures"):
-    Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap { calls =>
-      val definitions = new Routes[IO]:
-        override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
-          case value if value.uri.path.renderString === "/api/read"    => Routes.Route.public(Response[IO](Status.Ok).pure[IO])
-          case value if value.uri.path.renderString === "/api/invalid" =>
-            Routes.Route(
-              Routes.Access.Public,
-              Response[IO](Status.BadRequest).asLeft[Unit].pure[IO],
-              (_: Unit) => new AssertionError("Invalid body reached handler").raiseError[IO, Response[IO]]
-            )
+    val definitions = new Routes[IO]:
+      override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
+        case value if value.uri.path.renderString === "/api/read"    => Routes.Route.public(Response[IO](Status.Ok).pure[IO])
+        case value if value.uri.path.renderString === "/api/invalid" =>
+          Routes.Route(
+            Routes.Access.Public,
+            Response[IO](Status.BadRequest).asLeft[Unit].pure[IO],
+            (_: Unit) => new AssertionError("Invalid body reached handler").raiseError[IO, Response[IO]]
+          )
+    Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap: calls =>
       val server = Routes.make(buildAccess(calls, Result.Failed[Unit]()))(definitions).orNotFound
 
       for
@@ -167,7 +172,6 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(invalid.status, Status.BadRequest)
         assertEquals(absent.status, Status.NotFound)
         assertEquals(admitted, Vector.empty)
-    }
 
   private def buildRoutes(protection: Protection, decode: IO[Either[Response[IO], Unit]]) = new Routes[IO]:
     override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
@@ -176,12 +180,13 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildAccess(calls: Ref[IO, Vector[(EditorConnection, Protection, Option[GrantId])]], result: Result[Unit]) = new EditingAccess[IO]:
     override def run[A](editor: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: IO[A]): IO[Result[A]] =
-      calls.update(_ :+ (editor, protection, maybeGrant)) >>
-        (result match
+      calls.update(_ :+ (editor, protection, maybeGrant)) >> {
+        result match
           case Result.Completed(_)          => write.map(Result.Completed(_))
           case Result.Rejected(reason)      => Result.Rejected[A](reason).pure[IO]
           case Result.Blocked(owner, alias) => Result.Blocked[A](owner, alias).pure[IO]
           case Result.AlbumNotFound()       => Result.AlbumNotFound[A]().pure[IO]
           case Result.ChapterNotFound()     => Result.ChapterNotFound[A]().pure[IO]
           case Result.PhotoNotFound()       => Result.PhotoNotFound[A]().pure[IO]
-          case Result.Failed()              => Result.Failed[A]().pure[IO])
+          case Result.Failed()              => Result.Failed[A]().pure[IO]
+      }

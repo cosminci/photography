@@ -20,8 +20,8 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
   private val chapter      = ChapterId(new UUID(0L, 1L))
   private val metadata     = PhotoMetadata(hash = "hash", maybeCapturedLocal = None, PhotoDimensions(width = 10, height = 10))
   private val thumbnail    =
-    val metadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 5), ThumbnailQuality.Low, bytes = 1)
-    Thumbnail(ThumbnailLocation(new UUID(0L, 2L)), version = "v", metadata.fold(message => fail(message), identity))
+    val thumbnailMetadataResult = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 5), ThumbnailQuality.Low, bytes = 1)
+    Thumbnail(ThumbnailLocation(new UUID(0L, 2L)), version = "v", thumbnailMetadataResult.fold(message => fail(message), identity))
   private val photo =
     Photo(PhotoId(new UUID(0L, 3L)), chapter, OriginalPhotoLocation(source = "/photos", filename = "z.jpg"), metadata, thumbnail, maybeCaption = None)
 
@@ -60,13 +60,14 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
     manager.listChapter(chapter).map(actual => assertEquals(actual, PhotoInventory.ListResult.Failed))
 
   test("should distinguish a missing chapter from an existing empty inventory and failed source lookup"):
+    val emptyInventory = (
+      ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos"),
+      PhotoInventory.ListResult.Listed(PhotoInventory.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId]))
+    )
     Vector(
       (ChapterRepository.SourceResult.ChapterNotFound, PhotoInventory.ListResult.ChapterNotFound),
       (ChapterRepository.SourceResult.Failed, PhotoInventory.ListResult.Failed),
-      (
-        ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos"),
-        PhotoInventory.ListResult.Listed(PhotoInventory.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId]))
-      )
+      emptyInventory
     ).traverse_ { case (source, expected) =>
       val refs    = Refs()
       val manager = buildInventory(

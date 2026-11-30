@@ -8,7 +8,7 @@ import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, MediaType, Method, Request, ServerSentEvent, Status, Uri}
+import org.http4s.{Header, Headers, HttpApp, MediaType, Method, Request, ServerSentEvent, Status, Uri}
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
 import photography.domain.editing.*
@@ -34,7 +34,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   )
 
   test("should encode registration contention and binding rejection from the session port"):
-    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap { refs =>
+    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
       val service = buildService(refs, registeredSession, RegisterResult.CredentialRequired, BindResult.StaleSession)
       val app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
 
@@ -49,16 +49,12 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         val typedEvents    = events.filter(_.eventType.nonEmpty)
         val expectedEvents = Vector(ServerSentEvent(data = """{"code":"stale_session"}""".some, eventType = "session_lost".some))
         assertEquals(typedEvents, expectedEvents)
-    }
 
   test("should encode a blocked binding without exposing credentials or acquiring a stream"):
-    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap { refs =>
-      val service = buildService(
-        refs,
-        registeredSession,
-        RegisterResult.Ready(registeredSession),
-        BindResult.Blocked(registeredSession.owner, registeredSession.alias)
-      )
+    val registration = RegisterResult.Ready(registeredSession)
+    val blocked      = BindResult.Blocked(registeredSession.owner, registeredSession.alias)
+    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
+      val service = buildService(refs, registeredSession, registration, blocked)
 
       for
         stream <- PublicRoutes(EditorSessionApi.make(service)).orNotFound.run(bind(activeConnection.session, tab))
@@ -70,7 +66,6 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(calls.bindings, Vector((activeConnection.session, activeConnection.tab)))
         assertEquals(calls.reads, Vector.empty)
         assertEquals(calls.releases, Vector.empty)
-    }
 
   test("should reject malformed identity, blank alias and malformed or duplicate private headers"):
     val invalidBodies = Vector(
@@ -81,28 +76,33 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       Json.obj("editorId" -> Json.fromString(owner)),
       Json.obj("editorId" -> Json.fromString(owner), "alias"                                  -> Json.fromString("Cosmin"), "extra" -> Json.True)
     )
+    val duplicateSessionHeaders = Headers(
+      Header.Raw(CIString("X-Editor-Session"), owner),
+      Header.Raw(CIString("X-Editor-Session"), owner)
+    )
 
-    buildManager.flatMap { manager =>
+    val malformedRegistration = Request[IO](Method.POST, Uri.unsafeFromString(base))
+      .withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode)).putHeaders("Content-Type" -> "application/json")
+    def registerInvalidBodies(app: HttpApp[IO]) =
+      invalidBodies.traverse { body =>
+        val request = Request[IO](Method.POST, Uri.unsafeFromString(base)).withEntity(body)
+        app.run(request).flatMap: response =>
+          response.as[Json].tupleLeft(response.status)
+      }
+
+    buildManager.flatMap: manager =>
       val app = PublicRoutes(EditorSessionApi.make(manager)).orNotFound
 
       for
-        results <- invalidBodies.traverse(body =>
-          app.run(Request[IO](Method.POST, Uri.unsafeFromString(base)).withEntity(body)).flatMap(response =>
-            response.as[Json].tupleLeft(response.status)
-          )
-        )
-        malformed     <- app.run(register("Cosmin").putHeaders("X-Editor-Session" -> "invalid"))
-        malformedJson <- malformed.as[Json]
-        malformedBody <- app.run(Request[IO](Method.POST, Uri.unsafeFromString(base))
-          .withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode)).putHeaders("Content-Type" -> "application/json"))
+        results           <- registerInvalidBodies(app)
+        malformed         <- app.run(register("Cosmin").putHeaders("X-Editor-Session" -> "invalid"))
+        malformedJson     <- malformed.as[Json]
+        malformedBody     <- app.run(malformedRegistration)
         missingStream     <- app.run(Request[IO](uri = Uri.unsafeFromString(s"$base/events")))
         malformedBodyJson <- malformedBody.as[Json]
         missingStreamJson <- missingStream.as[Json]
-        duplicate         <- app.run(register("Cosmin").withHeaders(Headers(
-          Header.Raw(CIString("X-Editor-Session"), owner),
-          Header.Raw(CIString("X-Editor-Session"), owner)
-        )))
-        duplicateJson <- duplicate.as[Json]
+        duplicate         <- app.run(register("Cosmin").withHeaders(duplicateSessionHeaders))
+        duplicateJson     <- duplicate.as[Json]
       yield
         val invalidRegistration = Json.obj("code" -> Json.fromString("invalid_registration"))
         val invalidCredentials  = Json.obj("code" -> Json.fromString("invalid_credentials"))
@@ -116,7 +116,6 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(missingStream.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
         assertEquals(duplicate.status, Status.BadRequest)
         assertEquals(duplicateJson, invalidCredentials)
-    }
 
   Vector(
     Failure.StaleSession       -> "stale_session",
@@ -126,18 +125,18 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case (failure, code) =>
     test(s"should preserve $failure from the session port in readback, heartbeat and stream loss"):
       TestControl.executeEmbed {
-        buildManager.flatMap { manager =>
-          registerSession(manager).flatMap { session =>
+        buildManager.flatMap: manager =>
+          registerSession(manager).flatMap: session =>
             val service = rejectRequests(manager, failure)
             val app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
 
             for
-              response <- app.run(bind(session.id, tab))
-              events   <- response.body.through(ServerSentEvent.decoder[IO]).compile.toVector
-              bound <- IO.fromEither(events.flatMap(_.data).headOption.toRight[Throwable](new AssertionError("Missing bound event")).flatMap(parse))
-              read  <- app.run(buildConnectedRequest(Method.GET, suffix = "", bound))
-              readBody      <- read.as[Json]
-              heartbeat     <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", bound))
+              response  <- app.run(bind(session.id, tab))
+              events    <- response.body.through(ServerSentEvent.decoder[IO]).compile.toVector
+              bound     <- events.flatMap(_.data).headOption.toRight[Throwable](new AssertionError("Missing bound event")).flatMap(parse).liftTo[IO]
+              read      <- app.run(buildConnectedRequest(Method.GET, suffix = "", bound))
+              readBody  <- read.as[Json]
+              heartbeat <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", bound))
               heartbeatBody <- heartbeat.as[Json]
               rename     <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", bound).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
               renameBody <- rename.as[Json]
@@ -155,8 +154,6 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
               assertEquals(departureBody, expected)
               assertEquals(events.flatMap(_.eventType), Vector("bound", "session_lost"))
               assertEquals(events.flatMap(_.data).lastOption, expected.noSpaces.some)
-          }
-        }
       }
   }
 
@@ -171,10 +168,15 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         "tabId"      -> Json.fromString(tab),
         "generation" -> Json.fromString(connection.generation.value.toString)
       )
+      val registration                         = RegisterResult.Ready(session)
+      val active                               = BindResult.Active(connection)
+      def rejectInvalidNames(app: HttpApp[IO]) =
+        Vector(Json.obj("alias" -> Json.fromString(" ")), Json.obj("alias" -> Json.fromInt(1)), Json.obj("extra" -> Json.True)).traverse { body =>
+          app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(body)).map(_.status)
+        }
 
-      Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap { refs =>
-        val app =
-          PublicRoutes(EditorSessionApi.make(buildService(refs, session, RegisterResult.Ready(session), BindResult.Active(connection)))).orNotFound
+      Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
+        val app = PublicRoutes(EditorSessionApi.make(buildService(refs, session, registration, active))).orNotFound
 
         for
           registered     <- app.run(register("Cosmin").putHeaders("X-Editor-Session" -> sessionId.value.toString))
@@ -185,12 +187,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
           elapsed        <- IO.monotonic
           read           <- app.run(buildConnectedRequest(Method.GET, suffix = "", binding))
           heartbeat      <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", binding))
-          renamed      <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
-          renamedBody  <- renamed.as[Json]
-          invalidNames <-
-            Vector(Json.obj("alias" -> Json.fromString(" ")), Json.obj("alias" -> Json.fromInt(1)), Json.obj("extra" -> Json.True)).traverse(body =>
-              app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(body)).map(_.status)
-            )
+          renamed       <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
+          renamedBody   <- renamed.as[Json]
+          invalidNames  <- rejectInvalidNames(app)
           departure     <- app.run(buildConnectedRequest(Method.DELETE, "/binding", binding))
           departureBody <- departure.as[Json]
           after         <- refs.get
@@ -224,7 +223,6 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
             ServerSentEvent(comment = "heartbeat".some)
           )
           assertEquals(events, expectedEvents)
-      }
     }
 
   private case class Calls(
@@ -244,8 +242,8 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       .putHeaders("X-Editor-Session" -> session.value.toString, "X-Editor-Tab" -> document)
 
   private def buildConnectedRequest(method: Method, suffix: String, binding: Json) =
-    val cursor  = binding.hcursor
-    val headers =
+    val cursor        = binding.hcursor
+    val headersResult =
       for
         session    <- cursor.get[String]("sessionId")
         document   <- cursor.get[String]("tabId")
@@ -255,7 +253,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         Header.Raw(CIString("X-Editor-Tab"), document),
         Header.Raw(CIString("X-Editor-Generation"), generation)
       )
-    Request[IO](method, Uri.unsafeFromString(base + suffix)).withHeaders(headers.fold(error => fail(error.message), identity))
+    Request[IO](method, Uri.unsafeFromString(base + suffix)).withHeaders(headersResult.fold(error => fail(error.message), identity))
 
   private def registerSession(manager: EditorSessionManager[IO]) =
     manager.register(EditorId(UUID.fromString(owner)), alias = "Cosmin", maybeSession = None).flatMap {

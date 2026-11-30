@@ -70,13 +70,14 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
       val insertChapter = sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
         VALUES ($nextChapter, ${album.id.value}, 'Coast', 'Mountain text', 86400000, 172800000, 1, '/photos/mountain'),
                ($chapter, ${album.id.value}, 'Coast', 'Coast text', 0, 86400000, 0, '/photos/coast')""".update.run
+      val readCountry = sql"SELECT id, code, name, flag FROM country ORDER BY code LIMIT 1"
+        .query[(UUID, CountryCode, CountryName, AbsoluteLocation)].unique
+        .map { case (id, code, name, flag) => Country(CountryId(id), code, name, flag) }
       val saveMetadata =
         for
-          country <-
-            sql"SELECT id, code, name, flag FROM country ORDER BY code LIMIT 1".query[(UUID, CountryCode, CountryName, AbsoluteLocation)].unique
-              .map { case (id, code, name, flag) => Country(CountryId(id), code, name, flag) }
-          _ <- insertChapter
-          _ <- sql"INSERT INTO chapter_country VALUES ($chapter, ${country.id.value}, 0), ($nextChapter, ${country.id.value}, 0)".update.run
+          country <- readCountry
+          _       <- insertChapter
+          _       <- sql"INSERT INTO chapter_country VALUES ($chapter, ${country.id.value}, 0), ($nextChapter, ${country.id.value}, 0)".update.run
         yield country
       val misalignPeriod = sql"UPDATE chapter SET position = 0, end_ms = end_ms + 1 WHERE id = $chapter".update.run
       val restorePeriod  = sql"UPDATE chapter SET end_ms = end_ms - 1 WHERE id = $chapter".update.run
@@ -225,14 +226,15 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
         chapterOpening,
         Vector.empty[Spread.PhotosOnly]
       )
-      val failure = CreateResult.Failed(Failure.DatabaseFailure)
+      val failure         = CreateResult.Failed(Failure.DatabaseFailure)
+      val rejectBackCover = sql"""CREATE TRIGGER fail_cover BEFORE INSERT ON cover_slot WHEN NEW.side = 'back'
+        BEGIN SELECT RAISE(ABORT, 'injected cover failure'); END""".update.run
       for
         noninitial <- repository.create(album.copy(chapters = Vector(chapter)), buildCover(album))
         foreign    <- repository.create(album, buildCover(album).copy(album = AlbumId(buildUuid(index = 999))))
-        _          <- sql"""CREATE TRIGGER fail_cover BEFORE INSERT ON cover_slot WHEN NEW.side = 'back'
-          BEGIN SELECT RAISE(ABORT, 'injected cover failure'); END""".update.run.transact(xa)
-        rejected <- repository.create(album, buildCover(album))
-        count    <- countInitialRows.transact(xa)
+        _          <- rejectBackCover.transact(xa)
+        rejected   <- repository.create(album, buildCover(album))
+        count      <- countInitialRows.transact(xa)
       yield
         assertEquals(noninitial, failure)
         assertEquals(foreign, failure)
@@ -282,22 +284,23 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
 
   test("should preserve Unicode synopsis text and all nonempty author combinations, including synopsis clearing"):
     buildTransactor.use: xa =>
-      val repository   = SqliteAlbumRepository.make[IO](xa)
-      val album        = buildAlbum(index = 1)
-      val text         = "Ș 日本語\n🙂"
-      val combinations = Author.all.subsets().filter(_.nonEmpty).toVector.map(_.refineUnsafe[MinLength[1]])
+      val repository               = SqliteAlbumRepository.make[IO](xa)
+      val album                    = buildAlbum(index = 1)
+      val text                     = "Ș 日本語\n🙂"
+      val combinations             = Author.all.subsets().filter(_.nonEmpty).toVector.map(_.refineUnsafe[MinLength[1]])
+      val verifyAuthorCombinations = combinations.traverse_ { authors =>
+        val expected = buildMetadata(album).copy(synopsis = text, authors = authors)
+        for
+          result   <- repository.saveAuthors(album.id, authors)
+          metadata <- repository.readMetadata(album.id)
+        yield
+          assertEquals(result, SaveAuthorsResult.Saved(expected))
+          assertEquals(metadata, MetadataResult.Found(expected))
+      }
       for
-        _     <- repository.create(album, buildCover(album))
-        saved <- repository.saveSynopsis(album.id, text)
-        _     <- combinations.traverse_ { authors =>
-          val expected = buildMetadata(album).copy(synopsis = text, authors = authors)
-          for
-            result   <- repository.saveAuthors(album.id, authors)
-            metadata <- repository.readMetadata(album.id)
-          yield
-            assertEquals(result, SaveAuthorsResult.Saved(expected))
-            assertEquals(metadata, MetadataResult.Found(expected))
-        }
+        _       <- repository.create(album, buildCover(album))
+        saved   <- repository.saveSynopsis(album.id, text)
+        _       <- verifyAuthorCombinations
         _       <- repository.saveAuthors(album.id, Author.all)
         cleared <- repository.saveSynopsis(album.id, text = "")
       yield
@@ -362,13 +365,14 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
           val interrupted = Transactor.after.set(xa, xa.strategy.after >> error.raiseError[ConnectionIO, Unit])
           val uncertain   = SqliteAlbumRepository.make[IO](interrupted)
           val selected    = Set(Author.Mara).refineUnsafe[MinLength[1]]
+          val auditWrites = Vector("authors", "synopsis", "title").traverse_ { field =>
+            Fragment.const(s"CREATE TRIGGER count_$field AFTER UPDATE OF $field ON album BEGIN INSERT INTO field_audit VALUES ('$field'); END")
+              .update.run.transact(xa)
+          }
           for
-            _ <- repository.create(album, buildCover(album))
-            _ <- sql"CREATE TABLE field_audit (field TEXT NOT NULL)".update.run.transact(xa)
-            _ <- Vector("authors", "synopsis", "title").traverse_ { field =>
-              Fragment.const(s"CREATE TRIGGER count_$field AFTER UPDATE OF $field ON album BEGIN INSERT INTO field_audit VALUES ('$field'); END")
-                .update.run.transact(xa)
-            }
+            _        <- repository.create(album, buildCover(album))
+            _        <- sql"CREATE TABLE field_audit (field TEXT NOT NULL)".update.run.transact(xa)
+            _        <- auditWrites
             synopsis <- uncertain.saveSynopsis(album.id, text = "Saved once")
             authors  <- uncertain.saveAuthors(album.id, selected)
             renamed  <- uncertain.rename(album.id, changedTitle)

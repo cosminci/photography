@@ -49,8 +49,31 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
 
   test("should persist insert, reorder, template replacement and removal with placement cascades"):
     buildTransactor.use: xa =>
-      val cause       = new IllegalStateException("Lost commit acknowledgement")
-      val interrupted = Transactor.after.set(xa, xa.strategy.after >> cause.raiseError[ConnectionIO, Unit])
+      val cause           = new IllegalStateException("Lost commit acknowledgement")
+      val interrupted     = Transactor.after.set(xa, xa.strategy.after >> cause.raiseError[ConnectionIO, Unit])
+      val protectGeometry = sql"""CREATE TRIGGER protect_geometry BEFORE DELETE ON spread_photo_slot BEGIN
+        SELECT RAISE(ABORT, 'Placement edits cannot rebuild geometry'); END""".update.run
+      val protectPlacements = sql"""CREATE TRIGGER protect_placements BEFORE DELETE ON placement BEGIN
+        SELECT RAISE(ABORT, 'Bleed edits cannot rewrite placements'); END""".update.run
+      def verifyCaptionCorners(replaced: Spread.PhotosOnly) =
+        CaptionCorner.values.toVector.traverse_ { corner =>
+          val changed = replaced.copy(placements = replaced.placements.map(_.copy(captionCorner = corner)))
+          val edit    = spreads.replacePlacements(changed.id, changed.placements) >> composition.findSpread(albumId, changed.id)
+          edit.transact(xa).map: actual =>
+            assertEquals(actual, SpreadResult.Found(Located.Photo(chapterId, changed)))
+        }
+      def verifyBleedEdits(replaced: Spread.PhotosOnly) =
+        Vector(true, false).traverse_ { enabled =>
+          val changed = replaced.copy(photoSlots = replaced.photoSlots.map(_.copy(bleed = if enabled then SpreadEdge.values.toSet else Set.empty)))
+          val edges   = changed.photos.map(slot => slot.id -> slot.bleed).toMap
+          val edit    = spreads.replaceBleed(changed.id, edges) >> composition.findSpread(albumId, changed.id)
+          edit.transact(xa).map: actual =>
+            assertEquals(actual, SpreadResult.Found(Located.Photo(chapterId, changed)))
+        }
+      def insertWithLostAcknowledgement(opening: SpreadId, photo: Spread.PhotosOnly) =
+        val insertAndReorder = spreads.insert(chapterId, photo) >> spreads.reorder(chapterId, NonEmptyList.of(opening, photo.id))
+        insertAndReorder.transact(interrupted).attempt
+
       for
         opening       <- seedChapter(xa)
         albumTemplate <- loadAlbumTemplate(xa)
@@ -63,36 +86,22 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
         replaced      <- retemplate(xa, photo)
         _             <- spreads.replace(replaced).transact(xa)
         after         <- readSpreads(xa)
-        _             <- sql"""CREATE TRIGGER protect_geometry BEFORE DELETE ON spread_photo_slot BEGIN
-          SELECT RAISE(ABORT, 'Placement edits cannot rebuild geometry'); END""".update.run.transact(xa)
-        _ <- CaptionCorner.values.toVector.traverse_ { corner =>
-          val changed = replaced.copy(placements = replaced.placements.map(_.copy(captionCorner = corner)))
-          (spreads.replacePlacements(changed.id, changed.placements) >> composition.findSpread(albumId, changed.id)).transact(xa).map(actual =>
-            assertEquals(actual, SpreadResult.Found(Located.Photo(chapterId, changed)))
-          )
-        }
-        _ <- spreads.replacePlacements(replaced.id, placements = replaced.placements).transact(xa)
-        _ <- sql"""CREATE TRIGGER protect_placements BEFORE DELETE ON placement BEGIN
-          SELECT RAISE(ABORT, 'Bleed edits cannot rewrite placements'); END""".update.run.transact(xa)
-        _ <- Vector(true, false).traverse_ { enabled =>
-          val changed = replaced.copy(photoSlots = replaced.photoSlots.map(_.copy(bleed = if enabled then SpreadEdge.values.toSet else Set.empty)))
-          val edges   = changed.photos.map(slot => slot.id -> slot.bleed).toMap
-          (spreads.replaceBleed(changed.id, edges) >> composition.findSpread(albumId, changed.id)).transact(xa).map(actual =>
-            assertEquals(actual, SpreadResult.Found(Located.Photo(chapterId, changed)))
-          )
-        }
-        _               <- (sql"DROP TRIGGER protect_placements".update.run >> sql"DROP TRIGGER protect_geometry".update.run).transact(xa)
-        _               <- spreads.remove(photo.id).transact(xa)
-        removed         <- readSpreads(xa)
-        photos          <- photoRows.transact(xa)
-        placements      <- placementRows.transact(xa)
-        uncertainInsert <- (spreads.insert(chapterId, photo) >> spreads.reorder(chapterId, NonEmptyList.of(opening.id, photo.id)))
-          .transact(interrupted).attempt
-        inserted         <- readSpreads(xa)
-        uncertainReplace <- spreads.replace(replaced).transact(interrupted).attempt
-        committed        <- readSpreads(xa)
-        uncertainRemove  <- spreads.remove(photo.id).transact(interrupted).attempt
-        finalSpreads     <- readSpreads(xa)
+        _             <- protectGeometry.transact(xa)
+        _             <- verifyCaptionCorners(replaced)
+        _             <- spreads.replacePlacements(replaced.id, placements = replaced.placements).transact(xa)
+        _             <- protectPlacements.transact(xa)
+        _             <- verifyBleedEdits(replaced)
+        _             <- (sql"DROP TRIGGER protect_placements".update.run >> sql"DROP TRIGGER protect_geometry".update.run).transact(xa)
+        _             <- spreads.remove(photo.id).transact(xa)
+        removed       <- readSpreads(xa)
+        photos        <- photoRows.transact(xa)
+        placements    <- placementRows.transact(xa)
+        uncertainInsertResult  <- insertWithLostAcknowledgement(opening.id, photo)
+        inserted               <- readSpreads(xa)
+        uncertainReplaceResult <- spreads.replace(replaced).transact(interrupted).attempt
+        committed              <- readSpreads(xa)
+        uncertainRemoveResult  <- spreads.remove(photo.id).transact(interrupted).attempt
+        finalSpreads           <- readSpreads(xa)
       yield
         val beforeSpreads = before
         val afterSpreads  = after
@@ -100,7 +109,7 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
         assertEquals(afterSpreads.map(_.template), Vector(singleLayout))
         assertEquals(afterSpreads.flatMap(_.placements).map(_.transform), Vector(identity))
         assertEquals(afterSpreads.flatMap(_.placements).map(_.slot), afterSpreads.flatMap(_.photoSlots.toList).map(_.id))
-        val commitFailures = Vector(uncertainInsert.swap.toOption, uncertainReplace.swap.toOption, uncertainRemove.swap.toOption)
+        val commitFailures = Vector(uncertainInsertResult.swap.toOption, uncertainReplaceResult.swap.toOption, uncertainRemoveResult.swap.toOption)
 
         assertEquals(removed, Vector.empty[Spread.PhotosOnly])
         assertEquals(photos, 1L)
@@ -114,43 +123,37 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
     buildTransactor.use: xa =>
       val failure = new IllegalStateException("Abort composed action")
       for
-        opening    <- seedChapter(xa)
-        committed  <- buildPhotoSpread(xa, index = 6L, layout = defaultLayout)
-        second     <- buildPhotoSpread(xa, index = 7L, layout = defaultLayout)
-        _          <- spreads.insert(chapterId, committed).transact(xa)
-        failed     <- (spreads.insert(chapterId, second) >> failure.raiseError[ConnectionIO, Unit]).transact(xa).attempt
-        rows       <- spreadRows.transact(xa)
-        incomplete <- spreads.reorder(chapterId, order = NonEmptyList.one(opening.id)).transact(xa).attempt
-        positions  <- chapterOrder.transact(xa)
+        opening               <- seedChapter(xa)
+        committed             <- buildPhotoSpread(xa, index = 6L, layout = defaultLayout)
+        second                <- buildPhotoSpread(xa, index = 7L, layout = defaultLayout)
+        _                     <- spreads.insert(chapterId, committed).transact(xa)
+        abortedInsertResult   <- (spreads.insert(chapterId, second) >> failure.raiseError[ConnectionIO, Unit]).transact(xa).attempt
+        rows                  <- spreadRows.transact(xa)
+        incompleteOrderResult <- spreads.reorder(chapterId, order = NonEmptyList.one(opening.id)).transact(xa).attempt
+        positions             <- chapterOrder.transact(xa)
       yield
-        assert(failed.isLeft)
+        assert(abortedInsertResult.isLeft)
         assertEquals(rows, 3L)
-        assert(incomplete.isLeft)
+        assert(incompleteOrderResult.isLeft)
         assertEquals(positions, List(0, 1))
 
   test("should roll back a destructive replacement when its final placement insert fails"):
     buildTransactor.use: xa =>
       for
-        _           <- seedChapter(xa)
-        photo       <- buildPhotoSpread(xa, index = 21L, layout = defaultLayout)
-        _           <- spreads.insert(chapterId, photo).transact(xa)
-        _           <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
-        maybeBefore <- composition.findSpread(albumId, photo.id).transact(xa)
-        replacement <- retemplate(xa, photo)
-        failures    <-
-          val broken = replacement.copy(placements = replacement.placements.map(_.copy(photo = PhotoId(new UUID(99L, 99L)))))
-          (
-            spreads.replace(broken).transact(xa).attempt,
-            spreads.replacePlacements(photo.id, placements = broken.placements).transact(xa).attempt
-          ).mapN((replacement, placements) => (replacement = replacement, placements = placements))
-        invalidBleed <- spreads.replaceBleed(photo.id, edges = Map.empty[PhotoSpreadSlotId, Set[SpreadEdge]]).transact(xa).attempt
-        absent       <- spreads.replacePlacements(SpreadId(new UUID(99L, 99L)), placements = Vector.empty[SpreadPlacement]).transact(xa).attempt
-        maybeAfter   <- composition.findSpread(albumId, photo.id).transact(xa)
+        _                  <- seedChapter(xa)
+        photo              <- buildPhotoSpread(xa, index = 21L, layout = defaultLayout)
+        _                  <- spreads.insert(chapterId, photo).transact(xa)
+        _                  <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
+        maybeBefore        <- composition.findSpread(albumId, photo.id).transact(xa)
+        failures           <- attemptBrokenReplacement(xa, photo)
+        invalidBleedResult <- spreads.replaceBleed(photo.id, edges = Map.empty[PhotoSpreadSlotId, Set[SpreadEdge]]).transact(xa).attempt
+        absentSpreadResult <- spreads.replacePlacements(SpreadId(new UUID(99L, 99L)), placements = Vector.empty[SpreadPlacement]).transact(xa).attempt
+        maybeAfter         <- composition.findSpread(albumId, photo.id).transact(xa)
       yield
         assert(failures.replacement.isLeft)
         assert(failures.placements.isLeft)
-        assert(invalidBleed.isLeft)
-        assert(absent.isLeft)
+        assert(invalidBleedResult.isLeft)
+        assert(absentSpreadResult.isLeft)
         assertEquals(maybeAfter, maybeBefore)
 
   test("should distinguish absent chapter ownership from malformed persisted chapter ordering"):
@@ -158,13 +161,21 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
       val foreignAlbum = AlbumId(new UUID(12L, 1L))
 
       for
-        opening      <- seedChapter(xa)
-        maybeForeign <- composition.findChapterOrder(foreignAlbum, chapterId).transact(xa)
-        _            <- sql"DELETE FROM spread WHERE id = ${opening.id.value}".update.run.transact(xa)
-        malformed    <- composition.findChapterOrder(albumId, chapterId).transact(xa).attempt
+        opening              <- seedChapter(xa)
+        maybeForeign         <- composition.findChapterOrder(foreignAlbum, chapterId).transact(xa)
+        _                    <- sql"DELETE FROM spread WHERE id = ${opening.id.value}".update.run.transact(xa)
+        malformedOrderResult <- composition.findChapterOrder(albumId, chapterId).transact(xa).attempt
       yield
         assertEquals(maybeForeign, none[NonEmptyList[SpreadId]])
-        assert(malformed.isLeft)
+        assert(malformedOrderResult.isLeft)
+
+  private def attemptBrokenReplacement(xa: Transactor[IO], photo: Spread.PhotosOnly) =
+    retemplate(xa, photo).flatMap: replacement =>
+      val broken = replacement.copy(placements = replacement.placements.map(_.copy(photo = PhotoId(new UUID(99L, 99L)))))
+      for
+        replacementResult <- spreads.replace(broken).transact(xa).attempt
+        placementResult   <- spreads.replacePlacements(photo.id, placements = broken.placements).transact(xa).attempt
+      yield (replacement = replacementResult, placements = placementResult)
 
   private def readSpreads(xa: Transactor[IO]) =
     composition.findChapterOrder(albumId, chapterId).flatMap:
@@ -180,24 +191,25 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
     val insertCountry = sql"INSERT INTO country VALUES (${country.id.value}, 'XX', 'Test country', '/flags/xx.svg')".update.run.transact(xa)
     val repository    = SqliteAlbumRepository.make[IO](xa)
     val cover         = Cover(albumId, SpineOwner.Front, CoverSlot(CoverSlotId(new UUID(1L, 12L))), CoverSlot(CoverSlotId(new UUID(1L, 13L))))
+    def createChapter(opening: Spread.ChapterStart) =
+      val newChapter = ChapterRepository.NewChapter(
+        chapterId,
+        name = "Trip",
+        countries = NonEmptyList.one(country.id),
+        VisitPeriod(firstDay = LocalDate.of(2026, 6, 1), days = 3L),
+        description = "Retained description",
+        sourceFolder = "/photos/trip",
+        opening
+      )
+      SqliteChapterRepository.make.create(albumId, newChapter, order = NonEmptyList.one(chapterId)).transact(xa).as(opening)
+
     for
       _            <- insertCountry
       albumStart   <- loadAlbumTemplate(xa)
       chapterStart <- loadChapterTemplate(xa)
       created      <- repository.create(buildAlbum(albumStart), cover)
       _            <- IO(assertEquals(created, AlbumRepository.CreateResult.Created))
-      opening      <-
-        val opening    = buildOpening(chapterStart)
-        val newChapter = ChapterRepository.NewChapter(
-          chapterId,
-          name = "Trip",
-          countries = NonEmptyList.one(country.id),
-          VisitPeriod(firstDay = LocalDate.of(2026, 6, 1), days = 3L),
-          description = "Retained description",
-          sourceFolder = "/photos/trip",
-          opening
-        )
-        SqliteChapterRepository.make.create(albumId, newChapter, order = NonEmptyList.one(chapterId)).transact(xa).as(opening)
+      opening      <- createChapter(buildOpening(chapterStart))
     yield opening
 
   private def loadAlbumTemplate(xa: Transactor[IO]) =

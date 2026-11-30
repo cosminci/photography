@@ -28,12 +28,13 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
   test("should acquire ordered membership without reading Cover or spread geometry"):
     buildTransactor.use: xa =>
-      val repository = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
-      val expected   = CompositionResult.Found(NonEmptyList.of(
+      val repository     = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
+      val orderedMembers = NonEmptyList.of(
         Member(opening, maybeChapter = None),
         Member(chapterOpening, maybeChapter = chapter.some),
         Member(photo, maybeChapter = chapter.some)
-      ))
+      )
+      val expected = CompositionResult.Found(orderedMembers)
 
       for
         _            <- seed.transact(xa)
@@ -85,9 +86,9 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
           SELECT printf('00000000-0000-0002-0000-%012x', t.id), s.id, t.x, t.y, t.width, t.height
           FROM spread s JOIN spread_template_slot t ON t.template_id = s.template_id WHERE t.kind = 'text'""".update.run
         for
-          _      <- (seed >> photoSlots >> textSlots >> mutation.update.run).transact(xa)
-          result <- repository.findSpread(album, opening).transact(xa).attempt
-        yield assert(result.isLeft)
+          _                <- (seed >> photoSlots >> textSlots >> mutation.update.run).transact(xa)
+          findSpreadResult <- repository.findSpread(album, opening).transact(xa).attempt
+        yield assert(findSpreadResult.isLeft)
     }
 
   test("should reject incomplete composition while resolving an opening independently of unrelated membership"):

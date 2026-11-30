@@ -59,14 +59,15 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val refs     = Refs()
       val expected = if allowed then CameraUpdateResult.Updated else CameraUpdateResult.InvalidatesSelection
 
+      val setup = buildManager(
+        refs,
+        catalogRead = GearRepository.CatalogReadResult.Found(current),
+        selections = ChapterRepository.SelectionsReadResult.Found(selections)
+      )
       for
-        manager <- buildManager(
-          refs,
-          catalogRead = GearRepository.CatalogReadResult.Found(current),
-          selections = ChapterRepository.SelectionsReadResult.Found(selections)
-        )
-        result <- manager.updateCamera(candidate)
-        writes <- refs.cameras.get
+        manager <- setup
+        result  <- manager.updateCamera(candidate)
+        writes  <- refs.cameras.get
       yield
         assertEquals(result, expected)
         assertEquals(writes, if allowed then Vector(candidate) else Vector.empty[Camera])
@@ -89,39 +90,43 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val refs     = Refs()
       val expected = if allowed then LensUpdateResult.Updated else LensUpdateResult.InvalidatesSelection
 
+      val setup = buildManager(
+        refs,
+        catalogRead = GearRepository.CatalogReadResult.Found(current),
+        selections = ChapterRepository.SelectionsReadResult.Found(selections)
+      )
       for
-        manager <- buildManager(
-          refs,
-          catalogRead = GearRepository.CatalogReadResult.Found(current),
-          selections = ChapterRepository.SelectionsReadResult.Found(selections)
-        )
-        result <- manager.updateLens(candidate)
-        writes <- refs.lenses.get
+        manager <- setup
+        result  <- manager.updateLens(candidate)
+        writes  <- refs.lenses.get
       yield
         assertEquals(result, expected)
         assertEquals(writes, if allowed then Vector(candidate) else Vector.empty[Lens])
     }
 
   test("should distinguish missing catalog targets, failed catalogs and failed saved-selection reads without writes"):
+    val emptyCatalog = (
+      GearRepository.CatalogReadResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
+      ChapterRepository.SelectionsReadResult.Found(saved),
+      CameraUpdateResult.NotFound,
+      LensUpdateResult.NotFound
+    )
+    val failedCatalog = (
+      GearRepository.CatalogReadResult.Failed,
+      ChapterRepository.SelectionsReadResult.Found(saved),
+      CameraUpdateResult.Failed,
+      LensUpdateResult.Failed
+    )
+    val failedSelections = (
+      GearRepository.CatalogReadResult.Found(catalog),
+      ChapterRepository.SelectionsReadResult.Failed,
+      CameraUpdateResult.Failed,
+      LensUpdateResult.Failed
+    )
     val cases = Vector(
-      (
-        GearRepository.CatalogReadResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
-        ChapterRepository.SelectionsReadResult.Found(saved),
-        CameraUpdateResult.NotFound,
-        LensUpdateResult.NotFound
-      ),
-      (
-        GearRepository.CatalogReadResult.Failed,
-        ChapterRepository.SelectionsReadResult.Found(saved),
-        CameraUpdateResult.Failed,
-        LensUpdateResult.Failed
-      ),
-      (
-        GearRepository.CatalogReadResult.Found(catalog),
-        ChapterRepository.SelectionsReadResult.Failed,
-        CameraUpdateResult.Failed,
-        LensUpdateResult.Failed
-      )
+      emptyCatalog,
+      failedCatalog,
+      failedSelections
     )
 
     cases.traverse_ { case (current, selections, expectedCamera, expectedLens) =>

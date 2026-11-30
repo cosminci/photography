@@ -30,10 +30,11 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
   private val catalog   = GearCatalog(cameras = Vector(camera), lenses = Vector(lens))
 
   test("should read saved chapter gear without disguising missing or failed reads as empty selections"):
+    val emptyGear = ChapterRepository.GearReadResult.Found(selection = Vector.empty[CameraSelection]) ->
+      GearReadResult.Found(selection = Vector.empty[CameraSelection])
     val cases = Vector(
-      ChapterRepository.GearReadResult.Found(selection = selection)                     -> GearReadResult.Found(selection = selection),
-      ChapterRepository.GearReadResult.Found(selection = Vector.empty[CameraSelection]) ->
-        GearReadResult.Found(selection = Vector.empty[CameraSelection]),
+      ChapterRepository.GearReadResult.Found(selection = selection) -> GearReadResult.Found(selection = selection),
+      emptyGear,
       ChapterRepository.GearReadResult.NotFound -> GearReadResult.NotFound,
       ChapterRepository.GearReadResult.Failed   -> GearReadResult.Failed
     )
@@ -75,15 +76,16 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
   test("should accept empty selections and preserve order when compatible bodies share lenses"):
     val second =
       camera.copy(id = CameraId(new UUID(0L, 5L)), kind = CameraKind.InterchangeableLens(mount = LensMount.SonyE, sensor = SensorFormat.ApsC))
-    val third   = second.copy(id = CameraId(new UUID(0L, 6L)))
-    val current = GearRepository.CatalogReadResult.Found(catalog.copy(cameras = Vector(camera, second, third)))
-    val cases   = Vector(
+    val third                    = second.copy(id = CameraId(new UUID(0L, 6L)))
+    val current                  = GearRepository.CatalogReadResult.Found(catalog.copy(cameras = Vector(camera, second, third)))
+    val alternateCameraSelection = Vector(
+      CameraSelection(second.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id))),
+      CameraSelection(third.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id)))
+    ) ++ selection
+    val cases = Vector(
       Vector.empty[CameraSelection],
       selection,
-      Vector(
-        CameraSelection(second.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id))),
-        CameraSelection(third.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id)))
-      ) ++ selection
+      alternateCameraSelection
     )
 
     cases.traverse_ { values =>
@@ -120,21 +122,23 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
     val interchangeable = camera.copy(kind = CameraKind.InterchangeableLens(mount = LensMount.SonyE, sensor = SensorFormat.FullFrame))
     val selected        = CameraSelection(camera.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id)))
     val current         = GearRepository.CatalogReadResult.Found(catalog.copy(cameras = Vector(interchangeable)))
-    val cases           = Vector(
+    val duplicateLens   = (
+      current,
+      Vector(selected.copy(use = CameraUse.Interchangeable(NonEmptyVector.of(lens.id, lens.id)))),
+      GearReplaceResult.Rejected(Failure.DuplicateLens)
+    )
+    val unknownLens = (
+      current,
+      Vector(selected.copy(use = CameraUse.Interchangeable(NonEmptyVector.one(LensId(new UUID(0L, 99L)))))),
+      GearReplaceResult.Rejected(Failure.UnknownLens)
+    )
+    val cases = Vector(
       (current, selection ++ selection, GearReplaceResult.Rejected(Failure.DuplicateCamera)),
       (current, Vector(selected.copy(camera = CameraId(new UUID(0L, 99L)))), GearReplaceResult.Rejected(Failure.UnknownCamera)),
       (current, selection, GearReplaceResult.Rejected(Failure.CameraKindMismatch)),
       (GearRepository.CatalogReadResult.Found(catalog), Vector(selected), GearReplaceResult.Rejected(Failure.CameraKindMismatch)),
-      (
-        current,
-        Vector(selected.copy(use = CameraUse.Interchangeable(NonEmptyVector.of(lens.id, lens.id)))),
-        GearReplaceResult.Rejected(Failure.DuplicateLens)
-      ),
-      (
-        current,
-        Vector(selected.copy(use = CameraUse.Interchangeable(NonEmptyVector.one(LensId(new UUID(0L, 99L)))))),
-        GearReplaceResult.Rejected(Failure.UnknownLens)
-      ),
+      duplicateLens,
+      unknownLens,
       (current, Vector(selected), GearReplaceResult.Rejected(Failure.IncompatibleLens)),
       (GearRepository.CatalogReadResult.Failed, selection, GearReplaceResult.Failed)
     )

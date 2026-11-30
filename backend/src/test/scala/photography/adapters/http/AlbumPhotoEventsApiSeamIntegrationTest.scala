@@ -19,27 +19,30 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should encode exact events, heartbeat and uncached unbuffered headers and release the stream on disconnect"):
     val program =
-      for
-        released <- Ref.of[IO, Boolean](false)
-        calls    <- Ref.of[IO, Vector[AlbumId]](Vector.empty)
-        response <-
-          val lifecycle = Resource.make(IO.unit)(_ => released.set(true))
-          val events    = Stream.resource(lifecycle) >> (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
-          val service   = buildEvents(calls, SubscribeResult.Opened(events))
-          PublicRoutes(AlbumPhotoEventsApi.make(service)).orNotFound.run(Request[IO](uri = uri))
-        received  <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
-        closed    <- released.get
-        requested <- calls.get
-      yield
-        assertEquals(response.status, Status.Ok)
-        assertEquals(response.contentType.map(_.mediaType), MediaType.`text/event-stream`.some)
-        assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-        assertEquals(response.headers.get(CIString("X-Accel-Buffering")).map(_.head.value), "no".some)
-        assertEquals(received.flatMap(_.eventType), Vector("subscribed", "inventory-changed"))
-        assertEquals(received.flatMap(_.data), Vector("{}", s"""{"chapterId":"${chapter.value}"}"""))
-        assert(received.exists(_.comment.nonEmpty))
-        assert(closed)
-        assertEquals(requested, Vector(album))
+      (
+        Ref.of[IO, Boolean](false),
+        Ref.of[IO, Vector[AlbumId]](Vector.empty)
+      ).flatMapN { (released, calls) =>
+        val lifecycle = Resource.make(IO.unit)(_ => released.set(true))
+        val events    = Stream.resource(lifecycle) >> (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
+        val service   = buildEvents(calls, SubscribeResult.Opened(events))
+
+        for
+          response  <- PublicRoutes(AlbumPhotoEventsApi.make(service)).orNotFound.run(Request[IO](uri = uri))
+          received  <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
+          closed    <- released.get
+          requested <- calls.get
+        yield
+          assertEquals(response.status, Status.Ok)
+          assertEquals(response.contentType.map(_.mediaType), MediaType.`text/event-stream`.some)
+          assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+          assertEquals(response.headers.get(CIString("X-Accel-Buffering")).map(_.head.value), "no".some)
+          assertEquals(received.flatMap(_.eventType), Vector("subscribed", "inventory-changed"))
+          assertEquals(received.flatMap(_.data), Vector("{}", s"""{"chapterId":"${chapter.value}"}"""))
+          assert(received.exists(_.comment.nonEmpty))
+          assert(closed)
+          assertEquals(requested, Vector(album))
+      }
 
     TestControl.executeEmbed(program)
 

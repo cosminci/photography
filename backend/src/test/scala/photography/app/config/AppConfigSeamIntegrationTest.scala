@@ -12,8 +12,8 @@ final class AppConfigSeamIntegrationTest extends CatsEffectSuite:
 
   test("should accept only normalized absolute thumbnail roots before startup"):
     Vector("/thumbnails", "thumbnails", "/thumbnails/child/../managed", "/thumbnails/./managed").foreach { root =>
-      val loaded   = ConfigSource.string(s"""root = "$root"\nquality = standard""").load[ThumbnailsConfig]
-      val expected = Option.when(root === "/thumbnails")(Path.of(root))
+      val loaded            = ConfigSource.string(s"""root = "$root"\nquality = standard""").load[ThumbnailsConfig]
+      val maybeExpectedRoot = Option.when(root === "/thumbnails")(Path.of(root))
 
-      assertEquals(loaded.toOption.map(_.root), expected)
+      assertEquals(loaded.toOption.map(_.root), maybeExpectedRoot)
     }

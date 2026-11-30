@@ -42,14 +42,14 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     )
     val failed = cases.traverse_ { case (result, status, code) =>
       val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, result.pure[IO])
-      sendJson(server, Method.GET, s"/api/photos/${photo.value}").map(response =>
+      sendJson(server, Method.GET, s"/api/photos/${photo.value}").map { response =>
         assertEquals(response, ApiResponse(status, Json.obj("code" -> Json.fromString(code))))
-      )
+      }
     }
     val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
-    failed >> sendJson(server, Method.GET, "/api/photos/bad").map(response =>
+    failed >> sendJson(server, Method.GET, "/api/photos/bad").map { response =>
       assertEquals(response, ApiResponse(Status.NotFound, Json.obj("code" -> Json.fromString("photo_not_found"))))
-    )
+    }
 
   Vector("Cluj — 山\nSecond line", "", " \t\n ").foreach { text =>
     val result = SaveCaptionResult.Saved
@@ -182,9 +182,8 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         "processing"     -> expected
       )
 
-      for
-        response <- sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos")
-      yield assertEquals(response, ApiResponse(Status.Ok, expectedInventory))
+      sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos").map: response =>
+        assertEquals(response, ApiResponse(Status.Ok, expectedInventory))
     }
 
   test("should encode completed photos and every failure without exposing source paths or write identities"):
@@ -230,12 +229,12 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     Vector(false, true).traverse_ { annotated =>
-      val maybeDate         = Option.when(annotated)(LocalDateTime.of(2026, 1, 2, 3, 4))
-      val maybeCaption      = Option.when(annotated)("Ș 日本語\nSecond line")
-      val metadata          = PhotoMetadata(hash = "source-hash", maybeCapturedLocal = maybeDate, PhotoDimensions(width = 20, height = 30))
-      val thumbnailMetadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 10, height = 15), ThumbnailQuality.Standard, bytes = 1)
-      val thumbnail         = Thumbnail(location, version = "version", thumbnailMetadata.fold(message => fail(message), identity))
-      val photo             = Photo(
+      val maybeDate               = Option.when(annotated)(LocalDateTime.of(2026, 1, 2, 3, 4))
+      val maybeCaption            = Option.when(annotated)("Ș 日本語\nSecond line")
+      val metadata                = PhotoMetadata(hash = "source-hash", maybeCapturedLocal = maybeDate, PhotoDimensions(width = 20, height = 30))
+      val thumbnailMetadataResult = ThumbnailMetadata.from(ThumbnailDimensions(width = 10, height = 15), ThumbnailQuality.Standard, bytes = 1)
+      val thumbnail               = Thumbnail(location, version = "version", thumbnailMetadataResult.fold(message => fail(message), identity))
+      val photo                   = Photo(
         PhotoId(new UUID(0L, 82L)),
         chapter,
         OriginalPhotoLocation(source = "/private/originals", filename = "one.jpg"),
@@ -290,10 +289,10 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     }
 
   test("should bind caption writes to their exact photo spread"):
-    val server      = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
-    val declaration = server.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
+    val server              = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
+    val maybeDeclaredAccess = server.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
 
-    assertEquals(declaration, Routes.Access.Editor(Protection.OwnPhotoSpread(chapter, photo)).some)
+    assertEquals(maybeDeclaredAccess, Routes.Access.Editor(Protection.OwnPhotoSpread(chapter, photo)).some)
 
   final private case class CaptionCall(chapter: ChapterId, photo: PhotoId, text: String)
   final private case class InventoryScenario(result: ChapterPhotoInventory.Result, status: Status)

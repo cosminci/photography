@@ -49,11 +49,9 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
           Ref.of[IO, TargetResult](TargetResult.Found(maybeTarget))
         ).flatMapN { (connected, authorized, current) =>
           val sessions = new AuthorizationStub(refs.calls, connected.get, authorized.get)
-          val targets  = new PhotoPlacementRepository.TargetRead[IO]:
-            override def findTarget(chapter: ChapterId, photo: PhotoId): IO[TargetResult] =
-              refs.calls.update(_ :+ Call.PhotoTarget(chapter, photo)) >> current.get
-          val access = EditingAccess.make(sessions, unusedMembership, targets)
-          val save   = access.run(connection, Protection.OwnPhotoSpread(chapter, photo), grant.some)(refs.calls.update(_ :+ Call.Written))
+          val targets  = buildTargets(refs.calls, current.get)
+          val access   = EditingAccess.make(sessions, unusedMembership, targets)
+          val save     = access.run(connection, Protection.OwnPhotoSpread(chapter, photo), grant.some)(refs.calls.update(_ :+ Call.Written))
 
           for
             saved    <- save
@@ -138,42 +136,45 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
       Vector(Failure.StaleSession, Failure.StaleGrant).foreach { failure =>
         test(s"should preserve $failure for $protection after a paused relationship read and keep coordination usable"):
           Mutex[IO].flatMap: mutex =>
-            given Mutex[IO] = mutex
-            val refs        = Refs()
-            (Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized), Deferred[IO, Unit], Deferred[IO, Unit]).flatMapN {
-              (authorization, entered, finish) =>
-                val sessions   = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], authorization.get)
-                val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(found))
-                val targets    = new PhotoPlacementRepository.TargetRead[IO]:
-                  override def findTarget(chapter: ChapterId, photo: PhotoId): IO[TargetResult] =
-                    refs.calls.update(_ :+ Call.PhotoTarget(chapter, photo)) >> entered.complete(()).void >>
-                      finish.get.as(TargetResult.Found(target.some))
-                val access       = EditingAccess.make(sessions, membership, targets)
-                val relationship = protection match
-                  case Protection.OwnAlbumOpening(_)       => Call.Opening(album, maybeChapter = None)
-                  case Protection.OwnChapterOpening(_, id) => Call.Opening(album, maybeChapter = id.some)
-                  case _                                   => Call.PhotoTarget(chapter, photo)
+            given Mutex[IO]  = mutex
+            val refs         = Refs()
+            val relationship = protection match
+              case Protection.OwnAlbumOpening(_)       => Call.Opening(album, maybeChapter = None)
+              case Protection.OwnChapterOpening(_, id) => Call.Opening(album, maybeChapter = id.some)
+              case _                                   => Call.PhotoTarget(chapter, photo)
+            def pausedTarget(entered: Deferred[IO, Unit], finish: Deferred[IO, Unit]) =
+              buildTargets(refs.calls, entered.complete(()).void >> finish.get.as(TargetResult.Found(target.some)))
 
-                for
-                  writing  <- access.run(connection, protection, grant.some)(refs.written.update(_ + 1)).start
-                  _        <- entered.get
-                  paused   <- refs.calls.get
-                  _        <- authorization.set(AuthorizationResult.Rejected(failure))
-                  _        <- finish.complete(())
-                  rejected <- writing.joinWithNever
-                  before   <- refs.written.get
-                  _        <- authorization.set(AuthorizationResult.Authorized)
-                  saved    <- access.run(connection, protection, grant.some)(refs.written.update(_ + 1))
-                  after    <- refs.written.get
-                  observed <- refs.calls.get
-                yield
-                  val expected = Vector.fill(2)(Vector(Call.Connection(connection), relationship, Call.Target(connection, target, grant))).flatten
-                  assertEquals(paused, Vector(Call.Connection(connection), relationship))
-                  assertEquals(rejected, Result.Rejected[Unit](failure))
-                  assertEquals(before, 0)
-                  assertEquals(saved, Result.Completed(()))
-                  assertEquals(after, 1)
-                  assertEquals(observed, expected)
+            (
+              Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized),
+              Deferred[IO, Unit],
+              Deferred[IO, Unit]
+            ).flatMapN { (authorization, entered, finish) =>
+              val sessions   = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], authorization.get)
+              val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(found))
+              val targets    = pausedTarget(entered, finish)
+              val access     = EditingAccess.make(sessions, membership, targets)
+
+              for
+                writing  <- access.run(connection, protection, grant.some)(refs.written.update(_ + 1)).start
+                _        <- entered.get
+                paused   <- refs.calls.get
+                _        <- authorization.set(AuthorizationResult.Rejected(failure))
+                _        <- finish.complete(())
+                rejected <- writing.joinWithNever
+                before   <- refs.written.get
+                _        <- authorization.set(AuthorizationResult.Authorized)
+                saved    <- access.run(connection, protection, grant.some)(refs.written.update(_ + 1))
+                after    <- refs.written.get
+                observed <- refs.calls.get
+              yield
+                val expected = Vector.fill(2)(Vector(Call.Connection(connection), relationship, Call.Target(connection, target, grant))).flatten
+                assertEquals(paused, Vector(Call.Connection(connection), relationship))
+                assertEquals(rejected, Result.Rejected[Unit](failure))
+                assertEquals(before, 0)
+                assertEquals(saved, Result.Completed(()))
+                assertEquals(after, 1)
+                assertEquals(observed, expected)
             }
       }
   }
@@ -181,8 +182,11 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
   test("should finish admitted writes across authority loss and cancellation while waiting coordination sees their result"):
     TestControl.executeEmbed:
       Mutex[IO].flatMap: mutex =>
-        given Mutex[IO] = mutex
-        val refs        = Refs()
+        given Mutex[IO]                                                          = mutex
+        val refs                                                                 = Refs()
+        def finishWrite(entered: Deferred[IO, Unit], finish: Deferred[IO, Unit]) =
+          entered.complete(()).void >> finish.get >> refs.written.update(_ + 1)
+
         (
           Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized),
           Deferred[IO, Unit],
@@ -192,8 +196,7 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
         ).flatMapN { (authorization, entered, finish, canceled, acquired) =>
           val sessions = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], authorization.get)
           val access   = EditingAccess.make(sessions, unusedMembership, unusedTargets)
-          val write    =
-            access.run(connection, Protection.OwnSpread(target), grant.some)(entered.complete(()).void >> finish.get >> refs.written.update(_ + 1))
+          val write    = access.run(connection, Protection.OwnSpread(target), grant.some)(finishWrite(entered, finish))
 
           for
             writing       <- write.start
@@ -233,24 +236,28 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
       Mutex[IO].flatMap: mutex =>
         given Mutex[IO] = mutex
         val refs        = Refs()
-        (Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Int]).flatMapN { (entered, finish, acquired) =>
+        (
+          Deferred[IO, Unit],
+          Deferred[IO, Unit],
+          Deferred[IO, Int]
+        ).flatMapN { (entered, finish, acquired) =>
           val sessions = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], AuthorizationResult.Authorized.pure[IO])
           val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(found))
           val access     = EditingAccess.make(sessions, membership, unusedTargets)
 
           for
-            writing   <- access.run(connection, Protection.OwnAlbumOpening(album), grant.some)(refs.written.update(_ + 1)).start
-            _         <- entered.get
-            acquiring <- mutex.lock.surround(refs.written.get.flatMap(count => acquired.complete(count).void)).start
-            _         <- IO.sleep(1.second)
-            before    <- acquired.tryGet
-            _         <- finish.complete(())
-            saved     <- writing.joinWithNever
-            _         <- acquiring.joinWithNever
-            observed  <- acquired.get
-            reads     <- refs.calls.get
+            writing               <- access.run(connection, Protection.OwnAlbumOpening(album), grant.some)(refs.written.update(_ + 1)).start
+            _                     <- entered.get
+            acquiring             <- mutex.lock.surround(refs.written.get.flatMap(count => acquired.complete(count).void)).start
+            _                     <- IO.sleep(1.second)
+            maybeEarlyAcquisition <- acquired.tryGet
+            _                     <- finish.complete(())
+            saved                 <- writing.joinWithNever
+            _                     <- acquiring.joinWithNever
+            observed              <- acquired.get
+            reads                 <- refs.calls.get
           yield
-            assertEquals(before, none[Int])
+            assertEquals(maybeEarlyAcquisition, none[Int])
             assertEquals(reads, Vector(Call.Connection(connection), Call.Opening(album, maybeChapter = None), Call.Target(connection, target, grant)))
             assertEquals(saved, Result.Completed(()))
             assertEquals(observed, 1)
@@ -261,7 +268,7 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
       Mutex[IO].flatMap: mutex =>
         given Mutex[IO] = mutex
         val refs        = Refs()
-        Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized).flatMap { authorization =>
+        Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized).flatMap: authorization =>
           val sessions = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], authorization.get)
           val access   = EditingAccess.make(sessions, unusedMembership, unusedTargets)
           val mutation = refs.written.update(_ + 1)
@@ -293,26 +300,25 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
             assertEquals(rejected, Result.Rejected[Unit](Failure.StaleGrant))
             assertEquals(count, 3)
             assertEquals(observed, expected)
-        }
   }
 
   test("should allow independent shared writes and release coordination after application failure"):
     Mutex[IO].flatMap: mutex =>
       given Mutex[IO] = mutex
       val refs        = Refs()
-      Ref.of[IO, ConnectionAuthorizationResult](ConnectionAuthorizationResult.Authorized).flatMap { connected =>
+      Ref.of[IO, ConnectionAuthorizationResult](ConnectionAuthorizationResult.Authorized).flatMap: connected =>
         val sessions = new AuthorizationStub(refs.calls, connected.get, AuthorizationResult.Authorized.pure[IO])
         val access   = EditingAccess.make(sessions, unusedMembership, unusedTargets)
         val cause    = new IllegalStateException("Persistence failed")
 
         for
-          failed      <- access.run(connection, Protection.ChangeSpreads(Set(target)), maybeGrant = None)(cause.raiseError[IO, Unit]).attempt
-          saved       <- access.run(connection, Protection.ChangeSpreads(Set(target)), maybeGrant = None)(refs.written.update(_ + 1))
-          independent <- access.run(connection, Protection.ActiveTab, maybeGrant = None)(refs.written.update(_ + 1))
-          _           <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
-          obsolete    <- access.run(connection, Protection.ActiveTab, maybeGrant = None)(refs.written.update(_ + 1))
-          count       <- refs.written.get
-          observed    <- refs.calls.get
+          failedAccessResult <- access.run(connection, Protection.ChangeSpreads(Set(target)), maybeGrant = None)(cause.raiseError[IO, Unit]).attempt
+          saved              <- access.run(connection, Protection.ChangeSpreads(Set(target)), maybeGrant = None)(refs.written.update(_ + 1))
+          independent        <- access.run(connection, Protection.ActiveTab, maybeGrant = None)(refs.written.update(_ + 1))
+          _                  <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
+          obsolete           <- access.run(connection, Protection.ActiveTab, maybeGrant = None)(refs.written.update(_ + 1))
+          count              <- refs.written.get
+          observed           <- refs.calls.get
         yield
           val expected = Vector(
             Call.Affected(connection, Set(target), maybeGrant = None),
@@ -320,13 +326,12 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
             Call.Connection(connection),
             Call.Connection(connection)
           )
-          assertEquals(failed, cause.asLeft[Result[Unit]])
+          assertEquals(failedAccessResult, cause.asLeft[Result[Unit]])
           assertEquals(saved, Result.Completed(()))
           assertEquals(independent, Result.Completed(()))
           assertEquals(obsolete, Result.Rejected[Unit](Failure.ObsoleteConnection))
           assertEquals(count, 2)
           assertEquals(observed, expected)
-      }
 
   private enum Call:
     case Connection(connection: EditorConnection)
@@ -346,6 +351,11 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
         new AssertionError("Unexpected whole-album membership acquisition").raiseError[IO, CompositionResult]
       override def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
         calls.update(_ :+ Call.Opening(album, maybeChapter)) >> response
+
+  private def buildTargets(calls: Ref[IO, Vector[Call]], response: IO[TargetResult]) =
+    new PhotoPlacementRepository.TargetRead[IO]:
+      override def findTarget(chapter: ChapterId, photo: PhotoId): IO[TargetResult] =
+        calls.update(_ :+ Call.PhotoTarget(chapter, photo)) >> response
 
   private class AuthorizationStub(calls: Ref[IO, Vector[Call]], connected: IO[ConnectionAuthorizationResult], authorized: IO[AuthorizationResult])
       extends EditorSessionManager[IO]:
