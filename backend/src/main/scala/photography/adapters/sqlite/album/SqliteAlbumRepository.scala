@@ -1,8 +1,6 @@
 package photography.adapters.sqlite.album
 
 import cats.effect.Async
-import cats.MonadThrow
-import cats.arrow.FunctionK
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -27,17 +25,10 @@ import java.util.UUID
 
 object SqliteAlbumRepository:
   def make[F[_]: Async: Logger](transactor: Transactor[F]): AlbumRepository[F] & AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F] =
-    val resolve = new FunctionK[ConnectionIO, F]:
-      override def apply[A](query: ConnectionIO[A]): F[A] = query.transact(transactor)
-    val save = new FunctionK[ConnectionIO, F]:
-      override def apply[A](query: ConnectionIO[A]): F[A] =
-        val commit = transactor.strategy.after.handleErrorWith(error => new UncertainCommit(error).raiseError[ConnectionIO, Unit])
-        query.transact(Transactor.after.set(transactor, commit))
-    new LiveSqliteAlbumRepository(resolve, save)
+    new LiveSqliteAlbumRepository(transactor)
 
-  final private class LiveSqliteAlbumRepository[F[_]: MonadThrow: Logger](
-      resolve: FunctionK[ConnectionIO, F],
-      save: FunctionK[ConnectionIO, F]
+  final private class LiveSqliteAlbumRepository[F[_]: Async: Logger](
+      transactor: Transactor[F]
   ) extends AlbumRepository[F] with AlbumRepository.MetadataRead[F] with AlbumRepository.ChapterRead[F]:
     private type MetadataRow = (UUID, AlbumYear, AlbumTitle, String, AlbumAuthors, Instant)
     private given Read[AlbumAuthors] = Read[Int].emap(decodeAuthors)
@@ -121,7 +112,7 @@ object SqliteAlbumRepository:
       val query    = load(album.value).flatMap:
         case None    => FieldSaveResult.NotFound.pure[ConnectionIO]
         case Some(_) => update.update.run.ensure(rejected)(_ === 1) >> loadRequired(album.value).map(FieldSaveResult.Saved(_))
-      save(query).attempt.map:
+      transactFieldSave(query).attempt.map:
         case Right(result) => result
         case Left(error)   =>
           error match
@@ -131,6 +122,10 @@ object SqliteAlbumRepository:
             case _: IllegalArgumentException | _: InvalidValue[?, ?] => FieldSaveResult.Failed(error)
             case uncertain: UncertainCommit                          => FieldSaveResult.Uncertain(uncertain.failure)
             case _                                                   => FieldSaveResult.Uncertain(error)
+
+    private def transactFieldSave(query: ConnectionIO[FieldSaveResult]) =
+      val commit = transactor.strategy.after.handleErrorWith(error => new UncertainCommit(error).raiseError[ConnectionIO, Unit])
+      query.transact(Transactor.after.set(transactor, commit))
 
     private enum FieldSaveResult:
       case Saved(album: Metadata)
@@ -223,7 +218,7 @@ object SqliteAlbumRepository:
       statement.update.run.ensure(incompleteWrite)(_ === 1).void
 
     private def execute[A](query: ConnectionIO[A], failed: Failure => A) =
-      resolve(query).attempt.flatMap:
+      query.transact(transactor).attempt.flatMap:
         case Right(result) => result.pure[F]
         case Left(error)   =>
           val reason = error match
