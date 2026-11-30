@@ -7,7 +7,7 @@ import type { PhotoChoice } from "./PhotoDrag";
 import { albumAuthors, type Author } from "../model/Album";
 import type { CaptionEditing } from "./PhotoCaption";
 import { EditorialText } from "./EditorialText";
-import { visibleBox } from "../model/Layout";
+import { resolveVisibleBox } from "../model/Layout";
 import { CoverSurface } from "./CoverSurface";
 
 export interface CanvasPhotos {
@@ -80,10 +80,10 @@ export function SpreadCanvas(props: {
               <Show when={props.slots.find((slot) => slot.id === slotId)}>
                 {(slot) => (
                   <svg
-                    x={`${String(visibleBox(slot()).x)}%`}
-                    y={`${String(visibleBox(slot()).y)}%`}
-                    width={`${String(visibleBox(slot()).width)}%`}
-                    height={`${String(visibleBox(slot()).height)}%`}
+                    x={`${String(resolveVisibleBox(slot()).x)}%`}
+                    y={`${String(resolveVisibleBox(slot()).y)}%`}
+                    width={`${String(resolveVisibleBox(slot()).width)}%`}
+                    height={`${String(resolveVisibleBox(slot()).height)}%`}
                   >
                     <Show
                       when={slot().kind === "photo"}
@@ -171,7 +171,7 @@ export function SpreadCanvas(props: {
               {(slotId, index) => (
                 <Show when={props.slots.find((slot) => slot.id === slotId)}>
                   {(slot) => {
-                    const frame = () => visibleBox(slot());
+                    const frame = () => resolveVisibleBox(slot());
                     const content = () => slot().presentation?.contentBox ?? slot();
                     return (
                       <div

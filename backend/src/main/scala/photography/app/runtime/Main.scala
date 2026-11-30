@@ -61,7 +61,7 @@ object Main extends IOApp.Simple:
 
   private def buildHttpApp(managers: Programs[IO], thumbnails: ThumbnailStorage[IO], photoRoot: photography.domain.album.PhotoSource) =
     val definitions: List[Routes[IO]] = List(
-      HealthRoutes.routes[IO],
+      HealthRoutes.make[IO],
       EditorSessionApi.make(managers.editorSessions),
       AlbumApi.make(managers.albums, managers.metadata),
       BookExportApi.make(managers.bookExport),

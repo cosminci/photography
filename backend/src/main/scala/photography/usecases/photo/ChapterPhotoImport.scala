@@ -14,7 +14,7 @@ trait ChapterPhotoImport[F[_]]:
   def launch(request: Request): F[Scheduling]
   def retire(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit]
   def suspend(chapter: ChapterId): F[Unit]
-  def status(chapter: ChapterId): F[ExecutionOutcome]
+  def readStatus(chapter: ChapterId): F[ExecutionOutcome]
 
 object ChapterPhotoImport:
   def make[F[_]: Async: Logger: Mutex, Db[_]](
@@ -83,7 +83,7 @@ object ChapterPhotoImport:
         (suspended, maybeRequest)
       }.flatMap(_.traverse_(request => invalidateInventory(request.album, chapter)))
 
-    override def status(chapter: ChapterId): F[ExecutionOutcome] =
+    override def readStatus(chapter: ChapterId): F[ExecutionOutcome] =
       state.get.map: current =>
         val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]))
         ExecutionOutcome(feedback.maybeEntry.fold[Status](Status.Idle)(_.status), feedback.retirementIssues)

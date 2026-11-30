@@ -14,7 +14,7 @@ export function SavedPhoto(props: {
   onImage?: (image: HTMLImageElement) => void;
 }) {
   const crop = createMemo(() => cropImage(props.photo, props, props.transform));
-  const source = () => {
+  const buildThumbnailUrl = () => {
     const url = props.photo.thumbnail.url;
     return props.retry === undefined || props.retry === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}retry=${String(props.retry)}`;
   };
@@ -22,7 +22,7 @@ export function SavedPhoto(props: {
     <img
       class="saved-photo"
       ref={(image) => props.onImage?.(image)}
-      src={source()}
+      src={buildThumbnailUrl()}
       alt={props.photo.filename}
       draggable={false}
       onError={() => {

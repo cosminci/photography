@@ -78,7 +78,7 @@ final class ChapterPhotoInventoryComponentTest extends CatsEffectSuite:
       override def listChapter(id: ChapterId): IO[PhotoInventory.ListResult] =
         refs.inventoryReads.update(_ :+ id).as(read)
     val imports = new ChapterPhotoImport[IO]:
-      override def status(id: ChapterId): IO[ExecutionOutcome] =
+      override def readStatus(id: ChapterId): IO[ExecutionOutcome] =
         refs.statusReads.update(_ :+ id).as(processing)
       override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): IO[Request] =
         new AssertionError("Unexpected preparation").raiseError[IO, Request]

@@ -9,7 +9,7 @@ import org.http4s.headers.`Content-Type`
 
 object HealthRoutes:
 
-  def routes[F[_]: Async]: Routes[F] = new Routes[F]:
+  def make[F[_]: Async]: Routes[F] = new Routes[F]:
     val dsl = new Http4sDsl[F] {}
     import dsl.*
 

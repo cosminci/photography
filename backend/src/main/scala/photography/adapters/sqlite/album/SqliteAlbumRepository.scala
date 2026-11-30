@@ -84,7 +84,7 @@ object SqliteAlbumRepository:
         case Some(metadata) =>
           for
             chapters <- loadChapterMetadata(id.value)
-            count    <- SqliteAlbumQueries.interiorSpreadCount(id).query[InteriorSpreadCount].unique
+            count    <- SqliteAlbumQueries.selectInteriorSpreadCount(id).query[InteriorSpreadCount].unique
           yield PlanningResult.Found(PlanningSnapshot(metadata.year, chapters, count)): PlanningResult
       execute(query, PlanningResult.Failed(_))
 

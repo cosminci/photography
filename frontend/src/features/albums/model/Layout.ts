@@ -24,6 +24,6 @@ export interface SpreadLayout {
   readonly bleed: { readonly state: "disabled" | "enabled" | "mixed"; readonly available: boolean };
 }
 
-export function visibleBox(slot: Omit<Slot, "id">): SlotBox {
+export function resolveVisibleBox(slot: Omit<Slot, "id">): SlotBox {
   return slot.kind === "photo" ? (slot.presentation?.visibleBox ?? slot) : slot;
 }
