@@ -18,7 +18,7 @@ Stop with Ctrl+C; the launcher stops its own process groups. For startup failure
 
 ## Frontend configuration
 
-Browser-local history capacity is fixed at development-server startup or asset build time. Set `VITE_BOOK_HISTORY_LIMIT` to a positive safe integer to override it; deployment changes require rebuilding the assets.
+Browser-local history keeps 10 entries by default. To change the limit, set `VITE_BOOK_HISTORY_LIMIT` to a positive safe integer before starting the development server or rebuilding the deployment assets.
 
 ## Run on the NAS
 

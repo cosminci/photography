@@ -1,1 +1,1 @@
-Use frontend conventions in the resolved shared context and [local UX precedents](../.agents/skills/agentic-engineering/local.md).
+Resolve the [shared engineering workflow](../.agents/skills/agentic-engineering/SKILL.md). Use its SolidJS / TypeScript conventions and the Photography section of `references/local-contracts.md` for UI precedents.
