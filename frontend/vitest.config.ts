@@ -9,8 +9,10 @@ export default defineConfig({
     include: ["test/**/*.componentTest.{ts,tsx}", "test/**/*.seamIntegrationTest.{ts,tsx}"],
     coverage: {
       provider: "v8",
-      include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/main.tsx", "src/app/App.tsx", "src/**/*.d.ts"],
+      allowExternal: true,
+      // Gate the standalone print-book logic, not the Adobe adapter or browser-shared scripts.
+      include: ["src/**/*.{ts,tsx}", "../scripts/indesign/book.jsxinc"],
+      exclude: ["src/main.tsx", "src/**/*.d.ts"],
       thresholds: {
         statements: 100,
         branches: 100,

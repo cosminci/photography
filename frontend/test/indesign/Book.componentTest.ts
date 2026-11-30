@@ -3,12 +3,16 @@ import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
+function load(file: string, context: ReturnType<typeof createContext>): void {
+  const filename = resolve(import.meta.dirname, "../../../scripts/indesign", file);
+  // Attribute the book include without mixing raw VM and Vite-transformed coverage for shared scripts.
+  runInContext(readFileSync(filename, "utf8"), context, file === "book.jsxinc" ? { filename } : undefined);
+}
+
 describe("shipped InDesign book logic", () => {
   function evaluate(expression: string): unknown {
     const context = createContext({});
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/crop.js"), "utf8"), context);
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/gear.js"), "utf8"), context);
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/book.jsxinc"), "utf8"), context);
+    for (const file of ["crop.js", "gear.js", "book.jsxinc"]) load(file, context);
     const evaluation: unknown = runInContext(expression, context);
     return evaluation;
   }
@@ -76,11 +80,23 @@ describe("shipped InDesign book logic", () => {
     });
   });
 
+  it("should decode escaped characters and booleans in print JSON", () => {
+    const source = String.raw`{"title":"\u021aar\u0103 \"2025\"","synopsis":"One\nTwo\t\\","selected":false}`;
+
+    expect(evaluate(`PhotographyBook.parse(${JSON.stringify(source)})`)).toEqual({
+      title: 'Țară "2025"',
+      synopsis: "One\nTwo\t\\",
+      selected: false,
+    });
+  });
+
   it.each([
     "",
     "[1,]",
     '{"x":1,}',
     '{"x":1,"x":2}',
+    '{"x" 1}',
+    "[1 2]",
     '{"__proto__":{}}',
     '{"constructor":{}}',
     '{"prototype":0}',
@@ -145,6 +161,45 @@ describe("shipped InDesign book logic", () => {
       { text: "Camera", role: "gear" },
     ]);
   });
+
+  it.each([
+    { firstDay: "2024-01-01", days: 366, period: "2024" },
+    { firstDay: "2025-01-01", days: 335, period: "January - December 2025" },
+    { firstDay: "2025-12-31", days: 2, period: "December 2025 - January 2026" },
+  ])("should print the date range $period for $days days from $firstDay", ({ firstDay, days, period }) => {
+    const chapter = { ...nativeBook().chapters[0], firstDay, days };
+
+    expect(evaluate(`PhotographyBook.chapterText(${JSON.stringify(chapter)}, {cameras:[],lenses:[]})`)).toBe(`Țară\n\nȘ description\n\n${period}`);
+  });
+
+  it.each([
+    { text: " Synopsis \r\n\r\nA paragraph", heading: " Synopsis ", body: [{ text: "A paragraph", role: "synopsisBody" }] },
+    { text: "", heading: "Synopsis", body: [] },
+  ])("should preserve a supplied synopsis heading and supply one when absent: $text", ({ text, heading, body }) => {
+    expect(evaluate(`PhotographyBook.parts(${JSON.stringify(text)}, "synopsis")`)).toEqual([
+      { text: heading, role: "synopsisTitle" },
+      { text: "", role: "synopsisBody" },
+      { text: "", role: "synopsisBody" },
+      ...body,
+    ]);
+  });
+
+  it("should treat a single-line chapter as a title without body or gear", () => {
+    expect(evaluate('PhotographyBook.parts("Țară", "chapter")')).toEqual([{ text: "Țară", role: "title" }]);
+  });
+
+  it("should retain consecutive chapter blanks without treating them as gear", () => {
+    expect(evaluate('PhotographyBook.parts("Title\\n\\n\\nBody\\n\\nJanuary 2025", "chapter")')).toEqual([
+      { text: "Title", role: "title" },
+      { text: "", role: "body" },
+      { text: "", role: "body" },
+      { text: "Body", role: "body" },
+      { text: "", role: "body" },
+      { text: "", role: "body" },
+      { text: "January 2025", role: "gear" },
+    ]);
+  });
+
   function nativeBook() {
     const frame = { xPt: 0, yPt: 0, widthPt: 100, heightPt: 100 };
     const transform = { xPt: 12, yPt: -8, zoom: 1.5, mirrored: true };
@@ -199,7 +254,7 @@ describe("shipped InDesign book logic", () => {
       app: { documents: [] },
       alert: (message: string) => alerts.push(message),
     });
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/import.jsxinc"), "utf8"), context);
+    load("import.jsxinc", context);
 
     runInContext(`PhotographyImport.main(${JSON.stringify(part)})`, context);
 
@@ -213,7 +268,7 @@ describe("shipped InDesign book logic", () => {
     (outcome) => {
       const context = createContext({});
       for (const file of ["crop.js", "gear.js", "book.jsxinc", "import.jsxinc"]) {
-        runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign", file), "utf8"), context);
+        load(file, context);
       }
       const book = nativeBook();
       const source = outcome === "invalid book" ? "{}" : JSON.stringify(book);
