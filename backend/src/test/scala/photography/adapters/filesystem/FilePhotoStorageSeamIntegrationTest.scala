@@ -302,7 +302,6 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       val segment  = ByteBuffer.allocate(108).put(0xff.toByte).put(0xe1.toByte).putShort(106.toShort).put(exif.array()).array()
       bytes.take(2) ++ segment ++ bytes.drop(2)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildPausedReader(
       reached: CountDownLatch,
       resumeLatch: CountDownLatch,
@@ -330,7 +329,6 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
         )
       }
     }
-  // scalafix:on DisableSyntax.defaultArgs
 
   final private class PausedReader(
       provider: ImageReaderSpi,

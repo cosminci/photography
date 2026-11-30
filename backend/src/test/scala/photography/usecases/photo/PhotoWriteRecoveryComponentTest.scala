@@ -187,7 +187,6 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
     val chapterReads: Ref[IO, Vector[ChapterId]]       = Ref.unsafe(Vector.empty)
     val removed: Ref[IO, Vector[ThumbnailLocation]]    = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildRecovery(
       refs: Refs,
       listed: IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(photos = Vector(photo)).pure[IO],
@@ -220,4 +219,3 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
       override def removeThumbnail(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         refs.removed.update(_ :+ location) >> cleaning
     PhotoWriteRecovery.make(photos, storage)
-  // scalafix:on DisableSyntax.defaultArgs

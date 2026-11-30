@@ -231,7 +231,6 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val replacements: Ref[IO, Vector[(album: AlbumId, placements: Vector[CoverPlacement])]]        = Ref.unsafe(Vector.empty)
     val inspections: Ref[IO, Vector[(album: AlbumId, chapter: Option[ChapterId], photo: PhotoId)]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       read: IO[CoverRepository.ReadResult] = buildRead(empty),
@@ -267,7 +266,6 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       specifications: NonEmptyVector[CoverSpecification] = NonEmptyVector.one(specification)
   ) =
     CoverRepository.ReadResult.Found(CoverRepository.Stored(composition.cover, composition.placements, interiorSpreads, specifications)).pure[IO]
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildReads(compositions: List[Composition]) =
     val responses = Ref.unsafe[IO, List[Composition]](compositions)

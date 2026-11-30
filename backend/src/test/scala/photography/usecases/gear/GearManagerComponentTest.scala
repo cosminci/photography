@@ -317,7 +317,6 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     val deletedCameras: Ref[IO, Vector[CameraId]] = Ref.unsafe(Vector.empty)
     val deletedLenses: Ref[IO, Vector[LensId]]    = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       generatedId: UUID = camera.id.value,
@@ -359,6 +358,5 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       given Mutex[IO] = mutex
       GearManager.make(repository, chapters)
     }
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected chapter operation").raiseError[IO, A]

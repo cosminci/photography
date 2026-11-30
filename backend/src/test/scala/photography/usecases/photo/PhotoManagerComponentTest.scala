@@ -389,7 +389,6 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     val finalized: Ref[IO, Vector[PhotoWriteIntent]]                                        = Ref.unsafe(Vector.empty)
     val captions: Ref[IO, Vector[(chapter: ChapterId, photo: PhotoId, text: String)]]       = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       discovery: IO[PhotoStorage.DiscoveryResult] = complete.pure[IO],
@@ -465,4 +464,3 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       override def resolve(intent: PhotoWriteIntent): IO[PhotoWriteRecovery.RecoveryResult] =
         refs.finalized.update(_ :+ intent) >> events.update(_ :+ "resolve") >> finalization
     PhotoManager.make(photoStorage, thumbnailStorage, repository, generator, recovery)
-  // scalafix:on DisableSyntax.defaultArgs

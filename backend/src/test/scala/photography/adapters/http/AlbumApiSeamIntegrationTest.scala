@@ -390,7 +390,6 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class ApiResponse(status: Status, maybeContentType: Option[MediaType], maybeBody: Option[Json])
   final private case class Api(definition: Routes[IO], app: HttpApp[IO])
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildAlbumApi(
       refs: Refs,
       listAlbumsResult: ListAlbumsResult =
@@ -423,7 +422,6 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
         refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
     val definitions = AlbumApi.make(albums, metadata)
     Api(definitions, Routes.make(access)(definitions).orNotFound)
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def send(server: Api, method: Method, path: String, body: String) =
     val original = Request[IO](method, Uri.unsafeFromString(path)).withEntity(body).putHeaders(`Content-Type`(MediaType.application.json))

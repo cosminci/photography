@@ -386,7 +386,6 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class Refs():
     val calls: Ref[IO, Vector[Call]] = Ref.unsafe(a = Vector.empty[Call])
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildGearApi(
       refs: Refs,
       catalogResult: CatalogResult = CatalogResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
@@ -408,7 +407,6 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
       override def updateLens(value: Lens): IO[LensUpdateResult] = refs.calls.update(_ :+ Call.UpdateLens(value)).as(lensUpdateResult)
       override def deleteLens(id: LensId): IO[LensDeleteResult]  = refs.calls.update(_ :+ Call.DeleteLens(id)).as(lensDeleteResult)
     PublicRoutes(GearApi.make(manager)).orNotFound
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def send(server: HttpApp[IO], method: Method, path: String, body: String) =
     val request = Request[IO](method, Uri.unsafeFromString(s = path)).withEntity(b = body).putHeaders(`Content-Type`(MediaType.application.json))

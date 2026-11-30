@@ -54,17 +54,16 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         opening       <- seedChapter(xa)
         albumTemplate <- loadAlbumTemplate(xa)
-        albumOpening = buildAlbum(albumTemplate).opening
-        _        <- spreads.replace(albumOpening).transact(xa)
-        _        <- spreads.replace(opening).transact(xa)
-        photo    <- buildPhotoSpread(xa, index = 5L, layout = defaultLayout)
-        _        <- (spreads.insert(chapterId, photo) >> spreads.reorder(chapterId, order = NonEmptyList.of(opening.id, photo.id))).transact(xa)
-        _        <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
-        before   <- readSpreads(xa)
-        replaced <- retemplate(xa, photo)
-        _        <- spreads.replace(replaced).transact(xa)
-        after    <- readSpreads(xa)
-        _        <- sql"""CREATE TRIGGER protect_geometry BEFORE DELETE ON spread_photo_slot BEGIN
+        _             <- spreads.replace(buildAlbum(albumTemplate).opening).transact(xa)
+        _             <- spreads.replace(opening).transact(xa)
+        photo         <- buildPhotoSpread(xa, index = 5L, layout = defaultLayout)
+        _             <- (spreads.insert(chapterId, photo) >> spreads.reorder(chapterId, order = NonEmptyList.of(opening.id, photo.id))).transact(xa)
+        _             <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
+        before        <- readSpreads(xa)
+        replaced      <- retemplate(xa, photo)
+        _             <- spreads.replace(replaced).transact(xa)
+        after         <- readSpreads(xa)
+        _             <- sql"""CREATE TRIGGER protect_geometry BEFORE DELETE ON spread_photo_slot BEGIN
           SELECT RAISE(ABORT, 'Placement edits cannot rebuild geometry'); END""".update.run.transact(xa)
         _ <- CaptionCorner.values.toVector.traverse_ { corner =>
           val changed = replaced.copy(placements = replaced.placements.map(_.copy(captionCorner = corner)))
@@ -138,15 +137,18 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
         _           <- placePhoto(xa, photo.photoSlots.head.id, index = 1L)
         maybeBefore <- composition.findSpread(albumId, photo.id).transact(xa)
         replacement <- retemplate(xa, photo)
-        broken = replacement.copy(placements = replacement.placements.map(_.copy(photo = PhotoId(new UUID(99L, 99L)))))
-        failed       <- spreads.replace(broken).transact(xa).attempt
-        partial      <- spreads.replacePlacements(photo.id, placements = broken.placements).transact(xa).attempt
+        failures    <-
+          val broken = replacement.copy(placements = replacement.placements.map(_.copy(photo = PhotoId(new UUID(99L, 99L)))))
+          (
+            spreads.replace(broken).transact(xa).attempt,
+            spreads.replacePlacements(photo.id, placements = broken.placements).transact(xa).attempt
+          ).mapN((replacement, placements) => (replacement = replacement, placements = placements))
         invalidBleed <- spreads.replaceBleed(photo.id, edges = Map.empty[PhotoSpreadSlotId, Set[SpreadEdge]]).transact(xa).attempt
         absent       <- spreads.replacePlacements(SpreadId(new UUID(99L, 99L)), placements = Vector.empty[SpreadPlacement]).transact(xa).attempt
         maybeAfter   <- composition.findSpread(albumId, photo.id).transact(xa)
       yield
-        assert(failed.isLeft)
-        assert(partial.isLeft)
+        assert(failures.replacement.isLeft)
+        assert(failures.placements.isLeft)
         assert(invalidBleed.isLeft)
         assert(absent.isLeft)
         assertEquals(maybeAfter, maybeBefore)
@@ -184,17 +186,18 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
       chapterStart <- loadChapterTemplate(xa)
       created      <- repository.create(buildAlbum(albumStart), cover)
       _            <- IO(assertEquals(created, AlbumRepository.CreateResult.Created))
-      opening    = buildOpening(chapterStart)
-      newChapter = ChapterRepository.NewChapter(
-        chapterId,
-        name = "Trip",
-        countries = NonEmptyList.one(country.id),
-        VisitPeriod(firstDay = LocalDate.of(2026, 6, 1), days = 3L),
-        description = "Retained description",
-        sourceFolder = "/photos/trip",
-        opening
-      )
-      _ <- SqliteChapterRepository.make.create(albumId, newChapter, order = NonEmptyList.one(chapterId)).transact(xa)
+      opening      <-
+        val opening    = buildOpening(chapterStart)
+        val newChapter = ChapterRepository.NewChapter(
+          chapterId,
+          name = "Trip",
+          countries = NonEmptyList.one(country.id),
+          VisitPeriod(firstDay = LocalDate.of(2026, 6, 1), days = 3L),
+          description = "Retained description",
+          sourceFolder = "/photos/trip",
+          opening
+        )
+        SqliteChapterRepository.make.create(albumId, newChapter, order = NonEmptyList.one(chapterId)).transact(xa).as(opening)
     yield opening
 
   private def loadAlbumTemplate(xa: Transactor[IO]) =

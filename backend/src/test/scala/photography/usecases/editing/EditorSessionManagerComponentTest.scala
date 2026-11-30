@@ -324,13 +324,14 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         mutex      <- Mutex[IO]
         generating <- Deferred[IO, Unit]
         calls      <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-            case 0 => new UUID(0L, 101L).pure[IO]
-            case 1 => generating.complete(()).void *> IO.never[UUID]
-            case _ => new UUID(0L, 102L).pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
+        manager    <-
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+              case 0 => new UUID(0L, 101L).pure[IO]
+              case 1 => generating.complete(()).void *> IO.never[UUID]
+              case _ => new UUID(0L, 102L).pure[IO]
+            }
+          buildCoordinatedManager(mutex, identity)
         registered <- manager.register(owner, alias, maybeSession = None)
         session    <- requireSession(registered)
         pending    <- manager.bind(session.id, tab).start
@@ -353,15 +354,16 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     val unavailable = new RuntimeException("Identity generation unavailable")
 
     for
-      mutex <- Mutex[IO]
-      calls <- Ref.of[IO, Int](0)
-      identity = new IdGenerator[IO]:
-        override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-          case 0 => new UUID(0L, 103L).pure[IO]
-          case 1 => unavailable.raiseError[IO, UUID]
-          case _ => new UUID(0L, 104L).pure[IO]
-        }
-      manager    <- buildCoordinatedManager(mutex, identity)
+      mutex   <- Mutex[IO]
+      calls   <- Ref.of[IO, Int](0)
+      manager <-
+        val identity = new IdGenerator[IO]:
+          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+            case 0 => new UUID(0L, 103L).pure[IO]
+            case 1 => unavailable.raiseError[IO, UUID]
+            case _ => new UUID(0L, 104L).pure[IO]
+          }
+        buildCoordinatedManager(mutex, identity)
       registered <- manager.register(owner, alias, maybeSession = None)
       session    <- requireSession(registered)
       failed     <- manager.bind(session.id, tab).attempt
@@ -674,12 +676,13 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         mutex      <- Mutex[IO]
         generating <- Deferred[IO, Unit]
         calls      <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-            case 3     => generating.complete(()).void *> IO.never[UUID]
-            case index => new UUID(0L, index.toLong + 100L).pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
+        manager    <-
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+              case 3     => generating.complete(()).void *> IO.never[UUID]
+              case index => new UUID(0L, index.toLong + 100L).pure[IO]
+            }
+          buildCoordinatedManager(mutex, identity)
         connection <- registerConnection(manager, owner, tab)
         lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         pending    <- manager.select(connection, TargetRevision.initial.next, destination).start
@@ -743,14 +746,15 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val target = EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))
 
       for
-        mutex <- Mutex[IO]
-        calls <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
-            val id = new UUID(0L, index.toLong + 100L)
-            if index === 2 then IO.sleep(30.seconds).as(id) else id.pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
+        mutex   <- Mutex[IO]
+        calls   <- Ref.of[IO, Int](0)
+        manager <-
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
+              val id = new UUID(0L, index.toLong + 100L)
+              if index === 2 then IO.sleep(30.seconds).as(id) else id.pure[IO]
+            }
+          buildCoordinatedManager(mutex, identity)
         connection <- registerConnection(manager, owner, tab)
         result     <- manager.select(connection, TargetRevision.initial, target)
         current    <- manager.readTarget(connection)
@@ -765,14 +769,15 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val destination = EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))
 
       for
-        mutex <- Mutex[IO]
-        calls <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
-            val id = new UUID(0L, index.toLong + 100L)
-            if index === 3 then IO.sleep(10.seconds).as(id) else id.pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
+        mutex   <- Mutex[IO]
+        calls   <- Ref.of[IO, Int](0)
+        manager <-
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
+              val id = new UUID(0L, index.toLong + 100L)
+              if index === 3 then IO.sleep(10.seconds).as(id) else id.pure[IO]
+            }
+          buildCoordinatedManager(mutex, identity)
         connection <- registerConnection(manager, owner, tab)
         _          <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
@@ -791,14 +796,15 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val unavailable = new RuntimeException("Target identity unavailable")
 
       for
-        mutex <- Mutex[IO]
-        calls <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-            case 3     => unavailable.raiseError[IO, UUID]
-            case index => new UUID(0L, index.toLong + 100L).pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
+        mutex   <- Mutex[IO]
+        calls   <- Ref.of[IO, Int](0)
+        manager <-
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+              case 3     => unavailable.raiseError[IO, UUID]
+              case index => new UUID(0L, index.toLong + 100L).pure[IO]
+            }
+          buildCoordinatedManager(mutex, identity)
         connection <- registerConnection(manager, owner, tab)
         lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         failed     <- manager.select(connection, TargetRevision.initial.next, destination).attempt

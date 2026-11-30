@@ -97,7 +97,6 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
   final private case class Refs():
     val calls: Ref[IO, Vector[Call]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildInventory(
       refs: Refs,
       listed: PhotoRepository.ListResult,
@@ -146,6 +145,5 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
         failUnexpected
       override def update(command: ChapterRepository.Update): Db[ChapterRepository.UpdateResult] = failUnexpected
     PhotoInventory.make[IO, Db](photos, placements, chapters)
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def failUnexpected[A]: Db[A] = Kleisli.liftF[IO, Unit, A](new AssertionError("Unexpected operation").raiseError[IO, A])

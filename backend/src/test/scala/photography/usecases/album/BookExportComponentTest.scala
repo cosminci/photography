@@ -545,7 +545,6 @@ final class BookExportComponentTest extends CatsEffectSuite:
       buildGear(calls, GearRepository.CatalogReadResult.Found(saved.gear))
     )
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildAlbums(
       calls: Ref[IO, Vector[Read]],
       response: IO[AlbumRepository.MetadataResult],
@@ -595,14 +594,12 @@ final class BookExportComponentTest extends CatsEffectSuite:
       override def create(id: AlbumId, chapter: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): IO[ChapterRepository.CreateResult] =
         fail("Read-only")
       override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = fail("Read-only")
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildCovers(calls: Ref[IO, Vector[Read]], response: CoverManager.ReadResult) = new CoverManager[IO]:
     override def read(id: AlbumId): IO[CoverManager.ReadResult]                                      = calls.update(_ :+ Read.Cover(id)).as(response)
     override def edit(id: AlbumId, request: CoverManager.Edit): IO[CoverManager.Result]              = fail("Read-only export")
     override def setSpineOwner(id: AlbumId, owner: SpineOwner): IO[CoverManager.SetSpineOwnerResult] = fail("Read-only export")
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildPhotos(calls: Ref[IO, Vector[Read]], response: PhotoRepository.ListResult, chapters: Vector[ChapterId] = Vector(chapterId)) =
     val responses = replayResponses(chapters.map(chapter =>
       response match
@@ -618,7 +615,6 @@ final class BookExportComponentTest extends CatsEffectSuite:
       override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult]                         = fail("Read-only export")
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult]                       = fail("Read-only export")
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult]                                 = fail("Read-only export")
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildGear(calls: Ref[IO, Vector[Read]], response: GearRepository.CatalogReadResult) = new GearRepository[IO]:
     override def readCatalog: IO[GearRepository.CatalogReadResult]                   = calls.update(_ :+ Read.Catalog).as(response)

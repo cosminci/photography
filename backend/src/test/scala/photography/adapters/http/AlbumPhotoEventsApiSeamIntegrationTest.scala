@@ -22,10 +22,11 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
       for
         released <- Ref.of[IO, Boolean](false)
         calls    <- Ref.of[IO, Vector[AlbumId]](Vector.empty)
-        lifecycle = Resource.make(IO.unit)(_ => released.set(true))
-        events    = Stream.resource(lifecycle) >> (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
-        service   = buildEvents(calls, SubscribeResult.Opened(events))
-        response  <- PublicRoutes(AlbumPhotoEventsApi.make(service)).orNotFound.run(Request[IO](uri = uri))
+        response <-
+          val lifecycle = Resource.make(IO.unit)(_ => released.set(true))
+          val events    = Stream.resource(lifecycle) >> (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
+          val service   = buildEvents(calls, SubscribeResult.Opened(events))
+          PublicRoutes(AlbumPhotoEventsApi.make(service)).orNotFound.run(Request[IO](uri = uri))
         received  <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
         closed    <- released.get
         requested <- calls.get

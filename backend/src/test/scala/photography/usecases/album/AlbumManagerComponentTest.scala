@@ -197,7 +197,6 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val maybeLastReadId: Ref[IO, Option[AlbumId]]              = Ref.unsafe(None)
     val maybeRenamedTitle: Ref[IO, Option[AlbumTitle]]         = Ref.unsafe(None)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       listing: IO[AlbumRepository.ListResult] =
@@ -262,8 +261,6 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
 
       override def rename(id: AlbumId, title: AlbumTitle): IO[AlbumRepository.RenameResult] =
         refs.maybeRenamedTitle.set(title.some).as(renameResult)
-
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildListing(results: List[AlbumRepository.ListResult]) =
     val responses = Ref.unsafe[IO, List[AlbumRepository.ListResult]](results)

@@ -592,7 +592,6 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
 
     val updates: Ref[IO, Vector[ChapterRepository.Update]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       current: PlanningSnapshot = album,
@@ -711,7 +710,6 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       ): ChapterPlanning.UpdateResult =
         val _ = refs.planningUpdates.updateAndGet(_ :+ UpdateCall(saved.year, saved.chapters, id, name, period, folder))
         update
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildUuid(index: Long) = new UUID(0L, index)
 

@@ -194,7 +194,6 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
     val reads: Ref[IO, Vector[(album: AlbumId, chapter: ChapterId)]]                            = Ref.unsafe(Vector.empty)
     val writes: Ref[IO, Vector[(album: AlbumId, chapter: ChapterId, selection: GearSelection)]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       gearReadResult: ChapterRepository.GearReadResult = ChapterRepository.GearReadResult.Found(selection = selection),
@@ -230,6 +229,5 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
       given Mutex[IO] = mutex
       ChapterManager.make(chapters, gear)
     }
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected operation").raiseError[IO, A]

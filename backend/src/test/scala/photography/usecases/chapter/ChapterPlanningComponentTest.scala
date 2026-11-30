@@ -166,7 +166,6 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
     planning.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), chapter.sourceFolder)
       .map(actual => assertEquals(actual, CreationResult.Failed))
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildPlanning(
       available: ListChapterStartTemplatesResult =
         ListChapterStartTemplatesResult.Listed(NonEmptyList.of(template, template.copy(id = SpreadTemplateId(new UUID(0L, 30L)), textSlot = inset)))
@@ -183,4 +182,3 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
         new AssertionError("Unexpected album templates").raiseError[IO, ListAlbumStartTemplatesResult]
       override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = available.pure[IO]
     ChapterPlanning.make(templates)
-  // scalafix:on DisableSyntax.defaultArgs

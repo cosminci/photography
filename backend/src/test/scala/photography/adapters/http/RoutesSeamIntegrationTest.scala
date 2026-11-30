@@ -39,35 +39,37 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
         (remaining :+ header.copy(value = s"${header.value},${header.value}"), "invalid_credentials")
       )
     }
-    for
-      decoded <- Ref.of[IO, Int](0)
-      calls   <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-      protection = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
-      access     = buildAccess(calls, Result.Completed(()))
-      server     = Routes.make(access)(buildRoutes(protection, decoded.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
-      _ <- invalid.traverse_ { case (values, code) =>
-        for
-          response <- server.run(request.withHeaders(Headers(values)))
-          body     <- response.as[Json]
-        yield
-          assertEquals(response.status, Status.BadRequest)
-          assertEquals(body, Json.obj("code" -> Json.fromString(code)))
-          assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-      }
-      before <- decoded.get
-      invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
-      rejected  <- invalidBody.run(request)
-      untouched <- calls.get
-      saved     <- server.run(request)
-      admitted  <- calls.get
-    yield
-      assertEquals(before, 0)
-      assertEquals(rejected.status, Status.UnprocessableContent)
-      assertEquals(untouched, Vector.empty)
-      assertEquals(saved.status, Status.Ok)
-      assertEquals(admitted, Vector((connection, protection, grant.some)))
-      assertEquals(rejected.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-      assertEquals(saved.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+    val protection = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
+    (Ref.of[IO, Int](0), Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)).flatMapN { (decoded, calls) =>
+      val access = buildAccess(calls, Result.Completed(()))
+      val server = Routes.make(access)(buildRoutes(protection, decoded.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
+
+      for
+        _ <- invalid.traverse_ { case (values, code) =>
+          for
+            response <- server.run(request.withHeaders(Headers(values)))
+            body     <- response.as[Json]
+          yield
+            assertEquals(response.status, Status.BadRequest)
+            assertEquals(body, Json.obj("code" -> Json.fromString(code)))
+            assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        }
+        before   <- decoded.get
+        rejected <-
+          val invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
+          invalidBody.run(request)
+        untouched <- calls.get
+        saved     <- server.run(request)
+        admitted  <- calls.get
+      yield
+        assertEquals(before, 0)
+        assertEquals(rejected.status, Status.UnprocessableContent)
+        assertEquals(untouched, Vector.empty)
+        assertEquals(saved.status, Status.Ok)
+        assertEquals(admitted, Vector((connection, protection, grant.some)))
+        assertEquals(rejected.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        assertEquals(saved.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+    }
 
   Vector(
     (Protection.ActiveTab, none[GrantId], "invalid".some, Status.Ok),
@@ -81,17 +83,20 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
     (Protection.OwnPhotoSpread(ChapterId(new UUID(0L, 5L)), PhotoId(new UUID(0L, 6L))), none[GrantId], none[String], Status.Ok)
   ).foreach { case (protection, maybeGrant, supplied, status) =>
     test(s"should forward $protection with grant header $supplied without implementing its authorization policy"):
-      for
-        calls <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-        server       = Routes.make(buildAccess(calls, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
-        withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
-        response <- server.run(supplied.fold(withoutGrant)(value => withoutGrant.putHeaders("X-Editor-Grant" -> value)))
-        admitted <- calls.get
-      yield
-        assertEquals(response.status, status)
-        val expectedAdmissions =
-          if status === Status.Ok then Vector((connection, protection, maybeGrant)) else Vector.empty[(EditorConnection, Protection, Option[GrantId])]
-        assertEquals(admitted, expectedAdmissions)
+      val withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
+      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap { calls =>
+        val server = Routes.make(buildAccess(calls, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
+
+        for
+          response <- server.run(supplied.fold(withoutGrant)(value => withoutGrant.putHeaders("X-Editor-Grant" -> value)))
+          admitted <- calls.get
+        yield
+          assertEquals(response.status, status)
+          val expectedAdmissions =
+            if status === Status.Ok then Vector((connection, protection, maybeGrant))
+            else Vector.empty[(EditorConnection, Protection, Option[GrantId])]
+          assertEquals(admitted, expectedAdmissions)
+      }
   }
 
   Vector(
@@ -122,25 +127,26 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
     )
   ).foreach { case (result, status, expected) =>
     test(s"should encode $result without executing its handler"):
-      for
-        calls <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-        definitions = new Routes[IO]:
+      Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap { calls =>
+        val definitions = new Routes[IO]:
           override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
             case value if value.uri.path.renderString === "/api/write" =>
               Routes.Route.write(Protection.ActiveTab)(fail("Rejected admission constructed its handler"))
-        server = Routes.make(buildAccess(calls, result))(definitions).orNotFound
-        response <- server.run(request)
-        body     <- response.as[Json]
-      yield
-        assertEquals(response.status, status)
-        assertEquals(body, expected)
-        assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        val server = Routes.make(buildAccess(calls, result))(definitions).orNotFound
+
+        for
+          response <- server.run(request)
+          body     <- response.as[Json]
+        yield
+          assertEquals(response.status, status)
+          assertEquals(body, expected)
+          assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+      }
   }
 
   test("should leave public and unmatched routes outside admission, preserving public decode failures"):
-    for
-      calls <- Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty)
-      definitions = new Routes[IO]:
+    Ref.of[IO, Vector[(EditorConnection, Protection, Option[GrantId])]](Vector.empty).flatMap { calls =>
+      val definitions = new Routes[IO]:
         override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
           case value if value.uri.path.renderString === "/api/read"    => Routes.Route.public(Response[IO](Status.Ok).pure[IO])
           case value if value.uri.path.renderString === "/api/invalid" =>
@@ -149,16 +155,19 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
               Response[IO](Status.BadRequest).asLeft[Unit].pure[IO],
               (_: Unit) => new AssertionError("Invalid body reached handler").raiseError[IO, Response[IO]]
             )
-      server = Routes.make(buildAccess(calls, Result.Failed[Unit]()))(definitions).orNotFound
-      read     <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/read")))
-      invalid  <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/invalid")))
-      absent   <- server.run(request)
-      admitted <- calls.get
-    yield
-      assertEquals(read.status, Status.Ok)
-      assertEquals(invalid.status, Status.BadRequest)
-      assertEquals(absent.status, Status.NotFound)
-      assertEquals(admitted, Vector.empty)
+      val server = Routes.make(buildAccess(calls, Result.Failed[Unit]()))(definitions).orNotFound
+
+      for
+        read     <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/read")))
+        invalid  <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/invalid")))
+        absent   <- server.run(request)
+        admitted <- calls.get
+      yield
+        assertEquals(read.status, Status.Ok)
+        assertEquals(invalid.status, Status.BadRequest)
+        assertEquals(absent.status, Status.NotFound)
+        assertEquals(admitted, Vector.empty)
+    }
 
   private def buildRoutes(protection: Protection, decode: IO[Either[Response[IO], Unit]]) = new Routes[IO]:
     override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =

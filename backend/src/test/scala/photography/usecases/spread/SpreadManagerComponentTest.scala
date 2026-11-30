@@ -746,7 +746,6 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     case PlacementResult.Saved(spread) => spread.placements
     case other                         => fail(s"Expected saved placements, obtained $other")
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       maybeAlbum: Option[Album] = album.some,
@@ -815,7 +814,6 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       override def run[A](program: IO[A]): IO[A]     = program
       override def resolve[A](program: IO[A]): IO[A] = program
     SpreadManager.make(templates, composition, repository, placements, defaultLayout).pure[IO]
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def resolveCatalog(id: SpreadTemplateId) =
     catalog.find(_.id.value === id.value).fold[FindTemplateResult](FindTemplateResult.NotFound)(FindTemplateResult.Found(_))

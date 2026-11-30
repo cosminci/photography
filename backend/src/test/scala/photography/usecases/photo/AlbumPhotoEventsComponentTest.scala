@@ -48,18 +48,17 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
       received     <- Queue.unbounded[IO, Event]
       acknowledged <- Deferred[IO, Unit]
       release      <- Deferred[IO, Unit]
-      pausedSubscriber = readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release))
-      worker  <- pausedSubscriber.compile.drain.start
-      _       <- acknowledged.get
-      _       <- (1 to 100).toVector.traverse_(_ => events.invalidate(album, chapter))
-      _       <- events.invalidate(album, other)
-      _       <- events.invalidate(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
-      _       <- release.complete(())
-      first   <- received.take
-      pending <- Vector.fill(2)(()).traverse(_ => received.take)
-      _       <- worker.cancel
-      _       <- events.invalidate(album, chapter)
-      extra   <- received.tryTake
+      worker       <- readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release)).compile.drain.start
+      _            <- acknowledged.get
+      _            <- (1 to 100).toVector.traverse_(_ => events.invalidate(album, chapter))
+      _            <- events.invalidate(album, other)
+      _            <- events.invalidate(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
+      _            <- release.complete(())
+      first        <- received.take
+      pending      <- Vector.fill(2)(()).traverse(_ => received.take)
+      _            <- worker.cancel
+      _            <- events.invalidate(album, chapter)
+      extra        <- received.tryTake
     yield
       assertEquals(first, Event.Subscribed)
       assertEquals(pending.toSet, Set(Event.InventoryChanged(chapter), Event.InventoryChanged(other)))

@@ -236,7 +236,6 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
     val retirements   = Ref.unsafe[IO, Vector[PhotoWriteIntent]](Vector.empty)
     val invalidations = Ref.unsafe[IO, Vector[(AlbumId, ChapterId)]](Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildImport(
       refs: Refs,
       response: IO[PhotoManager.RefreshResult],
@@ -247,7 +246,6 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       buildRecovery(refs, recovery),
       buildEvents(refs, IO.unit)
     )
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildManager(
       refs: Refs,

@@ -39,70 +39,74 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       )
 
       TestControl.executeEmbed {
-        for
-          refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-          service = buildService(
+        Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap { refs =>
+          val service = buildService(
             refs,
             SelectResult.Owned(lock, revision),
             ReadTargetResult.Current(revision, lock.some),
             RenewTargetResult.Renewed(lock),
             ReleaseResult.Released(revision.next)
           )
-          app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-          selected     <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection(kind, revision = "0")))
-          selectedBody <- selected.as[Json]
-          read         <- app.run(buildRequest(Method.GET))
-          readBody     <- read.as[Json]
-          renewed      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString))
-          renewedBody  <- renewed.as[Json]
-          released     <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
-            .withEntity(Json.obj("revision" -> Json.fromString("1"))))
-          releasedBody <- released.as[Json]
-          calls        <- refs.get
-        yield
-          assertEquals(Vector(selected.status, read.status, renewed.status, released.status), Vector.fill(4)(Status.Ok))
-          assertEquals(selectedBody, expected)
-          assertEquals(readBody, expected)
-          assertEquals(renewedBody, encodeGrant(kind, grant.value, remainingMillis = 30000L))
-          assertEquals(releasedBody, Json.obj("revision" -> Json.fromString("2")))
-          val expectedCalls = Calls(
-            Vector((connection, TargetRevision.initial, target)),
-            Vector(connection),
-            Vector((connection, grant)),
-            Vector((connection, revision, grant))
-          )
-          assertEquals(calls, expectedCalls)
-          assertEquals(selected.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+          val app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+
+          for
+            selected     <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection(kind, revision = "0")))
+            selectedBody <- selected.as[Json]
+            read         <- app.run(buildRequest(Method.GET))
+            readBody     <- read.as[Json]
+            renewed      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString))
+            renewedBody  <- renewed.as[Json]
+            released     <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
+              .withEntity(Json.obj("revision" -> Json.fromString("1"))))
+            releasedBody <- released.as[Json]
+            calls        <- refs.get
+          yield
+            assertEquals(Vector(selected.status, read.status, renewed.status, released.status), Vector.fill(4)(Status.Ok))
+            assertEquals(selectedBody, expected)
+            assertEquals(readBody, expected)
+            assertEquals(renewedBody, encodeGrant(kind, grant.value, remainingMillis = 30000L))
+            assertEquals(releasedBody, Json.obj("revision" -> Json.fromString("2")))
+            val expectedCalls = Calls(
+              Vector((connection, TargetRevision.initial, target)),
+              Vector(connection),
+              Vector((connection, grant)),
+              Vector((connection, revision, grant))
+            )
+            assertEquals(calls, expectedCalls)
+            assertEquals(selected.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        }
       }
   }
 
   test("should expose public contention and the advanced transition without another owner's private grant"):
     TestControl.executeEmbed {
-      for
-        refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-        service = buildService(
+      Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap { refs =>
+        val service = buildService(
           refs,
           SelectResult.Blocked(owner, alias = "Other browser", 12.seconds, TargetRevision.initial.next),
           ReadTargetResult.Current(TargetRevision.initial.next, maybeLock = None),
           RenewTargetResult.Rejected(Failure.StaleGrant),
           ReleaseResult.Rejected(Failure.StaleTransition)
         )
-        app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-        response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("spread", revision = "0")))
-        body     <- response.as[Json]
-        read     <- app.run(buildRequest(Method.GET))
-        current  <- read.as[Json]
-      yield
-        assertEquals(response.status, Status.Conflict)
-        val expectedConflict = Json.obj(
-          "code"            -> Json.fromString("target_locked"),
-          "ownerId"         -> Json.fromString(owner.value.toString),
-          "alias"           -> Json.fromString("Other browser"),
-          "remainingMillis" -> Json.fromLong(12000L),
-          "revision"        -> Json.fromString("1")
-        )
-        assertEquals(body, expectedConflict)
-        assertEquals(current, Json.obj("revision" -> Json.fromString("1"), "grant" -> Json.Null))
+        val app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+
+        for
+          response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("spread", revision = "0")))
+          body     <- response.as[Json]
+          read     <- app.run(buildRequest(Method.GET))
+          current  <- read.as[Json]
+        yield
+          assertEquals(response.status, Status.Conflict)
+          val expectedConflict = Json.obj(
+            "code"            -> Json.fromString("target_locked"),
+            "ownerId"         -> Json.fromString(owner.value.toString),
+            "alias"           -> Json.fromString("Other browser"),
+            "remainingMillis" -> Json.fromLong(12000L),
+            "revision"        -> Json.fromString("1")
+          )
+          assertEquals(body, expectedConflict)
+          assertEquals(current, Json.obj("revision" -> Json.fromString("1"), "grant" -> Json.Null))
+      }
     }
 
   List(
@@ -112,17 +116,16 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
     (Failure.StaleGrant, "stale_grant")
   ).foreach { case (failure, code) =>
     test(s"should preserve $failure for every target operation"):
-      for
-        refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-        service = buildService(
+      Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
+        val service = buildService(
           refs,
           SelectResult.Rejected(failure),
           ReadTargetResult.Rejected(failure),
           RenewTargetResult.Rejected(failure),
           ReleaseResult.Rejected(failure)
         )
-        app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-        responses <- Vector(
+        val app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+        Vector(
           buildRequest(Method.GET),
           buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = "0")),
           buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> grant.value.toString),
@@ -133,8 +136,7 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
               (response.status, body, response.headers.get(CIString("Cache-Control")).map(_.head.value))
             )
           )
-        )
-      yield assertEquals(responses, Vector.fill(4)((Status.Conflict, Json.obj("code" -> Json.fromString(code)), "no-store".some)))
+        ).map(responses => assertEquals(responses, Vector.fill(4)((Status.Conflict, Json.obj("code" -> Json.fromString(code)), "no-store".some))))
   }
 
   test("should reject invalid target representations and noncanonical or missing credentials before calling authority"):
@@ -152,44 +154,46 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
       Json.obj("revision" -> Json.fromString("0"))
     )
 
-    for
-      refs <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-      service = buildService(
+    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap { refs =>
+      val service = buildService(
         refs,
         SelectResult.Rejected(Failure.StaleSession),
         ReadTargetResult.Rejected(Failure.StaleSession),
         RenewTargetResult.Rejected(Failure.StaleSession),
         ReleaseResult.Rejected(Failure.StaleSession)
       )
-      app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-      invalid   <- invalidBodies.traverse(body => app.run(buildRequest(Method.PUT).withEntity(body)).flatMap(_.as[Json]))
-      malformed <- app.run(buildRequest(Method.PUT).withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode))
-        .putHeaders("Content-Type" -> "application/json"))
-      malformedBody     <- malformed.as[Json]
-      missing           <- app.run(Request[IO](uri = Uri.unsafeFromString(base)))
-      missingBody       <- missing.as[Json]
-      invalidHeader     <- app.run(buildRequest(Method.GET).putHeaders("X-Editor-Generation" -> "invalid"))
-      invalidHeaderBody <- invalidHeader.as[Json]
-      missingGrant      <- app.run(buildRequest(Method.POST))
-      missingGrantBody  <- missingGrant.as[Json]
-      invalidGrant      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> "invalid"))
-      invalidGrantBody  <- invalidGrant.as[Json]
-      badRelease        <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
-        .withEntity(Json.obj("revision" -> Json.fromString("0"), "extra" -> Json.True)))
-      badReleaseBody <- badRelease.as[Json]
-      calls          <- refs.get
-    yield
-      assertEquals(invalid, Vector.fill(invalidBodies.size)(Json.obj("code" -> Json.fromString("invalid_target_request"))))
-      assertEquals(malformedBody, Json.obj("code" -> Json.fromString("invalid_target_request")))
-      assertEquals(missingBody, Json.obj("code" -> Json.fromString("missing_credentials")))
-      assertEquals(invalidHeaderBody, Json.obj("code" -> Json.fromString("invalid_credentials")))
-      assertEquals(missingGrantBody, Json.obj("code" -> Json.fromString("missing_credentials")))
-      assertEquals(invalidGrantBody, Json.obj("code" -> Json.fromString("invalid_credentials")))
-      assertEquals(badReleaseBody, Json.obj("code" -> Json.fromString("invalid_target_request")))
-      val statuses = Vector(malformed.status, missing.status, invalidHeader.status, missingGrant.status, invalidGrant.status, badRelease.status)
-      val expectedStatuses = Vector.fill(6)(Status.BadRequest)
-      assertEquals(statuses, expectedStatuses)
-      assertEquals(calls, Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
+      val app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+
+      for
+        invalid   <- invalidBodies.traverse(body => app.run(buildRequest(Method.PUT).withEntity(body)).flatMap(_.as[Json]))
+        malformed <- app.run(buildRequest(Method.PUT).withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode))
+          .putHeaders("Content-Type" -> "application/json"))
+        malformedBody     <- malformed.as[Json]
+        missing           <- app.run(Request[IO](uri = Uri.unsafeFromString(base)))
+        missingBody       <- missing.as[Json]
+        invalidHeader     <- app.run(buildRequest(Method.GET).putHeaders("X-Editor-Generation" -> "invalid"))
+        invalidHeaderBody <- invalidHeader.as[Json]
+        missingGrant      <- app.run(buildRequest(Method.POST))
+        missingGrantBody  <- missingGrant.as[Json]
+        invalidGrant      <- app.run(buildRequest(Method.POST).putHeaders("X-Editor-Grant" -> "invalid"))
+        invalidGrantBody  <- invalidGrant.as[Json]
+        badRelease        <- app.run(buildRequest(Method.DELETE).putHeaders("X-Editor-Grant" -> grant.value.toString)
+          .withEntity(Json.obj("revision" -> Json.fromString("0"), "extra" -> Json.True)))
+        badReleaseBody <- badRelease.as[Json]
+        calls          <- refs.get
+      yield
+        assertEquals(invalid, Vector.fill(invalidBodies.size)(Json.obj("code" -> Json.fromString("invalid_target_request"))))
+        assertEquals(malformedBody, Json.obj("code" -> Json.fromString("invalid_target_request")))
+        assertEquals(missingBody, Json.obj("code" -> Json.fromString("missing_credentials")))
+        assertEquals(invalidHeaderBody, Json.obj("code" -> Json.fromString("invalid_credentials")))
+        assertEquals(missingGrantBody, Json.obj("code" -> Json.fromString("missing_credentials")))
+        assertEquals(invalidGrantBody, Json.obj("code" -> Json.fromString("invalid_credentials")))
+        assertEquals(badReleaseBody, Json.obj("code" -> Json.fromString("invalid_target_request")))
+        val statuses = Vector(malformed.status, missing.status, invalidHeader.status, missingGrant.status, invalidGrant.status, badRelease.status)
+        val expectedStatuses = Vector.fill(6)(Status.BadRequest)
+        assertEquals(statuses, expectedStatuses)
+        assertEquals(calls, Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
+    }
 
   test("should preserve unbounded revisions and report elapsed leases as zero rather than exposing backend deadlines"):
     val decimal = "1234567890123456789012345678901234567890"
@@ -197,29 +201,33 @@ final class EditorTargetApiSeamIntegrationTest extends CatsEffectSuite:
     val lock    = EditingLock(target, connection.session, grant, 1.second)
 
     TestControl.executeEmbed {
-      for
-        revision <- IO.fromOption(TargetRevision.from(BigInt(decimal)))(new AssertionError("Expected valid revision"))
-        refs     <- Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-        service = buildService(
+      (
+        IO.fromOption(TargetRevision.from(BigInt(decimal)))(new AssertionError("Expected valid revision")),
+        Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty))
+      ).flatMapN { (revision, refs) =>
+        val service = buildService(
           refs,
           SelectResult.Owned(lock, revision.next),
           ReadTargetResult.Current(revision, lock.some),
           RenewTargetResult.Renewed(lock),
           ReleaseResult.Released(revision.next)
         )
-        app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
-        _        <- IO.sleep(2.seconds)
-        response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = decimal)))
-        body     <- response.as[Json]
-        calls    <- refs.get
-      yield
-        assertEquals(response.status, Status.Ok)
-        val expectedRenewal = Json.obj(
-          "revision" -> Json.fromString((BigInt(decimal) + 1).toString),
-          "grant"    -> encodeGrant("cover", grant.value, remainingMillis = 0L)
-        )
-        assertEquals(body, expectedRenewal)
-        assertEquals(calls, Calls(Vector((connection, revision, target)), Vector.empty, Vector.empty, Vector.empty))
+        val app = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+
+        for
+          _        <- IO.sleep(2.seconds)
+          response <- app.run(buildRequest(Method.PUT).withEntity(encodeSelection("cover", revision = decimal)))
+          body     <- response.as[Json]
+          calls    <- refs.get
+        yield
+          assertEquals(response.status, Status.Ok)
+          val expectedRenewal = Json.obj(
+            "revision" -> Json.fromString((BigInt(decimal) + 1).toString),
+            "grant"    -> encodeGrant("cover", grant.value, remainingMillis = 0L)
+          )
+          assertEquals(body, expectedRenewal)
+          assertEquals(calls, Calls(Vector((connection, revision, target)), Vector.empty, Vector.empty, Vector.empty))
+      }
     }
 
   private case class Calls(
