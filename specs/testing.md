@@ -17,7 +17,7 @@ flowchart LR
   subgraph Media["File / codec seam integration"]
     Storage["Original / thumbnail / image adapter under test"] --> Resources["Actual files and JPEG representations"]
   end
-  Architecture["ArchitectureTest"] --> Direction["Enforced package and dependency direction"]
+  Architecture["Architecture checks"] --> Direction["Enforced package and dependency direction"]
 ```
 
 ## Backend evidence requirements
@@ -29,11 +29,7 @@ flowchart LR
 
 ## Nomenclature
 
-Name domain and usecase suites `<Boundary>ComponentTest` and adapter suites `<Adapter>SeamIntegrationTest`; TypeScript uses the corresponding `.componentTest` and `.seamIntegrationTest` suffixes.
-
-Every usecase or port trait must have exactly one owning test suite. Group its operation scenarios in that suite; a seam crosses its adapter's real external boundary, not a substituted exchange.
-
-Keep architecture rules in one `ArchitectureTest` suite with one test. Case descriptions start with `should` and name the observable guarantee; keep runner-required prefixes such as Python's `test_`.
+The [shared engineering workflow](../.agents/skills/agentic-engineering/SKILL.md) owns suite scope and case names. Photography uses `*ComponentTest` and `*SeamIntegrationTest` in Scala, and `.componentTest` and `.seamIntegrationTest` in TypeScript.
 
 ## Consumer checks and validation
 

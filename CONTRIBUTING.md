@@ -14,9 +14,9 @@ For local application startup and isolated state, use [service operations](specs
 
 ## Change workflow
 
-Read [design principles](DESIGN-PRINCIPLES.md) and resolve shared guidance with `bash scripts/workflows context`. The returned conventions and Typelevel profile own coding rules; the returned writing skill supplies STE-informed language guidance.
+Run `bash scripts/workflows context` to resolve the [shared engineering workflow](.agents/skills/agentic-engineering/SKILL.md), including the design principles, coding conventions, and writing rules.
 
-Use current [service specs](specs/) for product intent and [Dagger specs](ci/specs/) for build behavior. The shared workflow decides when a proposal/approval is required; preserve other agents' branches and use an isolated worktree for independent work.
+Use the [service specs](specs/) for product intent and the [Dagger specs](ci/specs/) for build behavior.
 
 ## Validation
 
@@ -33,4 +33,4 @@ bash scripts/verify origin/main
 
 The [pre-push hook](.githooks/pre-push) requires the outgoing revision to be checked-out HEAD with no tracked or non-ignored changes. Feature pushes compare against fetched remote main; an existing remote-main update compares against its previous revision.
 
-Preserve signing and repository identity, keep execution evidence in ignored `.agent-work/<slug>`, and publish only after final-source review and required gates pass. Passing coverage does not replace missing behavior or safety evidence.
+Preserve signing and repository identity when you publish.

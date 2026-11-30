@@ -12,7 +12,7 @@ Album Layout Studio organizes chapter photo collections into persisted books and
 | Starting, diagnosing or recovering the service | [Service operations](specs/operational.md) |
 | Publishing or installing on Unraid | [NAS runbook](unraid/README.md) |
 | Changing or running Dagger | [Dagger context](ci/specs/design.md), [contracts](ci/specs/contracts.md), [testing](ci/specs/testing.md), [operations](ci/specs/operational.md) |
-| Contributing | [Setup and validation](CONTRIBUTING.md), [engineering principles](DESIGN-PRINCIPLES.md) |
+| Contributing | [Setup and validation](CONTRIBUTING.md) |
 | Working as a coding agent | [Agent entrypoints](AGENTS.md) |
 
 [License: MIT](LICENSE).
