@@ -47,7 +47,7 @@ const cover: CoverSnapshot = {
   spineOwner: "front",
   placements: [],
 };
-function build(before: PlacementSnapshot = populated, after: PlacementSnapshot = empty) {
+function buildPlacementCompensationFixture(before: PlacementSnapshot = populated, after: PlacementSnapshot = empty) {
   const read = vi.fn().mockResolvedValue(after);
   const edit = vi.fn().mockRejectedValue(new Error("Lost response"));
   const authorize = vi.fn().mockResolvedValue(undefined);
@@ -82,7 +82,7 @@ describe("placement compensating commands", () => {
   });
 
   it("should preserve a completed Undo when access prevents Redo", async () => {
-    const built = build(empty, populated);
+    const built = buildPlacementCompensationFixture(empty, populated);
     built.edit.mockResolvedValue(empty);
     expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     built.authorize.mockResolvedValue("The cover is view-only.");
@@ -128,7 +128,7 @@ describe("placement compensating commands", () => {
       layout: { ...empty.layout, slots: empty.layout.slots.slice(0, 1) },
       placements: [{ ...first, transform: { x: 0, y: 0, zoom: 1, mirrored: false } }],
     };
-    const built = build(recovered, current);
+    const built = buildPlacementCompensationFixture(recovered, current);
     built.templates.mockResolvedValue([{ id: "template", name: "One photograph", slots: recovered.layout.slots }]);
     built.changeSpreadTemplate.mockRejectedValue(new Error("Lost response"));
 
@@ -141,7 +141,7 @@ describe("placement compensating commands", () => {
 
   it("should stop photo restoration if the acknowledged template read has incompatible geometry", async () => {
     const changed: SpreadSnapshot = { ...empty, layout: { ...empty.layout, templateId: "other", slots: [] } };
-    const built = build(populated, changed);
+    const built = buildPlacementCompensationFixture(populated, changed);
 
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "blocked", message: /layout must be recreated/ });
     expect(built.edit).not.toHaveBeenCalled();
@@ -190,21 +190,21 @@ describe("placement compensating commands", () => {
   });
 
   it("should stop before any command when ownership is unavailable", async () => {
-    const built = build();
+    const built = buildPlacementCompensationFixture();
     built.authorize.mockResolvedValue("This spread is read-only.");
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "blocked", message: "This spread is read-only." });
     expect(built.read).not.toHaveBeenCalled();
   });
 
   it("should stop when ownership disappears after the saved composition read", async () => {
-    const built = build();
+    const built = buildPlacementCompensationFixture();
     built.authorize.mockResolvedValueOnce(undefined).mockResolvedValue("Ownership lost.");
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "blocked", message: "Ownership lost." });
     expect(built.edit).not.toHaveBeenCalled();
   });
 
   it("should prevent replay of an uncertain command and accept an unchanged read without writing", async () => {
-    const built = build();
+    const built = buildPlacementCompensationFixture();
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
     expect(await built.action.reconcile("undo")).toEqual({ kind: "unchanged" });
@@ -222,7 +222,7 @@ describe("placement compensating commands", () => {
         captionCorner: "bottom_right",
       })),
     };
-    const built = build(desired);
+    const built = buildPlacementCompensationFixture(desired);
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
     built.read.mockResolvedValue({ ...desired, placements: desired.placements.map((row) => ({ ...row, id: "regenerated" })) });
     expect(await built.action.reconcile("undo")).toEqual({ kind: "saved" });
@@ -230,7 +230,7 @@ describe("placement compensating commands", () => {
   });
 
   it("should expose a rejected or non-progressing acknowledgement without looping", async () => {
-    const built = build();
+    const built = buildPlacementCompensationFixture();
     built.edit.mockRejectedValueOnce(new AlbumRequestError(422, "Photo unavailable."));
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "blocked", message: "Photo unavailable." });
     built.edit.mockResolvedValue(empty);
@@ -239,7 +239,7 @@ describe("placement compensating commands", () => {
   });
 
   it("should reject compensation across a cover/interior context change", async () => {
-    const built = build(cover);
+    const built = buildPlacementCompensationFixture(cover);
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "blocked", message: "The composition context changed." });
   });
 
@@ -247,7 +247,7 @@ describe("placement compensating commands", () => {
     "should retain a %s template restoration without unsafe photo commands",
     async (failure) => {
       const changed: SpreadSnapshot = { ...empty, layout: { ...empty.layout, templateId: "other" } };
-      const built = build(empty, changed);
+      const built = buildPlacementCompensationFixture(empty, changed);
       if (failure === "missing") built.templates.mockResolvedValue([]);
       if (failure === "geometry") built.templates.mockResolvedValue([{ id: "template", name: "Original", slots: [] }]);
       if (failure === "lost-access") built.authorize.mockResolvedValueOnce(undefined).mockResolvedValue("Ownership lost.");
@@ -323,11 +323,11 @@ describe("placement compensating commands", () => {
         slots: empty.layout.slots.map((slot) => ({ ...slot, presentation: { bleed: ["top", "bottom"], contentBox: slot, visibleBox: slot } })),
       },
     };
-    const built = build(enabled);
+    const built = buildPlacementCompensationFixture(enabled);
     built.edit.mockResolvedValue(enabled);
     expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(built.edit).toHaveBeenCalledWith("album", { kind: "spread", id: "spread" }, { operation: "bleed", enabled: true });
-    const clearing = build(empty, enabled);
+    const clearing = buildPlacementCompensationFixture(empty, enabled);
     clearing.edit.mockResolvedValue(empty);
     expect(await clearing.action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(clearing.edit).toHaveBeenCalledWith("album", { kind: "spread", id: "spread" }, { operation: "bleed", enabled: false });

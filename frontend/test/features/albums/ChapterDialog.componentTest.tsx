@@ -81,7 +81,7 @@ describe("ChapterDialog", () => {
   it("should save country changes before saving selected gear", async () => {
     const user = userEvent.setup();
     const pending = deferred<typeof receipt>();
-    const built = build({
+    const built = renderChapterDialog({
       realSaves: true,
       props: { save: vi.fn().mockReturnValue(pending.promise) },
       client: { readChapterGear: vi.fn().mockResolvedValueOnce([]).mockResolvedValue(selection) },
@@ -111,7 +111,7 @@ describe("ChapterDialog", () => {
   it.each([false, true])("should not start remaining gear after the editor is disposed with changedGear=%s", async (changedGear) => {
     const user = userEvent.setup();
     const pending = deferred<undefined>();
-    const built = build();
+    const built = renderChapterDialog();
     built.metadata.state.commit.mockReturnValue(pending.promise);
     await ready();
     if (changedGear) await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Camera" }));
@@ -133,7 +133,7 @@ describe("ChapterDialog", () => {
   it("should block the remaining gear phase when authority changes during metadata confirmation", async () => {
     const pending = deferred<undefined>();
     const [authority, setAuthority] = createSignal(1);
-    const built = build({ props: { maybeAuthority: authority } });
+    const built = renderChapterDialog({ props: { maybeAuthority: authority } });
     built.metadata.state.commit.mockReturnValue(pending.promise);
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
@@ -150,7 +150,7 @@ describe("ChapterDialog", () => {
   });
 
   it("should keep unresolved metadata and gear read-only and route reconciliation to their respective save owners", async () => {
-    const built = build();
+    const built = renderChapterDialog();
     await ready();
     built.metadata.setRecovery("uncertain");
     built.metadata.setUnavailable("Read saved content before continuing.");
@@ -172,7 +172,7 @@ describe("ChapterDialog", () => {
   });
 
   it.each(["existing", "created"] as const)("should acquire the saved $kind chapter identity without repeating metadata writes", async (kind) => {
-    const built = build({
+    const built = renderChapterDialog({
       props: {
         chapter: kind === "created" ? undefined : chapter,
         resources: {
@@ -200,7 +200,7 @@ describe("ChapterDialog", () => {
   });
 
   it("should preserve an acknowledged identity and report its absence instead of guessing another chapter", async () => {
-    const built = build({ client: { readChapters: vi.fn().mockResolvedValue([]) } });
+    const built = renderChapterDialog({ client: { readChapters: vi.fn().mockResolvedValue([]) } });
     await ready();
     built.metadata.setRecovery("acknowledged");
 
@@ -210,7 +210,7 @@ describe("ChapterDialog", () => {
 
   it("should compare uncertain metadata against the saved chapter and use its observed details when recording a later correction", async () => {
     const observed = { ...chapter, name: "Saved by another editor" };
-    const built = build({ client: { readChapters: vi.fn().mockResolvedValue([observed]) } });
+    const built = renderChapterDialog({ client: { readChapters: vi.fn().mockResolvedValue([observed]) } });
     await ready();
 
     expect(await built.metadata.options().read(details)).toBeUndefined();
@@ -227,7 +227,7 @@ describe("ChapterDialog", () => {
 
   it("should reject a camera without a lens before saving metadata", async () => {
     const user = userEvent.setup();
-    const built = build({ realSaves: true, client: { readGearCatalog: vi.fn().mockResolvedValue(lensCatalog) } });
+    const built = renderChapterDialog({ realSaves: true, client: { readGearCatalog: vi.fn().mockResolvedValue(lensCatalog) } });
     await ready();
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Body" }));
@@ -241,7 +241,7 @@ describe("ChapterDialog", () => {
 
   it("should allow closing a rejected gear phase without another metadata write", async () => {
     const user = userEvent.setup();
-    const built = build({
+    const built = renderChapterDialog({
       realSaves: true,
       client: {
         readGearCatalog: vi.fn().mockResolvedValue(lensCatalog),
@@ -263,7 +263,7 @@ describe("ChapterDialog", () => {
   });
 
   it("should record an unchanged source as a book edit and a changed source as a history boundary", async () => {
-    const built = build();
+    const built = renderChapterDialog();
     await ready();
     const edited = { ...details, name: "Osaka" };
     const relocated = { ...details, sourceFolder: "/photos/Osaka" };
@@ -279,7 +279,7 @@ describe("ChapterDialog", () => {
   it("should retain the metadata draft when retrying failed gear acquisition", async () => {
     const user = userEvent.setup();
     const gearCatalog = vi.fn().mockRejectedValueOnce(new Error("Catalog offline")).mockResolvedValue(catalog);
-    const built = build({ realSaves: true, client: { readGearCatalog: gearCatalog } });
+    const built = renderChapterDialog({ realSaves: true, client: { readGearCatalog: gearCatalog } });
     const error = await screen.findByRole("alert");
     const location = screen.getByRole("textbox", { name: "Location / name" });
     await user.clear(location);
@@ -307,7 +307,7 @@ describe("ChapterDialog", () => {
       .mockResolvedValueOnce(catalog)
       .mockResolvedValueOnce(catalog)
       .mockResolvedValue({ cameras: [renamed], lenses: [] });
-    const built = build({ realSaves: true, client: { readGearCatalog, updateCamera: vi.fn().mockResolvedValue(undefined) } });
+    const built = renderChapterDialog({ realSaves: true, client: { readGearCatalog, updateCamera: vi.fn().mockResolvedValue(undefined) } });
     await ready();
     const opener = screen.getByRole("button", { name: "Manage catalog" });
 
@@ -330,7 +330,7 @@ describe("ChapterDialog", () => {
 
   it("should close a canceled chapter edit without saving", async () => {
     const user = userEvent.setup();
-    const built = build({ realSaves: true });
+    const built = renderChapterDialog({ realSaves: true });
     await ready();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -343,7 +343,7 @@ describe("ChapterDialog", () => {
   it.each(["resolve", "reject"] as const)("should abort pending initial gear acquisition and ignore its late $outcome", async (outcome) => {
     const pending = deferred<typeof catalog>();
     const gearCatalog = vi.fn<Props["resources"]["client"]["readGearCatalog"]>().mockReturnValue(pending.promise);
-    const built = build({ client: { readGearCatalog: gearCatalog } });
+    const built = renderChapterDialog({ client: { readGearCatalog: gearCatalog } });
     const signal = required(gearCatalog.mock.lastCall?.[0]);
 
     fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
@@ -364,7 +364,7 @@ describe("ChapterDialog", () => {
   it("should edit day/month through typing and native calendars without changing saved years", async () => {
     const picker = vi.fn();
     const saved = { ...chapter, start: "2025-12-31", end: "2026-01-01" };
-    const built = build({ props: { chapter: saved } });
+    const built = renderChapterDialog({ props: { chapter: saved } });
     await ready();
     const first = screen.getByRole("textbox", { name: "First day" });
     const last = screen.getByRole("textbox", { name: "Last day" });
@@ -407,7 +407,7 @@ describe("ChapterDialog", () => {
   it("should acquire creation defaults, require an explicit type and submit Home metadata without vacation fields", async () => {
     const user = userEvent.setup();
     const client = buildAlbumClient({ readGearCatalog: vi.fn().mockResolvedValue(catalog), readChapters: vi.fn().mockResolvedValue([]) });
-    const built = build({
+    const built = renderChapterDialog({
       props: {
         chapter: undefined,
         homeAvailable: true,
@@ -444,7 +444,7 @@ describe("ChapterDialog", () => {
 
   it("should reacquire book metadata on a new access generation and fence a superseded read before rebasing gear", async () => {
     const [authority, setAuthority] = createSignal(1);
-    const built = build({ props: { maybeAuthority: authority } });
+    const built = renderChapterDialog({ props: { maybeAuthority: authority } });
     await ready();
     const draft = { chapterId: chapter.id, cameras: selection };
     setAuthority(2);
@@ -477,7 +477,7 @@ describe("ChapterDialog", () => {
   it("should resume remaining gear only after independently confirmed metadata readback and retain subsequent gear reconciliation", async () => {
     const user = userEvent.setup();
     const readback = deferred<undefined>();
-    const built = build();
+    const built = renderChapterDialog();
     await ready();
     await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Camera" }));
     built.metadata.setRecovery("uncertain");
@@ -511,7 +511,7 @@ describe("ChapterDialog", () => {
   });
 });
 
-function build(overrides: { props?: Partial<Props>; client?: Partial<Props["resources"]["client"]>; realSaves?: boolean } = {}) {
+function renderChapterDialog(overrides: { props?: Partial<Props>; client?: Partial<Props["resources"]["client"]>; realSaves?: boolean } = {}) {
   const metadata = saveState<ChapterDetails>();
   const gear = saveState<GearDraft>();
   let metadataOptions: MetadataOptions | undefined;
