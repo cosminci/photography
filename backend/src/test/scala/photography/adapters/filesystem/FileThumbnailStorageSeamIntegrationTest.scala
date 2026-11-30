@@ -8,9 +8,10 @@ import io.github.iltotore.iron.constraint.all.*
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import org.typelevel.log4cats.testing.TestingLogger
 import photography.domain.album.*
 import photography.ports.photo.ThumbnailStorage.*
-import java.nio.file.{Files, Path}
+import java.nio.file.{FileAlreadyExistsException, Files, Path}
 import java.security.MessageDigest
 import java.util.{HexFormat, UUID}
 
@@ -19,7 +20,7 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
   private val location     = ThumbnailLocation(new UUID(0L, 1L))
   private val bytes        = Vector(1.toByte, 2.toByte)
   private val image        = EncodedThumbnail.from(bytes, ThumbnailDimensions(width = 1, height = 2), ThumbnailQuality.Standard)
-    .fold(message => fail(message), identity)
+    .fold(rejection => fail(rejection.diagnostic), identity)
 
   test("should store one exclusive thumbnail and idempotently remove only its final and partial artifacts"):
     buildDirectory.use: root =>
@@ -32,7 +33,7 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
 
       for
         stored    <- storage.storeThumbnail(location, image)
-        duplicate <- storage.storeThumbnail(location, image)
+        duplicate <- captureFailure(FileThumbnailStorage.make[IO](root).storeThumbnail(location, image))
         content   <- IO.blocking(Files.readAllBytes(file).toVector)
         _         <- IO.blocking(Files.write(partial, Array(3.toByte)))
         _         <- IO.blocking(Files.write(original, Array(4.toByte)))
@@ -42,7 +43,9 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
         missing   <- FileThumbnailStorage.make[IO](root.resolve("absent")).removeThumbnail(location)
       yield
         assertEquals(stored, StoreResult.Stored(expected))
-        assertEquals(failureCause(duplicate).getMessage, "requirement failed: Thumbnail location already exists")
+        duplicate match
+          case collision: FileAlreadyExistsException => assertEquals(collision.getFile, file.toString)
+          case cause                                 => fail(s"Expected a thumbnail collision, obtained $cause")
         assertEquals(content, bytes: Vector[Byte])
         assertEquals(removed, RemoveResult.Removed)
         assertEquals(repeated, RemoveResult.Removed)
@@ -55,20 +58,32 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
 
       invalidRoots.traverse_ { invalidRoot =>
         for
-          stored  <- FileThumbnailStorage.make[IO](invalidRoot).storeThumbnail(location, image)
-          removed <- FileThumbnailStorage.make[IO](invalidRoot).removeThumbnail(location)
+          stored  <- captureFailure(FileThumbnailStorage.make[IO](invalidRoot).storeThumbnail(location, image))
+          removed <- captureFailure(FileThumbnailStorage.make[IO](invalidRoot).removeThumbnail(location))
         yield
-          assertEquals(failureCause(stored).getMessage, "Expected an absolute normalized thumbnail root")
-          assertEquals(failureCause(removed).getMessage, "Expected an absolute normalized thumbnail root")
+          assertEquals(stored.getMessage, "Expected an absolute normalized thumbnail root")
+          assertEquals(removed.getMessage, "Expected an absolute normalized thumbnail root")
       }
+
+  test("should distinguish invalid payloads from thumbnails outside a quality preset before storage"):
+    val invalidPayloads = Vector(Vector.empty[Byte], Vector.fill(300001)(1.toByte))
+    invalidPayloads.foreach: bytes =>
+      EncodedThumbnail.from(bytes, ThumbnailDimensions(width = 1, height = 1), ThumbnailQuality.High) match
+        case Left(ThumbnailRejection.InvalidPayload(_)) => ()
+        case otherResult                                => fail(s"Expected an invalid payload rejection, got $otherResult")
+
+    val dimensions     = ThumbnailDimensions(width = 1, height = 1025)
+    val metadataResult = ThumbnailMetadata.from(dimensions, ThumbnailQuality.Low, bytes = 1)
+    assertEquals(metadataResult, (ThumbnailRejection.ExceedsQualityPreset: ThumbnailRejection).asLeft[ThumbnailMetadata])
 
   test("should publish each preset at its exact byte and dimension ceilings"):
     ThumbnailQuality.values.toVector.traverse_ { quality =>
       buildDirectory.use: root =>
         val dimensions = ThumbnailDimensions(width = quality.longestEdge, height = quality.longestEdge)
         val content    = Vector.fill(quality.maximumBytes)(1.toByte)
-        val encoded    = EncodedThumbnail.from(bytes = content, dimensions = dimensions, quality = quality).fold(message => fail(message), identity)
-        val version    = IO.blocking:
+        val encoded    = EncodedThumbnail.from(bytes = content, dimensions = dimensions, quality = quality)
+          .fold(rejection => fail(rejection.diagnostic), identity)
+        val version = IO.blocking:
           val digest = MessageDigest.getInstance("SHA-256").digest(content.toArray)
           HexFormat.of().formatHex(digest).refineUnsafe[Not[Blank]]
 
@@ -77,7 +92,8 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
           stored <- FileThumbnailStorage.make[IO](root).storeThumbnail(location, encoded)
           actual <- IO.blocking(Files.readAllBytes(root.resolve(s"${location.value}.jpg")).toVector)
         yield
-          val metadata = ThumbnailMetadata.from(dimensions, quality, bytes = quality.maximumBytes).fold(message => fail(message), identity)
+          val metadata =
+            ThumbnailMetadata.from(dimensions, quality, bytes = quality.maximumBytes).fold(rejection => fail(rejection.diagnostic), identity)
           val expected = Thumbnail(location, version = hash, metadata)
           assertEquals(stored, StoreResult.Stored(expected))
           assertEquals(actual, content: Vector[Byte])
@@ -122,10 +138,12 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
         _      <- IO.blocking(Files.delete(outside))
       yield assertEquals(result, ReadResult.NotFound)
 
-  private def failureCause(result: StoreResult | RemoveResult) = result match
-    case StoreResult.Failed(cause)  => cause
-    case RemoveResult.Failed(cause) => cause
-    case other                      => fail(s"Expected a storage failure, got $other")
+  private def captureFailure(access: Logger[IO] ?=> IO[StoreResult | RemoveResult]) =
+    val logger = TestingLogger.impl[IO]()
+    (access(using logger), logger.logged).mapN: (result, logged) =>
+      (result, logged.flatMap(_.throwOpt)) match
+        case (StoreResult.Failed | RemoveResult.Failed, Vector(cause)) => cause
+        case other                                                     => fail(s"Expected one logged storage failure, got $other")
 
   private def buildDirectory =
     Resource.make(IO.blocking(Files.createTempDirectory(Path.of("target"), "thumbnails-").toAbsolutePath)): root =>

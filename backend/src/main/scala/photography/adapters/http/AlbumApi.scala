@@ -4,9 +4,8 @@ import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.{Decoder, Encoder, Json}
 import io.github.iltotore.iron.*
-import org.http4s.{MessageBodyFailure, Query, QueryParamDecoder, QueryParameterValue, Request, Response}
+import org.http4s.{Query, QueryParamDecoder, QueryParameterValue, Request, Response}
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
 import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, AlbumYearConstraint, Author}
 import io.github.iltotore.iron.constraint.all.*
@@ -16,14 +15,12 @@ import photography.adapters.http.Routes.Route
 import photography.usecases.editing.EditingAccess.Protection
 import photography.ports.album.AlbumRepository
 
-trait AlbumApi[F[_]] extends Routes[F]
-
 object AlbumApi:
-  def make[F[_]: Async](albums: AlbumManager[F], metadata: AlbumRepository.MetadataRead[F]): AlbumApi[F] =
+  def make[F[_]: Async](albums: AlbumManager[F], metadata: AlbumRepository.MetadataRead[F]): Routes[F] =
     new LiveAlbumApi(albums, metadata)
 
   final private class LiveAlbumApi[F[_]: Async](albums: AlbumManager[F], metadata: AlbumRepository.MetadataRead[F])
-      extends AlbumApi[F] with Http4sDsl[F]:
+      extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(id) / "synopsis" => saveSynopsis(AlbumId(id), request)
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(id) / "authors"  => saveAuthors(AlbumId(id), request)
@@ -31,23 +28,23 @@ object AlbumApi:
         Route.public(respondAlbumNotFound)
       case PUT -> Root / "api" / "albums" / _ / "synopsis" =>
         Route.public(respondAlbumNotFound)
-      case request @ GET -> Root / "api" / "albums"                    => Route.public(list(request.uri.query))
-      case request @ POST -> Root / "api" / "albums"                   => Route.public(create(request))
-      case GET -> Root / "api" / "albums" / CanonicalId(id)            => Route.public(read(AlbumId(id)))
-      case GET -> Root / "api" / "albums" / _                          => Route.public(respondAlbumNotFound)
-      case request @ PATCH -> Root / "api" / "albums" / AlbumIdVar(id) => Route.public(rename(id, request))
-      case PATCH -> Root / "api" / "albums" / _                        => Route.public(respondAlbumNotFound)
+      case request @ GET -> Root / "api" / "albums"                         => Route.public(list(request.uri.query))
+      case request @ POST -> Root / "api" / "albums"                        => Route.public(create(request))
+      case GET -> Root / "api" / "albums" / MetadataAlbumId(id)             => Route.public(readMetadata(id))
+      case GET -> Root / "api" / "albums" / _                               => Route.public(respondAlbumNotFound)
+      case request @ PATCH -> Root / "api" / "albums" / MetadataAlbumId(id) => Route.public(rename(id, request))
+      case PATCH -> Root / "api" / "albums" / _                             => Route.public(respondAlbumNotFound)
     }
 
-    private def read(id: AlbumId) =
-      metadata.metadata(id).flatMap:
+    private def readMetadata(id: AlbumId) =
+      metadata.readMetadata(id).flatMap:
         case AlbumRepository.MetadataResult.Found(value) => Ok(value)
         case AlbumRepository.MetadataResult.NotFound     => respondAlbumNotFound
         case _: AlbumRepository.MetadataResult.Failed    => respondServiceFailure
 
     private def saveSynopsis(album: AlbumId, request: Request[F]) =
-      val decode = request.attemptAs[String](using jsonOf[F, String](using Async[F], JsonBody.text)).value
-        .flatMap(_.fold(_ => BadRequest(Map("message" -> "Supply a text string")).map(_.asLeft[String]), _.asRight[Response[F]].pure[F]))
+      val decode = JsonBody.decodeText(request)
+        .flatMap(_.fold(message => BadRequest(Map("message" -> message)).map(_.asLeft[String]), _.asRight[Response[F]].pure[F]))
       Route(
         Routes.Access.Editor(Protection.OwnAlbumOpening(album)),
         decode,
@@ -55,8 +52,8 @@ object AlbumApi:
       )
 
     private def saveAuthors(album: AlbumId, request: Request[F]) =
-      val decode = request.attemptAs[AlbumAuthors](using jsonOf[F, AlbumAuthors](using Async[F], authorsDecoder)).value
-        .flatMap(_.fold(_ => BadRequest(invalidAuthors).map(_.asLeft[AlbumAuthors]), _.asRight[Response[F]].pure[F]))
+      val decode = JsonBody.decodeWithFixedError(request, authorsDecoder, message = invalidAuthors)
+        .flatMap(_.fold(message => BadRequest(Map("message" -> message)).map(_.asLeft[AlbumAuthors]), _.asRight[Response[F]].pure[F]))
       Route(
         Routes.Access.Editor(Protection.ActiveTab),
         decode,
@@ -101,25 +98,30 @@ object AlbumApi:
       case _ => BadRequest(Map("message" -> "Supply page once as a 32-bit integer"))
 
     private def create(request: Request[F]) =
-      request.as[AlbumYear].flatMap(albums.create).flatMap {
-        case CreateAlbumResult.Created(album)  => Created(album)
-        case CreateAlbumResult.YearAlreadyUsed => BadRequest(Map("message" -> "An album already exists for that year"))
-        case CreateAlbumResult.Failed          => respondServiceFailure
-      }.recoverWith { case _: MessageBodyFailure => BadRequest(invalidYear) }
+      JsonBody.decodeWithFixedError(request, summon[Decoder[AlbumYear]], message = invalidYear).flatMap:
+        case Left(message) => BadRequest(Map("message" -> message))
+        case Right(year)   =>
+          albums.create(year).flatMap:
+            case CreateAlbumResult.Created(album)  => Created(album)
+            case CreateAlbumResult.YearAlreadyUsed => BadRequest(Map("message" -> "An album already exists for that year"))
+            case CreateAlbumResult.Failed          => respondServiceFailure
 
     private def rename(id: AlbumId, request: Request[F]) =
-      request.as[AlbumTitle].flatMap(title => albums.rename(id, title)).flatMap {
-        case RenameResult.Renamed(album) => Ok(encodeSummary(album))
-        case RenameResult.NotFound       => respondAlbumNotFound
-        case RenameResult.Failed         => respondServiceFailure
-      }.recoverWith { case _: MessageBodyFailure => BadRequest(invalidTitle) }
+      JsonBody.decodeWithFixedError(request, summon[Decoder[AlbumTitle]], message = invalidTitle).flatMap:
+        case Left(message) => BadRequest(Map("message" -> message))
+        case Right(title)  =>
+          albums.rename(id, title).flatMap:
+            case RenameResult.Renamed(album) => Ok(encodeSummary(album))
+            case RenameResult.NotFound       => respondAlbumNotFound
+            case RenameResult.Failed         => respondServiceFailure
+            case RenameResult.Uncertain      => respondUncertain
 
     private def respondAlbumNotFound  = NotFound(Map("code" -> "album_not_found"))
     private def respondServiceFailure = InternalServerError(Map("code" -> "service_failure"))
     private def respondUncertain      = InternalServerError(body = Map("code" -> "mutation_uncertain"))
-    private val invalidAuthors        = Map("message" -> "Select nonempty unique authors from Cosmin, Mara and Iacob")
-    private val invalidTitle          = Map("message" -> "Supply a non-blank album title")
-    private val invalidYear           = Map("message" -> "Choose a year from 1900 to 2100")
+    private val invalidAuthors        = "Select nonempty unique authors from Cosmin, Mara and Iacob"
+    private val invalidTitle          = "Supply a non-blank album title"
+    private val invalidYear           = "Choose a year from 1900 to 2100"
 
     private object Page:
       def unapply(query: Query): Option[Int] =
@@ -128,7 +130,7 @@ object AlbumApi:
           case Vector(Some(value)) => QueryParamDecoder[Int].decode(QueryParameterValue(value)).toOption
           case _                   => None
 
-    private object AlbumIdVar:
+    private object MetadataAlbumId:
       def unapply(value: String): Option[AlbumId] =
         UUIDVar.unapply(value).filter(_.toString.equalsIgnoreCase(value)).map(AlbumId(_))
 

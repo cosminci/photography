@@ -37,19 +37,19 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should distinguish individual photo absence, failed acquisition and noncanonical identity without inventory work"):
     val cases = Vector(
-      (PhotoManager.ReadResult.NotFound, Status.NotFound, "photo_not_found"),
-      (PhotoManager.ReadResult.Failed, Status.InternalServerError, "service_failure")
+      (result = PhotoManager.ReadResult.NotFound, status = Status.NotFound, code = "photo_not_found"),
+      (result = PhotoManager.ReadResult.Failed, status = Status.InternalServerError, code = "service_failure")
     )
-    val failed = cases.traverse_ { case (result, status, code) =>
-      val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, result.pure[IO])
-      sendJson(server, Method.GET, s"/api/photos/${photo.value}").map(response =>
-        assertEquals(response, ApiResponse(status, Json.obj("code" -> Json.fromString(code))))
-      )
+    val failed = cases.traverse_ { row =>
+      val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, row.result.pure[IO])
+      sendJson(server, Method.GET, s"/api/photos/${photo.value}").map { response =>
+        assertEquals(response, ApiResponse(row.status, Json.obj("code" -> Json.fromString(row.code))))
+      }
     }
     val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
-    failed >> sendJson(server, Method.GET, "/api/photos/bad").map(response =>
+    failed >> sendJson(server, Method.GET, "/api/photos/bad").map { response =>
       assertEquals(response, ApiResponse(Status.NotFound, Json.obj("code" -> Json.fromString("photo_not_found"))))
-    )
+    }
 
   Vector("Cluj — 山\nSecond line", "", " \t\n ").foreach { text =>
     val result = SaveCaptionResult.Saved
@@ -148,23 +148,23 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         missing <- sendJson(server, Method.GET, "/api/chapters/bad/photos")
       yield
         assertEquals(read.status, scenario.status)
-        assertEquals(missing, ApiResponse(Status.NotFound, json("""{"code":"chapter_not_found"}""")))
+        assertEquals(missing, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
     }
 
   test("should expose safe processing feedback"):
     val empty          = PhotoInventory.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId])
     val completed      = PhotoManager.RefreshResult(unsupportedCount = 2, issues = Vector(PhotoManager.Issue.Undecodable(filename = "bad.jpg")))
-    val idleProcessing = json("""{"state":"idle","unsupportedCount":0,"skippedCount":0,"issues":[]}""")
-    val launchFailed   = json("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
+    val idleProcessing = parseJson("""{"state":"idle","unsupportedCount":0,"skippedCount":0,"issues":[]}""")
+    val launchFailed   = parseJson("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
       "issues":[{"stage":"scheduling","code":"scheduling_failed","filename":null}]}""")
-    val uncertain = json("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
+    val uncertain = parseJson("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
       "issues":[{"stage":"persistence","code":"persistence_failed","filename":null}]}""")
-    val skipped = json("""{"state":"completed","unsupportedCount":2,"skippedCount":1,
+    val skipped = parseJson("""{"state":"completed","unsupportedCount":2,"skippedCount":1,
       "issues":[{"stage":"read","code":"undecodable","filename":"bad.jpg"}]}""")
     val statuses = Vector(
       (ImportStatus.Idle, idleProcessing),
-      (ImportStatus.Queued, idleProcessing.deepMerge(json("""{"state":"queued"}"""))),
-      (ImportStatus.Running, idleProcessing.deepMerge(json("""{"state":"running"}"""))),
+      (ImportStatus.Queued, idleProcessing.deepMerge(parseJson("""{"state":"queued"}"""))),
+      (ImportStatus.Running, idleProcessing.deepMerge(parseJson("""{"state":"running"}"""))),
       (ImportStatus.LaunchFailed, launchFailed),
       (ImportStatus.Uncertain, uncertain),
       (ImportStatus.Finished(completed), skipped)
@@ -182,15 +182,15 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         "processing"     -> expected
       )
 
-      for
-        response <- sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos")
-      yield assertEquals(response, ApiResponse(Status.Ok, expectedInventory))
+      sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos").map: response =>
+        assertEquals(response, ApiResponse(Status.Ok, expectedInventory))
     }
 
   test("should encode completed photos and every failure without exposing source paths or write identities"):
-    val location = ThumbnailLocation(new UUID(0L, 80L))
-    val intent   = PhotoWriteIntentId(new UUID(0L, 81L))
-    val issues   = Vector(
+    val location       = ThumbnailLocation(new UUID(0L, 80L))
+    inline val version = "0000000000000000000000000000000000000000000000000000000000000000"
+    val intent         = PhotoWriteIntentId(new UUID(0L, 81L))
+    val issues         = Vector(
       PhotoManager.Issue.Discovery,
       PhotoManager.Issue.Read(filename = "one.jpg"),
       PhotoManager.Issue.Generation(filename = "one.jpg"),
@@ -203,24 +203,27 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       PhotoManager.Issue.Finalization(PhotoWriteRecovery.Issue.References(intent)),
       PhotoManager.Issue.Finalization(PhotoWriteRecovery.Issue.Completion(intent))
     )
-    val cleanup = Vector(
+    val expectedCleanupIssues = Vector(
       PhotoWriteRecovery.Issue.Listing,
       PhotoWriteRecovery.Issue.References(intent),
       PhotoWriteRecovery.Issue.Cleanup(intent, location),
       PhotoWriteRecovery.Issue.Completion(intent)
     )
     val expectedIssues = Vector(
-      ("discovery", "unreadable_source", Json.Null),
-      ("read", "unreadable_source", Json.fromString("one.jpg")),
-      ("generation", "encoding_failed", Json.fromString("one.jpg")),
-      ("read", "undecodable", Json.fromString("one.jpg")),
-      ("read", "unstable", Json.fromString("one.jpg")),
-      ("storage", "storage_failed", Json.Null),
-      ("cleanup", "cleanup_failed", Json.Null)
-    ) ++ Vector.fill(6)(("persistence", "persistence_failed", Json.Null)) ++
-      Vector(("cleanup", "cleanup_failed", Json.Null), ("persistence", "persistence_failed", Json.Null))
-    val expectedFeedback = expectedIssues.map { case (stage, code, filename) =>
-      Json.obj("stage" -> Json.fromString(stage), "code" -> Json.fromString(code), "filename" -> filename)
+      (stage = "discovery", code = "unreadable_source", filename = Json.Null),
+      (stage = "read", code = "unreadable_source", filename = Json.fromString("one.jpg")),
+      (stage = "generation", code = "encoding_failed", filename = Json.fromString("one.jpg")),
+      (stage = "read", code = "undecodable", filename = Json.fromString("one.jpg")),
+      (stage = "read", code = "unstable", filename = Json.fromString("one.jpg")),
+      (stage = "storage", code = "storage_failed", filename = Json.Null),
+      (stage = "cleanup", code = "cleanup_failed", filename = Json.Null)
+    ) ++ Vector.fill(6)((stage = "persistence", code = "persistence_failed", filename = Json.Null)) ++
+      Vector(
+        (stage = "cleanup", code = "cleanup_failed", filename = Json.Null),
+        (stage = "persistence", code = "persistence_failed", filename = Json.Null)
+      )
+    val expectedFeedback = expectedIssues.map { issue =>
+      Json.obj("stage" -> Json.fromString(issue.stage), "code" -> Json.fromString(issue.code), "filename" -> issue.filename)
     }
     val expectedProcessing = Json.obj(
       "state"            -> Json.fromString("failed"),
@@ -230,12 +233,12 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     Vector(false, true).traverse_ { annotated =>
-      val maybeDate         = Option.when(annotated)(LocalDateTime.of(2026, 1, 2, 3, 4))
-      val maybeCaption      = Option.when(annotated)("Ș 日本語\nSecond line")
-      val metadata          = PhotoMetadata(hash = "source-hash", maybeCapturedLocal = maybeDate, PhotoDimensions(width = 20, height = 30))
-      val thumbnailMetadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 10, height = 15), ThumbnailQuality.Standard, bytes = 1)
-      val thumbnail         = Thumbnail(location, version = "version", thumbnailMetadata.fold(message => fail(message), identity))
-      val photo             = Photo(
+      val maybeDate               = Option.when(annotated)(LocalDateTime.of(2026, 1, 2, 3, 4))
+      val maybeCaption            = Option.when(annotated)("Ș 日本語\nSecond line")
+      val metadata                = PhotoMetadata(hash = "source-hash", maybeCapturedLocal = maybeDate, PhotoDimensions(width = 20, height = 30))
+      val thumbnailMetadataResult = ThumbnailMetadata.from(ThumbnailDimensions(width = 10, height = 15), ThumbnailQuality.Standard, bytes = 1)
+      val thumbnail               = Thumbnail(location, version, thumbnailMetadataResult.fold(rejection => fail(rejection.diagnostic), identity))
+      val photo                   = Photo(
         PhotoId(new UUID(0L, 82L)),
         chapter,
         OriginalPhotoLocation(source = "/private/originals", filename = "one.jpg"),
@@ -246,28 +249,34 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       val secondPhoto   = photo.copy(id = PhotoId(new UUID(0L, 84L)))
       val unplacedPhoto = photo.copy(id = PhotoId(new UUID(0L, 83L)))
       val photos        = Vector(photo, secondPhoto, unplacedPhoto)
+      val bothPlaced    = Set(secondPhoto.id, photo.id)
+      val encodedBoth   = Json.arr(Json.fromString(photo.id.value.toString), Json.fromString(secondPhoto.id.value.toString))
       val placements    = Vector(
-        (Set.empty[PhotoId], Json.arr(), 3),
-        (Set(secondPhoto.id, photo.id), Json.arr(Json.fromString(photo.id.value.toString), Json.fromString(secondPhoto.id.value.toString)), 1)
+        (placed = Set.empty[PhotoId], encodedPlaced = Json.arr(), unplaced = 3),
+        (placed = bothPlaced, encodedPlaced = encodedBoth, unplaced = 1)
       )
       val execution =
-        ExecutionOutcome(ImportStatus.Finished(PhotoManager.RefreshResult(unsupportedCount = 3, issues = issues)), retirementIssues = cleanup)
-      val expectedPhoto = json(s"""{"id":"${photo.id.value}","filename":"one.jpg","capturedLocal":${maybeDate.fold("null")(date => s"\"$date\"")},
+        ExecutionOutcome(
+          ImportStatus.Finished(PhotoManager.RefreshResult(unsupportedCount = 3, issues = issues)),
+          retirementIssues = expectedCleanupIssues
+        )
+      val expectedPhoto =
+        parseJson(s"""{"id":"${photo.id.value}","filename":"one.jpg","capturedLocal":${maybeDate.fold("null")(date => s"\"$date\"")},
         "width":20,"height":30,"caption":${maybeCaption.fold("null")(caption => Json.fromString(value = caption).noSpaces)},
-        "thumbnail":{"url":"/thumbnails/${location.value}/version.jpg","width":10,"height":15}}""")
+        "thumbnail":{"url":"/thumbnails/${location.value}/$version.jpg","width":10,"height":15}}""")
       val expectedSecond   = expectedPhoto.deepMerge(Json.obj("id" -> Json.fromString(secondPhoto.id.value.toString)))
       val expectedUnplaced = expectedPhoto.deepMerge(Json.obj("id" -> Json.fromString(unplacedPhoto.id.value.toString)))
 
-      placements.traverse_ { case (placed, encodedPlaced, unplaced) =>
-        val inventory = PhotoInventory.Inventory(photos = photos, placed = placed)
+      placements.traverse_ { row =>
+        val inventory = PhotoInventory.Inventory(photos = photos, placed = row.placed)
         val snapshot  = ChapterPhotoInventory.Snapshot(inventory, execution)
         val refs      = Refs()
         val server    =
           buildApi(refs, unexpectedCaption, ChapterPhotoInventory.Result.Found(snapshot).pure[IO], PhotoManager.ReadResult.Found(photo).pure[IO])
         val expectedInventory = Json.obj(
           "photos"         -> Json.arr(expectedPhoto, expectedSecond, expectedUnplaced),
-          "placedPhotoIds" -> encodedPlaced,
-          "counts"         -> Json.obj("unplaced" -> Json.fromInt(unplaced), "total" -> Json.fromInt(photos.size)),
+          "placedPhotoIds" -> row.encodedPlaced,
+          "counts"         -> Json.obj("unplaced" -> Json.fromInt(row.unplaced), "total" -> Json.fromInt(photos.size)),
           "processing"     -> expectedProcessing
         )
 
@@ -279,17 +288,17 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         yield
           assertEquals(read, ApiResponse(Status.Ok, expectedInventory))
           assertEquals(individual.status, Status.Ok)
-          assertEquals(json(individualBody), expectedPhoto)
+          assertEquals(parseJson(individualBody), expectedPhoto)
           assertEquals(reads, Vector(ReadCall.Inventory(chapter), ReadCall.Photo(photo.id)))
           assert(!read.body.noSpaces.contains("/private") && !read.body.noSpaces.contains(intent.value.toString))
       }
     }
 
   test("should bind caption writes to their exact photo spread"):
-    val server      = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
-    val declaration = server.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
+    val server           = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
+    val maybeDeclaration = server.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
 
-    assertEquals(declaration, Routes.Access.Editor(Protection.OwnPhotoSpread(chapter, photo)).some)
+    assertEquals(maybeDeclaration, Routes.Access.Editor(Protection.OwnPhotoSpread(chapter, photo)).some)
 
   final private case class CaptionCall(chapter: ChapterId, photo: PhotoId, text: String)
   final private case class InventoryScenario(result: ChapterPhotoInventory.Result, status: Status)
@@ -324,11 +333,11 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       override def run[A](editor: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: IO[A]): IO[EditingAccess.Result[A]] =
         refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
     val definitions = PhotosApi.make(inventories, photos)
-    Api(definitions, Routes.make(access)(definitions).orNotFound)
+    Api(definitions, OpenApiContract.buildCheckedRoutes(definitions, access).orNotFound)
 
   private def sendJson(server: Api, method: Method, path: String) =
     sendRaw(server, method, path = path, body = "").map { response =>
-      ApiResponse(response.status, json(response.body))
+      ApiResponse(response.status, parseJson(response.body))
     }
 
   private def send(server: Api, path: String, body: String) =
@@ -347,4 +356,4 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       response.headers.get(CIString(value = "Cache-Control")).map(_.head.value)
     )
 
-  private def json(value: String) = parse(value).fold(error => fail(error.message), identity)
+  private def parseJson(value: String) = parse(value).fold(error => fail(error.message), identity)

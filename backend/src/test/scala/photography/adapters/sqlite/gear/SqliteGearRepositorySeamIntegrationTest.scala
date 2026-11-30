@@ -1,5 +1,7 @@
 package photography.adapters.sqlite.gear
 
+import org.sqlite.{SQLiteErrorCode, SQLiteException}
+
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -14,7 +16,6 @@ import photography.adapters.sqlite.SqliteCodecs.given
 import photography.app.config.SqliteConfig
 import photography.domain.gear.*
 import photography.ports.gear.GearRepository.*
-import photography.syntax.SyncSyntax.*
 
 import java.nio.file.{Files, Path}
 import java.util.UUID
@@ -45,14 +46,22 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       val read = buildConnection(path).use: xa =>
         val repository = SqliteGearRepository.make[IO](xa)
 
-        for
-          cameras <- sql"SELECT friendly_name, kind, mount, sensor_format FROM camera ORDER BY friendly_name"
+        def readCameraRows =
+          sql"SELECT friendly_name, kind, mount, sensor_format FROM camera ORDER BY friendly_name"
             .query[(String, String, Option[String], Option[String])].to[Vector].transact(xa)
-          lenses <-
-            sql"SELECT friendly_name, mount, coverage FROM lens ORDER BY friendly_name".query[(String, String, String)].to[Vector].transact(xa)
-          differentCodes <- sql"""SELECT (SELECT count(*) FROM camera WHERE code != friendly_name) +
+
+        def readLensRows =
+          sql"SELECT friendly_name, mount, coverage FROM lens ORDER BY friendly_name".query[(String, String, String)].to[Vector].transact(xa)
+
+        def countNoncanonicalGearCodes =
+          sql"""SELECT (SELECT count(*) FROM camera WHERE code != friendly_name) +
             (SELECT count(*) FROM lens WHERE code != friendly_name)""".query[Int].unique.transact(xa)
-          catalog <- repository.readCatalog
+
+        for
+          cameras        <- readCameraRows
+          lenses         <- readLensRows
+          differentCodes <- countNoncanonicalGearCodes
+          catalog        <- repository.readCatalog
         yield
           assertEquals(cameras, expectedCameras)
           assertEquals(lenses, expectedLenses)
@@ -155,7 +164,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       val seed       = sql"INSERT INTO album (id, year, title, synopsis, created_at_ms) VALUES ($album, 2026, 'Album', '', 0)".update.run >>
         sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
           VALUES ($chapter, $album, 'Trip', '', 0, 86400000, 0, '/photos')""".update.run
-      val select = Vector(first, second).traverse_ { body =>
+      val insertSelections = Vector(first, second).traverse_ { body =>
         sql"INSERT INTO chapter_camera (chapter_id, camera_id, use_kind) VALUES ($chapter, ${body.id.value}, 'interchangeable_lenses')".update.run >>
           sql"INSERT INTO chapter_camera_lens (chapter_id, camera_id, lens_id) VALUES ($chapter, ${body.id.value}, ${lens.id.value})".update.run.void
       }
@@ -163,7 +172,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       for
         _          <- Vector(first, second, unused).traverse_(repository.createCamera)
         _          <- repository.createLens(lens)
-        _          <- (seed >> select).transact(xa)
+        _          <- (seed >> insertSelections).transact(xa)
         before     <- repository.readCatalog
         usedCamera <- repository.deleteCamera(first.id)
         usedLens   <- repository.deleteLens(lens.id)
@@ -209,7 +218,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
   test("should report lost commit acknowledgements without replaying writes"):
     Vector(false, true).traverse_ { committed =>
       buildDatabase.flatMap(buildConnection).use: xa =>
-        val lost          = new IllegalStateException("Lost acknowledgement").raiseError[ConnectionIO, Unit]
+        val lost          = new SQLiteException("Lost acknowledgement", SQLiteErrorCode.SQLITE_CONSTRAINT_UNIQUE).raiseError[ConnectionIO, Unit]
         val after         = if committed then xa.strategy.after >> lost else lost
         val repository    = SqliteGearRepository.make[IO](Transactor.after.set(xa, after))
         val authoritative = SqliteGearRepository.make[IO](xa)
@@ -222,6 +231,19 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
           assertEquals(result, CameraCreateResult.Uncertain)
           assertEquals(actual, CatalogReadResult.Found(GearCatalog(cameras = expected, lenses = Vector.empty[Lens])))
     }
+
+  test("should report a failed transaction start without saving the camera"):
+    buildDatabase.flatMap(buildConnection).use: xa =>
+      val unavailable   = new IllegalStateException("Transaction start unavailable").raiseError[ConnectionIO, Unit]
+      val repository    = SqliteGearRepository.make[IO](Transactor.before.set(xa, unavailable))
+      val authoritative = SqliteGearRepository.make[IO](xa)
+
+      for
+        outcome <- repository.createCamera(camera)
+        saved   <- authoritative.readCatalog
+      yield
+        assertEquals(outcome, CameraCreateResult.Failed)
+        assertEquals(saved, CatalogReadResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])))
 
   test("should preserve saved state after rejected creates and deletes and expose uncertain outcomes for every mutation"):
     buildDatabase.flatMap(buildConnection).use: xa =>
@@ -337,7 +359,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
         (sql"DELETE FROM lens".update.run >> sql"DELETE FROM camera".update.run).transact(xa).void
 
   private def buildSeededDatabase =
-    Resource.make(Files.createTempFile(Path.of("target"), "gear-", ".sqlite").blocking[IO])(path => Files.deleteIfExists(path).blocking[IO].void)
+    Resource.make(IO.blocking(Files.createTempFile(Path.of("target"), "gear-", ".sqlite")))(path => IO.blocking(Files.deleteIfExists(path)).void)
       .evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void)
 
   private def buildConnection(path: Path) =

@@ -5,7 +5,7 @@ import { spreadAspectRatio, spreadWidth, spreadHeight } from "./Canvas";
 import type { Photo } from "../model/Photo";
 import type { SpreadPlacement } from "../model/Placement";
 import { SavedPhoto } from "./SavedPhoto";
-import { visibleBox } from "../model/Layout";
+import { computeVisibleBox } from "../model/Layout";
 
 export function ChapterOutline(props: {
   albumId: string;
@@ -25,7 +25,7 @@ export function ChapterOutline(props: {
 }) {
   const [mediaFailed, setMediaFailed] = createSignal(false);
   const [mediaRetry, setMediaRetry] = createSignal(0);
-  const missingPhotos = createMemo(
+  const hasMissingPhotos = createMemo(
     () =>
       props.photos !== undefined &&
       props.spreads.some((spread) => spread.placements.some((placement) => props.photos?.some((photo) => photo.id === placement.photoId) !== true)),
@@ -36,18 +36,19 @@ export function ChapterOutline(props: {
     return selected.kind === "spread" ? selected.spread : undefined;
   });
   const navigation = createMemo(() => findSpreadNavigation(props.spreads, selection()));
-  const reasons = createMemo(() => spreadActionReasons(props.spreads, selectedSpread(), props.unavailable));
-  const position = createMemo(() =>
+  const spreadActionReasons = createMemo(() => explainSpreadActions(props.spreads, selectedSpread(), props.unavailable));
+  const spreadPositionLabel = createMemo(() =>
     navigation().position === undefined ? "Choose a spread" : `Spread ${String(navigation().position)} / ${String(navigation().total)}`,
   );
-  let strip: HTMLElement;
-  let active = true;
+  let spreadStripElement: HTMLElement;
+  let isMounted = true;
   function revealSelectedSpread() {
-    if (!active) return;
-    const selected = strip.querySelector('[aria-current="page"]');
-    if (selected === null) return;
-    const bounds = selected.getBoundingClientRect();
-    strip.scrollLeft += bounds.left - strip.getBoundingClientRect().left - (strip.clientWidth - bounds.width) / 2;
+    if (!isMounted) return;
+    const selectedPageControl = spreadStripElement.querySelector('[aria-current="page"]');
+    if (selectedPageControl === null) return;
+    const bounds = selectedPageControl.getBoundingClientRect();
+    spreadStripElement.scrollLeft +=
+      bounds.left - spreadStripElement.getBoundingClientRect().left - (spreadStripElement.clientWidth - bounds.width) / 2;
   }
   createEffect(
     on(
@@ -59,20 +60,20 @@ export function ChapterOutline(props: {
   );
   onMount(() => {
     const observer = new ResizeObserver(revealSelectedSpread);
-    observer.observe(strip);
+    observer.observe(spreadStripElement);
     onCleanup(() => {
       observer.disconnect();
     });
   });
   onCleanup(() => {
-    active = false;
+    isMounted = false;
   });
 
   return (
     <aside class="spread-navigator" aria-label="Spread navigator">
       <nav
         ref={(element) => {
-          strip = element;
+          spreadStripElement = element;
         }}
         aria-label="Album organization"
         tabindex="0"
@@ -108,18 +109,18 @@ export function ChapterOutline(props: {
                     {(spreadId, index) => (
                       <Show when={props.spreads.find((spread) => spread.id === spreadId)}>
                         {(spread) => {
-                          const destination = () => (spread().kind === "chapter_start" ? chapterId : spreadId);
-                          const caption = () =>
+                          const selectSpreadDestination = () => (spread().kind === "chapter_start" ? chapterId : spreadId);
+                          const describeSpreadLink = () =>
                             spread().kind === "chapter_start" ? chapter().name : `${chapter().name} · Photo spread ${String(index())}`;
                           return (
                             <a
-                              href={`?part=${destination()}`}
-                              aria-label={caption()}
-                              title={caption()}
+                              href={`?part=${selectSpreadDestination()}`}
+                              aria-label={describeSpreadLink()}
+                              title={describeSpreadLink()}
                               aria-current={selectedSpread()?.id === spreadId ? "page" : undefined}
                               onClick={(event) => {
                                 event.preventDefault();
-                                props.onSelect(destination());
+                                props.onSelect(selectSpreadDestination());
                               }}
                             >
                               <SpreadThumbnail
@@ -155,7 +156,7 @@ export function ChapterOutline(props: {
           </button>
         </p>
       </Show>
-      <Show when={missingPhotos()}>
+      <Show when={hasMissingPhotos()}>
         <p role="alert" class="preview-feedback">
           Saved navigator photo data is unavailable.
           <button type="button" onClick={() => props.onRetry?.()}>
@@ -168,7 +169,7 @@ export function ChapterOutline(props: {
           <SpreadNavigationButton name="First spread" symbol="⇤" destination={navigation().first} onSelect={props.onSelect} />
           <SpreadNavigationButton name="Previous spread" symbol="‹" destination={navigation().previous} onSelect={props.onSelect} />
           <span id="workspace-spread-position" aria-live="polite">
-            {position()}
+            {spreadPositionLabel()}
           </span>
           <SpreadNavigationButton name="Next spread" symbol="›" destination={navigation().next} onSelect={props.onSelect} />
           <SpreadNavigationButton name="Last spread" symbol="⇥" destination={navigation().last} onSelect={props.onSelect} />
@@ -177,10 +178,10 @@ export function ChapterOutline(props: {
           <SpreadAction
             name="Add spread"
             icon="M4 5h16v14H4z M12 8v8 M8 12h8"
-            reason={reasons().add}
+            reason={spreadActionReasons().add}
             onClick={(opener) => {
               const spread = selectedSpread();
-              /* v8 ignore next -- Disabled without a chapter-owned spread. */
+              /* v8 ignore next */
               if (spread === undefined || spread.chapter === null) return;
               props.onAdd(spread.chapter, spread.id, opener);
             }}
@@ -191,10 +192,10 @@ export function ChapterOutline(props: {
           <SpreadAction
             name="Shift spread left"
             icon="m6 8-4 4 4 4 M2 12h20"
-            reason={reasons().earlier}
+            reason={spreadActionReasons().earlier}
             onClick={(opener) => {
               const spread = selectedSpread();
-              /* v8 ignore next -- Disabled without a selected photo spread. */
+              /* v8 ignore next */
               if (spread === undefined) return;
               props.onMove(spread.id, "earlier", opener);
             }}
@@ -202,10 +203,10 @@ export function ChapterOutline(props: {
           <SpreadAction
             name="Shift spread right"
             icon="m18 8 4 4-4 4 M2 12h20"
-            reason={reasons().later}
+            reason={spreadActionReasons().later}
             onClick={(opener) => {
               const spread = selectedSpread();
-              /* v8 ignore next -- Disabled without a selected photo spread. */
+              /* v8 ignore next */
               if (spread === undefined) return;
               props.onMove(spread.id, "later", opener);
             }}
@@ -214,10 +215,10 @@ export function ChapterOutline(props: {
             <SpreadAction
               name="Delete spread"
               icon="M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"
-              reason={props.destructiveUnavailable ?? reasons().remove}
+              reason={props.destructiveUnavailable ?? spreadActionReasons().remove}
               onClick={(opener) => {
                 const spread = selectedSpread();
-                /* v8 ignore next -- Disabled without a selected photo spread. */
+                /* v8 ignore next */
                 if (spread === undefined || spread.chapter === null) return;
                 props.onDelete(spread.id, opener);
               }}
@@ -242,14 +243,14 @@ export function ChapterOutline(props: {
   );
 }
 
-export function spreadActionReasons(
+export function explainSpreadActions(
   spreads: readonly Pick<Spread, "id" | "kind" | "chapter">[],
   selected: Pick<Spread, "id" | "kind" | "chapter"> | undefined,
   unavailable: string | undefined,
 ) {
-  const photos = spreads.filter((spread) => spread.kind === "photos_only" && spread.chapter === selected?.chapter);
-  const index = photos.findIndex((spread) => spread.id === selected?.id);
-  const photoReason = unavailable ?? (selected?.kind !== "photos_only" ? "Select a photo spread first." : undefined);
+  const chapterPhotoSpreads = spreads.filter((spread) => spread.kind === "photos_only" && spread.chapter === selected?.chapter);
+  const selectedSpreadIndex = chapterPhotoSpreads.findIndex((spread) => spread.id === selected?.id);
+  const photoActionUnavailableReason = unavailable ?? (selected?.kind !== "photos_only" ? "Select a photo spread first." : undefined);
   return {
     add:
       unavailable ??
@@ -258,14 +259,16 @@ export function spreadActionReasons(
         : selected === undefined || selected.kind === "album_start"
           ? "Select a chapter opening or photo spread first."
           : undefined),
-    earlier: photoReason ?? (index <= 0 ? "This is the first photo spread in its chapter." : undefined),
-    later: photoReason ?? (index >= photos.length - 1 ? "This is the last photo spread in its chapter." : undefined),
-    remove: photoReason,
+    earlier: photoActionUnavailableReason ?? (selectedSpreadIndex <= 0 ? "This is the first photo spread in its chapter." : undefined),
+    later:
+      photoActionUnavailableReason ??
+      (selectedSpreadIndex >= chapterPhotoSpreads.length - 1 ? "This is the last photo spread in its chapter." : undefined),
+    remove: photoActionUnavailableReason,
   };
 }
 
 function SpreadAction(props: { name: string; icon: string; reason: string | undefined; onClick: (opener: HTMLButtonElement) => void }) {
-  const descriptionId = () => `spread-${props.name.replaceAll(" ", "-")}`;
+  const buildActionDescriptionId = () => `spread-${props.name.replaceAll(" ", "-")}`;
   return (
     <>
       <button
@@ -273,7 +276,7 @@ function SpreadAction(props: { name: string; icon: string; reason: string | unde
         aria-label={props.name}
         title={props.reason ?? props.name}
         disabled={props.reason !== undefined}
-        aria-describedby={props.reason === undefined ? undefined : descriptionId()}
+        aria-describedby={props.reason === undefined ? undefined : buildActionDescriptionId()}
         onClick={(event) => {
           props.onClick(event.currentTarget);
         }}
@@ -295,7 +298,7 @@ function SpreadAction(props: { name: string; icon: string; reason: string | unde
       </button>
       <Show when={props.reason}>
         {(reason) => (
-          <span id={descriptionId()} class="visually-hidden">
+          <span id={buildActionDescriptionId()} class="visually-hidden">
             {reason()}
           </span>
         )}
@@ -322,7 +325,7 @@ function SpreadNavigationButton(props: {
       disabled={props.destination === undefined}
       aria-describedby={props.destination === undefined ? "workspace-spread-position" : undefined}
       onClick={() => {
-        /* v8 ignore next -- Native disabled endpoint controls cannot activate. */
+        /* v8 ignore next */
         if (props.destination !== undefined) props.onSelect(props.destination);
       }}
     >
@@ -349,10 +352,10 @@ export function SpreadThumbnail(props: {
       <For each={props.slots}>
         {(slot) => (
           <svg
-            x={`${String(visibleBox(slot).x)}%`}
-            y={`${String(visibleBox(slot).y)}%`}
-            width={`${String(visibleBox(slot).width)}%`}
-            height={`${String(visibleBox(slot).height)}%`}
+            x={`${String(computeVisibleBox(slot).x)}%`}
+            y={`${String(computeVisibleBox(slot).y)}%`}
+            width={`${String(computeVisibleBox(slot).width)}%`}
+            height={`${String(computeVisibleBox(slot).height)}%`}
           >
             <rect width="100%" height="100%" fill={slot.kind === "text" ? "#bed9d9" : "#dfebec"} />
             <Show when={props.placements?.find((row) => row.slotId === slot.id)}>
@@ -364,8 +367,8 @@ export function SpreadThumbnail(props: {
                         <SavedPhoto
                           photo={photo()}
                           transform={placement().transform}
-                          width={(spreadWidth * visibleBox(slot).width) / 100}
-                          height={(spreadHeight * visibleBox(slot).height) / 100}
+                          width={(spreadWidth * computeVisibleBox(slot).width) / 100}
+                          height={(spreadHeight * computeVisibleBox(slot).height) / 100}
                           retry={props.retry}
                           onError={() => props.onMediaError?.()}
                         />

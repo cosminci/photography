@@ -7,7 +7,7 @@ export interface ChapterPhoto {
 export interface PhotoRow {
   readonly height: number;
   readonly top: number;
-  readonly items: readonly {
+  readonly photoTiles: readonly {
     readonly photo: ChapterPhoto;
     readonly width: number;
     readonly height: number;
@@ -50,7 +50,7 @@ export function derivePhotoRows(photos: readonly ChapterPhoto[], width: number):
     const best = plans.slice(-8).reduce<RowPlan>(
       (current, previous) => {
         const row = photos.slice(previous.end, end);
-        const height = rowHeight(row, width);
+        const height = computeRowHeight(row, width);
         const cost =
           previous.cost + ((height - 110) / 110) ** 2 + 100 * (Math.max(75 - height, 0) / 75) ** 2 + 100 * (Math.max(height - 150, 0) / 150) ** 2;
         return cost < current.cost ? { cost, end, row, previous } : current;
@@ -83,28 +83,28 @@ interface RowPlan {
   readonly previous: RowPlan | undefined;
 }
 
-function rowHeight(row: readonly ChapterPhoto[], width: number): number {
+function computeRowHeight(row: readonly ChapterPhoto[], width: number): number {
   return (
     (width - (row.length - 1) * 3) /
-    row.reduce((sum, photo) => sum + (photo.photo.thumbnail.width / photo.photo.thumbnail.height) * heightScale(photo), 0)
+    row.reduce((sum, photo) => sum + (photo.photo.thumbnail.width / photo.photo.thumbnail.height) * computeHeightScale(photo), 0)
   );
 }
 
 function positionRow(row: readonly ChapterPhoto[], width: number, top: number): PhotoRow {
-  const base = rowHeight(row, width);
-  const height = base * Math.max(...row.map(heightScale));
+  const base = computeRowHeight(row, width);
+  const height = base * Math.max(...row.map(computeHeightScale));
   let left = 0;
-  const items = row.map((photo) => {
-    const imageHeight = base * heightScale(photo);
+  const photoTiles = row.map((photo) => {
+    const imageHeight = base * computeHeightScale(photo);
     const imageWidth = (imageHeight * photo.photo.thumbnail.width) / photo.photo.thumbnail.height;
     const positioned = { photo, width: imageWidth, height: imageHeight, left, top: top + (height - imageHeight) / 2 };
     left += imageWidth + 3;
     return positioned;
   });
-  return { top, height, items };
+  return { top, height, photoTiles };
 }
 
-function heightScale(photo: ChapterPhoto): number {
+function computeHeightScale(photo: ChapterPhoto): number {
   const { width, height } = photo.photo.thumbnail;
   return width < height ? 1.12 : width > height ? 0.96 : 1;
 }

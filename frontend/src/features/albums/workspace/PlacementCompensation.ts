@@ -1,9 +1,10 @@
-import { AlbumRequestError, type AlbumClient } from "../model/Album";
+import { requiresReadback, type AlbumClient } from "../model/Album";
+import { describeFailure } from "../model/Presentation";
 import type { Placement, PlacementContext, PlacementEdit, PlacementSnapshot, SpreadSnapshot } from "../model/Placement";
 import type { Slot } from "../model/Layout";
 import type { SpreadTemplate } from "../model/Workspace";
 import type { HistoryAction, HistoryDirection, HistoryOutcome } from "./BookHistory";
-import { sameTransform } from "./PlacementSession";
+import { isSameTransform } from "./PlacementSession";
 
 export interface CompensationPlacementClient {
   readPlacements: (album: string, context: PlacementContext) => Promise<PlacementSnapshot>;
@@ -17,72 +18,72 @@ export function createPlacementCompensation(operations: {
   after: PlacementSnapshot;
   context: () => PlacementContext;
   authorize: () => Promise<string | undefined>;
-  client: Partial<Pick<AlbumClient, "templates" | "changeSpreadTemplate">> & CompensationPlacementClient;
+  client: Partial<Pick<AlbumClient, "readTemplates" | "changeSpreadTemplate">> & CompensationPlacementClient;
 }): HistoryAction {
   let acknowledged = operations.after;
   let maybeUncertain: { before: PlacementSnapshot; after: PlacementSnapshot } | undefined;
-  const desired = (direction: HistoryDirection) => (direction === "undo" ? operations.before : operations.after);
-  function blocked(direction: HistoryDirection, message: string): HistoryOutcome {
+  const selectDesiredSnapshot = (direction: HistoryDirection) => (direction === "undo" ? operations.before : operations.after);
+  function buildBlockedOutcome(direction: HistoryDirection, message: string): HistoryOutcome {
     const original = direction === "undo" ? operations.after : operations.before;
-    return sameComposition(acknowledged, original) ? { kind: "blocked", message } : { kind: "blocked", message, partial: true };
+    return isSameComposition(acknowledged, original) ? { kind: "blocked", message } : { kind: "blocked", message, partial: true };
   }
 
   async function read() {
     return operations.client.readPlacements(operations.album, operations.context());
   }
 
-  async function apply(direction: HistoryDirection): Promise<HistoryOutcome> {
+  async function applyHistoryStep(direction: HistoryDirection): Promise<HistoryOutcome> {
     if (maybeUncertain !== undefined) return { kind: "uncertain", message: "Read saved photos before retrying compensation." };
     const reason = await operations.authorize();
-    if (reason !== undefined) return blocked(direction, reason);
+    if (reason !== undefined) return buildBlockedOutcome(direction, reason);
     let saved = await read();
-    if (!sameComposition(saved, acknowledged)) return { kind: "conflict", message: "Saved composition changed. This action cannot overwrite it." };
-    const target = desired(direction);
-    if (saved.kind !== target.kind) return blocked(direction, "The composition context changed.");
+    if (!isSameComposition(saved, acknowledged)) return { kind: "conflict", message: "Saved composition changed. This action cannot overwrite it." };
+    const target = selectDesiredSnapshot(direction);
+    if (saved.kind !== target.kind) return buildBlockedOutcome(direction, "The composition context changed.");
     if (saved.kind === "spread" && target.kind === "spread") {
-      if (!sameRawLayout(saved, target)) {
+      if (!haveSameRawLayout(saved, target)) {
         const client = operations.client;
-        if (client.templates === undefined || client.changeSpreadTemplate === undefined)
-          return blocked(direction, "Template editing is unavailable.");
-        const templates = await client.templates(target.layout.kind);
+        if (client.readTemplates === undefined || client.changeSpreadTemplate === undefined)
+          return buildBlockedOutcome(direction, "Template editing is unavailable.");
+        const templates = await client.readTemplates(target.layout.kind);
         const template = templates.find((candidate) => candidate.id === target.layout.templateId);
-        if (template === undefined || !sameBoxes(template.slots, target.layout.slots))
-          return blocked(direction, "The saved geometry does not match an available template. No compensation was applied.");
+        if (template === undefined || !haveSameBoxes(template.slots, target.layout.slots))
+          return buildBlockedOutcome(direction, "The saved geometry does not match an available template. No compensation was applied.");
         const context = operations.context();
-        if (context.kind !== "spread") return blocked(direction, "Choose an interior spread.");
+        if (context.kind !== "spread") return buildBlockedOutcome(direction, "Choose an interior spread.");
         const lostAccess = await operations.authorize();
-        if (lostAccess !== undefined) return blocked(direction, lostAccess);
+        if (lostAccess !== undefined) return buildBlockedOutcome(direction, lostAccess);
         maybeUncertain = { before: saved, after: projectTemplate(saved, template) };
         try {
-          await client.changeSpreadTemplate(operations.album, context.id, template.id, true);
+          await client.changeSpreadTemplate({ albumId: operations.album, spreadId: context.id, templateId: template.id, confirmPlacements: true });
           saved = await read();
           acknowledged = saved;
           maybeUncertain = undefined;
         } catch (failure) {
-          if (failure instanceof AlbumRequestError && failure.status < 500) {
+          if (!requiresReadback(failure)) {
             maybeUncertain = undefined;
-            return blocked(direction, failure.message);
+            return buildBlockedOutcome(direction, describeFailure(failure));
           }
           return { kind: "uncertain", message: "Template compensation could not be confirmed. Read saved photos before continuing." };
         }
       }
     }
-    while (!sameComposition(saved, target)) {
+    while (!isSameComposition(saved, target)) {
       const step = planPlacementCompensation(saved, target);
-      if (typeof step === "string") return blocked(direction, step);
+      if (typeof step === "string") return buildBlockedOutcome(direction, step);
       const maybeReason = await operations.authorize();
-      if (maybeReason !== undefined) return blocked(direction, maybeReason);
+      if (maybeReason !== undefined) return buildBlockedOutcome(direction, maybeReason);
       maybeUncertain = { before: saved, after: step.after };
       try {
         saved = await operations.client.editPlacements(operations.album, operations.context(), step.edit);
         acknowledged = saved;
         maybeUncertain = undefined;
-        if (!sameComposition(saved, step.after))
+        if (!isSameComposition(saved, step.after))
           return { kind: "conflict", message: "The acknowledged composition differs from the requested compensation. Review the saved book." };
       } catch (failure) {
-        if (failure instanceof AlbumRequestError && failure.status < 500) {
+        if (!requiresReadback(failure)) {
           maybeUncertain = undefined;
-          return blocked(direction, failure.message);
+          return buildBlockedOutcome(direction, describeFailure(failure));
         }
         return { kind: "uncertain", message: "Compensation outcome is uncertain. Read saved photos before continuing." };
       }
@@ -94,18 +95,18 @@ export function createPlacementCompensation(operations: {
     const saved = await read();
     const matchesKnownState =
       maybeUncertain === undefined
-        ? sameComposition(saved, acknowledged)
-        : sameComposition(saved, maybeUncertain.before) || sameComposition(saved, maybeUncertain.after);
+        ? isSameComposition(saved, acknowledged)
+        : isSameComposition(saved, maybeUncertain.before) || isSameComposition(saved, maybeUncertain.after);
     if (!matchesKnownState) return { kind: "conflict", message: "Saved photos differ from both known compensation outcomes." };
     acknowledged = saved;
     maybeUncertain = undefined;
-    return { kind: sameComposition(saved, desired(direction)) ? "saved" : "unchanged" };
+    return { kind: isSameComposition(saved, selectDesiredSnapshot(direction)) ? "saved" : "unchanged" };
   }
 
-  return { label: operations.label, apply, reconcile };
+  return { label: operations.label, applyHistoryStep, reconcile };
 }
 
-export function sameComposition(left: PlacementSnapshot, right: PlacementSnapshot): boolean {
+export function isSameComposition(left: PlacementSnapshot, right: PlacementSnapshot): boolean {
   return JSON.stringify(describeComposition(left)) === JSON.stringify(describeComposition(right));
 }
 
@@ -138,14 +139,16 @@ function describeSlot(slot: Slot) {
   return `${slot.kind}:${String(slot.x)}:${String(slot.y)}:${String(slot.width)}:${String(slot.height)}`;
 }
 
-function sameBoxes(left: readonly Omit<Slot, "id">[], right: readonly Omit<Slot, "id">[]) {
+function haveSameBoxes(left: readonly Omit<Slot, "id">[], right: readonly Omit<Slot, "id">[]) {
   const describe = (slots: readonly Omit<Slot, "id">[]) => slots.map((slot) => describeSlot({ ...slot, id: "" })).sort();
   return JSON.stringify(describe(left)) === JSON.stringify(describe(right));
 }
 
-function sameRawLayout(left: SpreadSnapshot, right: SpreadSnapshot) {
+function haveSameRawLayout(left: SpreadSnapshot, right: SpreadSnapshot) {
   return (
-    left.layout.kind === right.layout.kind && left.layout.templateId === right.layout.templateId && sameBoxes(left.layout.slots, right.layout.slots)
+    left.layout.kind === right.layout.kind &&
+    left.layout.templateId === right.layout.templateId &&
+    haveSameBoxes(left.layout.slots, right.layout.slots)
   );
 }
 
@@ -168,7 +171,7 @@ function projectTemplate(current: SpreadSnapshot, template: SpreadTemplate): Spr
 function locateSlot(snapshot: PlacementSnapshot, slotId: string): string {
   if (snapshot.kind === "cover") return slotId === snapshot.frontSlotId ? "front" : "back";
   const slot = snapshot.layout.slots.find((candidate) => candidate.id === slotId);
-  /* v8 ignore next -- Authoritative spread snapshots reference their own persisted slots. */
+  /* v8 ignore next */
   if (slot === undefined) throw new Error("The saved placement has no matching slot.");
   return describeSlot(slot);
 }
@@ -222,7 +225,7 @@ export function planPlacementCompensation(
         ),
       };
     }
-    if (!sameTransform(placed.transform, wanted.transform)) {
+    if (!isSameTransform(placed.transform, wanted.transform)) {
       const edit = { operation: "adjust", placementId: placed.id, transform: wanted.transform } as const;
       return {
         edit,
@@ -247,18 +250,18 @@ export function planPlacementCompensation(
     return { edit: { operation: "spineOwner", owner: target.spineOwner }, after: { ...current, spineOwner: target.spineOwner } };
   if (current.kind === "spread" && target.kind === "spread" && target.layout.bleed.state !== "mixed") {
     const slots = current.layout.slots.map((slot) => {
-      const desired = target.layout.slots.find((candidate) => describeSlot(candidate) === describeSlot(slot));
-      if (desired === undefined) throw new Error("The saved layout slot is unavailable.");
-      return { ...desired, id: slot.id };
+      const matchingTargetSlot = target.layout.slots.find((candidate) => describeSlot(candidate) === describeSlot(slot));
+      if (matchingTargetSlot === undefined) throw new Error("The saved layout slot is unavailable.");
+      return { ...matchingTargetSlot, id: slot.id };
     });
     const after = { ...current, layout: { ...current.layout, slots, bleed: target.layout.bleed } };
-    if (!sameComposition(current, after)) return { edit: { operation: "bleed", enabled: target.layout.bleed.state === "enabled" }, after };
+    if (!isSameComposition(current, after)) return { edit: { operation: "bleed", enabled: target.layout.bleed.state === "enabled" }, after };
   }
   return "This composition cannot yet be recreated by the available editing commands.";
 }
 
 function replacePlacements(snapshot: PlacementSnapshot, placements: readonly Placement[]): PlacementSnapshot {
-  /* v8 ignore next -- Every private caller preserves row kind or constructs it from snapshot.kind. */
+  /* v8 ignore next */
   if (placements.some((row) => row.kind !== snapshot.kind)) throw new Error("Compensation cannot change the placement context.");
   if (snapshot.kind === "cover") return { ...snapshot, placements: placements.filter((row) => row.kind === "cover") };
   return { ...snapshot, placements: placements.filter((row) => row.kind === "spread") };

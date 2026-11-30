@@ -9,8 +9,8 @@ sealed trait SpreadSlot derives CanEqual
 
 object SpreadSlot:
   final case class Photo(id: PhotoSpreadSlotId, box: SlotBox, bleed: Set[SpreadEdge]) extends SpreadSlot:
-    def contentBox: Either[String, SlotBox] = box.contentBox
-    def visibleBox: Either[String, SlotBox] = box.visibleBox(bleed)
+    def computeContentBox: Either[SlotBox.Failure, SlotBox] = box.computeContentBox
+    def computeVisibleBox: Either[SlotBox.Failure, SlotBox] = box.computeVisibleBox(bleed)
   final case class Text(id: TextSpreadSlotId, box: SlotBox) extends SpreadSlot
 
 opaque type PhotoSpreadSlotId = UUID

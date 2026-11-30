@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tag=${1:?Supply the release version}
+if git show-ref --verify --quiet "refs/tags/v$tag"; then
+  echo "Git tag v$tag already exists" >&2
+  exit 1
+else
+  git_status=$?
+  if [[ "$git_status" != 1 ]]; then
+    echo "Git tag lookup failed: exit $git_status" >&2
+    exit 1
+  fi
+fi
+
+package_url=https://api.github.com/users/cosminci/packages/container/album-layout-studio
+package_body=$(mktemp)
+trap 'rm -f -- "$package_body"' EXIT
+package_status=$(curl -sS -o "$package_body" -w '%{http_code}' \
+  -H "Authorization: Bearer $GITHUB_TOKEN" "$package_url")
+case "$package_status" in
+  404) exit 0 ;;
+  200)
+    if ! jq -e '.visibility == "public"' "$package_body" >/dev/null; then
+      echo "Set the existing album-layout-studio GHCR package to public before publishing" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "Package lookup failed: HTTP $package_status" >&2; exit 1 ;;
+esac
+
+registry_token=$(curl -fsS -u "$GITHUB_ACTOR:$GITHUB_TOKEN" -G \
+  --data-urlencode 'scope=repository:cosminci/album-layout-studio:pull' \
+  --data-urlencode 'service=ghcr.io' https://ghcr.io/token | jq -er '.token | select(type == "string" and length > 0)')
+status=$(curl -sS -o /dev/null -w '%{http_code}' -I \
+  -H "Authorization: Bearer $registry_token" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+  "https://ghcr.io/v2/cosminci/album-layout-studio/manifests/$tag")
+case "$status" in
+  404) ;;
+  200) echo "Version $tag is already published" >&2; exit 1 ;;
+  *) echo "GHCR lookup failed: HTTP $status" >&2; exit 1 ;;
+esac

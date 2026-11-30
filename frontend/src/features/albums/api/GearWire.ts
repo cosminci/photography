@@ -2,8 +2,8 @@ import { array, check, literal, looseObject, object, parse, picklist, pipe, tran
 import { gearMounts, sensorFormats, type Camera, type CameraSelection, type GearCatalog, type Lens } from "../model/Gear";
 import { nonemptyText } from "./Wire";
 
-const mount = picklist(gearMounts.map((entry) => entry.id));
-const format = picklist(sensorFormats.map((entry) => entry.id));
+const mount = picklist(gearMounts.map((mountOption) => mountOption.id));
+const format = picklist(sensorFormats.map((formatOption) => formatOption.id));
 const identity = { id: nonemptyText, code: nonemptyText, name: nonemptyText };
 const camera = variant("kind", [
   pipe(
@@ -18,7 +18,8 @@ const catalog = pipe(
   object({ cameras: array(camera), lenses: array(lens) }),
   check(
     ({ cameras, lenses }) =>
-      new Set(cameras.map((entry) => entry.id)).size === cameras.length && new Set(lenses.map((entry) => entry.id)).size === lenses.length,
+      new Set(cameras.map((catalogCamera) => catalogCamera.id)).size === cameras.length &&
+      new Set(lenses.map((catalogLens) => catalogLens.id)).size === lenses.length,
   ),
 );
 const selection = pipe(
@@ -31,7 +32,7 @@ const selection = pipe(
       ),
     }),
   ),
-  check((cameras) => new Set(cameras.map((entry) => entry.cameraId)).size === cameras.length),
+  check((cameras) => new Set(cameras.map((cameraSelection) => cameraSelection.cameraId)).size === cameras.length),
 );
 
 export const readGearCatalog = (value: unknown): GearCatalog => parse(catalog, value);

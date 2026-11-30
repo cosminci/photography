@@ -15,12 +15,10 @@ import photography.usecases.photo.AlbumPhotoEvents
 import photography.usecases.photo.AlbumPhotoEvents.{Event, SubscribeResult}
 import scala.concurrent.duration.*
 
-trait AlbumPhotoEventsApi[F[_]] extends Routes[F]
-
 object AlbumPhotoEventsApi:
-  def make[F[_]: Async](events: AlbumPhotoEvents[F]): AlbumPhotoEventsApi[F] = new LiveAlbumPhotoEventsApi(events)
+  def make[F[_]: Async](events: AlbumPhotoEvents[F]): Routes[F] = new LiveAlbumPhotoEventsApi(events)
 
-  final private class LiveAlbumPhotoEventsApi[F[_]: Async](events: AlbumPhotoEvents[F]) extends AlbumPhotoEventsApi[F] with Http4sDsl[F]:
+  final private class LiveAlbumPhotoEventsApi[F[_]: Async](events: AlbumPhotoEvents[F]) extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "albums" / CanonicalId(id) / "photo-events" => Route.public {
           events.subscribe(AlbumId(id)).flatMap:

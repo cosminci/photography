@@ -1,0 +1,24 @@
+name: Set up toolchain
+description: Install the Node.js version from .mise.toml and the Dagger CLI version from dagger.json.
+runs:
+  using: composite
+  steps:
+    - id: versions
+      shell: bash
+      run: |
+        node=$(python3 -c 'import tomllib; print(tomllib.load(open(".mise.toml", "rb"))["tools"]["node"])')
+        dagger=$(jq -er '.engineVersion | capture("^v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version' dagger.json)
+        echo "node=$node" >> "$GITHUB_OUTPUT"
+        echo "dagger=$dagger" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ steps.versions.outputs.node }}
+
+    - shell: bash
+      env:
+        DAGGER_VERSION: ${{ steps.versions.outputs.dagger }}
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL https://dl.dagger.io/dagger/install.sh | sh
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"

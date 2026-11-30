@@ -1,6 +1,6 @@
 package photography.usecases.photo
 
-import cats.{Monad, MonadThrow}
+import cats.MonadThrow
 import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
 import photography.capabilities.Transaction
@@ -15,22 +15,25 @@ trait PhotoInventory[F[_]]:
   def listChapter(chapter: ChapterId): F[ListResult]
 
 object PhotoInventory:
-  def make[F[_]: MonadThrow: Logger, Db[_]: Monad](
+  def make[F[_]: MonadThrow: Logger, Db[_]: MonadThrow](
       photos: PhotoRepository[Db],
       placements: PhotoPlacementRepository[Db],
       chapters: ChapterRepository.Metadata[Db]
   )(using Transaction[Db, F]): PhotoInventory[F] = new LivePhotoInventory(photos, placements, chapters)
 
-  final private class LivePhotoInventory[F[_]: MonadThrow: Logger, Db[_]: Monad](
+  final private class LivePhotoInventory[F[_]: MonadThrow: Logger, Db[_]: MonadThrow](
       photos: PhotoRepository[Db],
       placements: PhotoPlacementRepository[Db],
       chapters: ChapterRepository.Metadata[Db]
   )(using Transaction[Db, F]) extends PhotoInventory[F]:
     override def listChapter(chapter: ChapterId): F[ListResult] =
-      val snapshot = (photos.listChapter(chapter), placements.findPlacedPhotos(chapter)).mapN:
-        case (PhotoRepository.ListResult.Listed(values), PhotoPlacementRepository.FindResult.Found(placed)) =>
-          ListResult.Listed(Inventory(photos = values.sortBy(deriveOrder), placed = placed))
-        case _ => ListResult.Failed
+      val snapshot = photos.listChapter(chapter).flatMap:
+        case PhotoRepository.ListResult.Failed         => ListResult.Failed.pure[Db]
+        case PhotoRepository.ListResult.Listed(values) =>
+          placements.findPlacedPhotos(chapter).map:
+            case PhotoPlacementRepository.FindResult.Found(placed) =>
+              ListResult.Listed(Inventory(photos = values.sortBy(deriveOrder), placed = placed))
+            case PhotoPlacementRepository.FindResult.Failed => ListResult.Failed
       val read = chapters.findSource(chapter).flatMap:
         case _: ChapterRepository.SourceResult.Found        => snapshot
         case ChapterRepository.SourceResult.ChapterNotFound => ListResult.ChapterNotFound.pure[Db]
@@ -53,4 +56,4 @@ object PhotoInventory:
 
   final case class Inventory(photos: Vector[Photo], placed: Set[PhotoId]):
     def total: Int         = photos.size
-    def countUnplaced: Int = photos.count(photo => !placed.contains(photo.id))
+    def unplacedCount: Int = photos.count(photo => !placed.contains(photo.id))

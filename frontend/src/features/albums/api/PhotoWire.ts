@@ -1,6 +1,6 @@
 import { array, check, minValue, nullable, object, parse, picklist, pipe, regex, safeInteger, string } from "valibot";
 import { issueCodes, issueStages, processingStates, schedulingStates, type Photo, type PhotoInventory, type Scheduling } from "../model/Photo";
-import { isCalendarDay } from "../workspace/ChapterDetails";
+import { isCalendarDay } from "../model/CalendarDay";
 import { finiteNumber, nonemptyText } from "./Wire";
 
 const count = pipe(finiteNumber, safeInteger(), minValue(0));
@@ -35,7 +35,7 @@ const inventory = pipe(
     }),
   }),
   check(({ photos, placedPhotoIds, counts }) => {
-    const identities = new Set(photos.map((entry) => entry.id));
+    const identities = new Set(photos.map((inventoryPhoto) => inventoryPhoto.id));
     return (
       counts.total === photos.length &&
       counts.unplaced <= counts.total &&

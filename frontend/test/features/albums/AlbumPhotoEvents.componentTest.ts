@@ -2,38 +2,41 @@ import { describe, expect, it, vi } from "vitest";
 import { makeAlbumPhotoEvents } from "../../../src/features/albums/api/AlbumPhotoEvents";
 
 describe("AlbumPhotoEvents", () => {
-  it("should adapt named events and interruptions independently for each browser subscription and dispose listeners", () => {
-    const source = Object.assign(new EventTarget(), { close: vi.fn() });
-    const otherSource = Object.assign(new EventTarget(), { close: vi.fn() });
-    const construct = vi.fn<(url: string) => EventTarget & { close: () => void }>().mockReturnValueOnce(source).mockReturnValueOnce(otherSource);
-    const events = makeAlbumPhotoEvents(construct);
-    const receive = vi.fn();
-    const otherReceive = vi.fn();
-    const dispose = events.subscribe("album/id", receive);
-    const disposeOther = events.subscribe("album/id", otherReceive);
-    const expectedEvents = [
-      { kind: "subscribed" },
-      { kind: "inventory-changed", chapterId: "chapter" },
-      { kind: "interrupted" },
-      { kind: "subscribed" },
-    ];
+  const chapterId = "6518a51c-bc7a-4015-b899-245c73a2103e";
+
+  it("should open one encoded event source per subscription", () => {
+    const { construct } = subscribeTwice();
+
+    const urls = construct.mock.calls;
+
+    expect(urls).toEqual([["/api/albums/album%2Fid/photo-events"], ["/api/albums/album%2Fid/photo-events"]]);
+  });
+
+  it("should adapt named events and interruptions only for their own subscription", () => {
+    const { source, receive, otherReceive } = subscribeTwice();
 
     source.dispatchEvent(new MessageEvent("subscribed", { data: "{}" }));
-    source.dispatchEvent(new MessageEvent("inventory-changed", { data: '{"chapterId":"chapter"}' }));
+    source.dispatchEvent(new MessageEvent("inventory-changed", { data: JSON.stringify({ chapterId }) }));
     source.dispatchEvent(new Event("error"));
     source.dispatchEvent(new MessageEvent("subscribed", { data: "{}" }));
 
-    expect(construct.mock.calls).toEqual([["/api/albums/album%2Fid/photo-events"], ["/api/albums/album%2Fid/photo-events"]]);
-    expect(receive.mock.calls.flat()).toEqual(expectedEvents);
-    expect(otherReceive).not.toHaveBeenCalled();
+    expect({ received: receive.mock.calls.flat(), otherReceived: otherReceive.mock.calls }).toEqual({
+      received: [{ kind: "subscribed" }, { kind: "inventory-changed", chapterId }, { kind: "interrupted" }, { kind: "subscribed" }],
+      otherReceived: [],
+    });
+  });
+
+  it("should close only its own source and stop delivery when disposed", () => {
+    const { source, otherSource, receive, dispose } = subscribeTwice();
 
     dispose();
     source.dispatchEvent(new MessageEvent("subscribed", { data: "{}" }));
 
-    expect(source.close).toHaveBeenCalledOnce();
-    expect(receive).toHaveBeenCalledTimes(4);
-    expect(otherSource.close).not.toHaveBeenCalled();
-    disposeOther();
+    expect({ closed: source.close.mock.calls.length, otherClosed: otherSource.close.mock.calls.length, received: receive.mock.calls }).toEqual({
+      closed: 1,
+      otherClosed: 0,
+      received: [],
+    });
   });
 
   it.each([
@@ -41,17 +44,31 @@ describe("AlbumPhotoEvents", () => {
     new MessageEvent("subscribed", { data: 42 }),
     new MessageEvent("subscribed", { data: "not json" }),
     new MessageEvent("subscribed", { data: "[]" }),
+    new MessageEvent("subscribed", { data: '{"chapterId":"6518a51c-bc7a-4015-b899-245c73a2103e"}' }),
     new MessageEvent("inventory-changed", { data: "{}" }),
     new MessageEvent("inventory-changed", { data: '{"chapterId":4}' }),
     new MessageEvent("inventory-changed", { data: '{"chapterId":""}' }),
+    new MessageEvent("inventory-changed", { data: '{"chapterId":"not-a-uuid"}' }),
+    new MessageEvent("inventory-changed", { data: '{"chapterId":"6518a51c-bc7a-4015-b899-245c73a2103e","extra":true}' }),
   ])("should report malformed $type without fabricating a subscription or chapter change", (event) => {
     const source = Object.assign(new EventTarget(), { close: vi.fn() });
     const receive = vi.fn();
-    const dispose = makeAlbumPhotoEvents(() => source).subscribe("album", receive);
+    makeAlbumPhotoEvents(() => source).subscribe("album", receive);
 
     source.dispatchEvent(event);
 
     expect(receive).toHaveBeenCalledExactlyOnceWith({ kind: "invalid" });
-    dispose();
   });
+
+  function subscribeTwice() {
+    const source = Object.assign(new EventTarget(), { close: vi.fn() });
+    const otherSource = Object.assign(new EventTarget(), { close: vi.fn() });
+    const construct = vi.fn<(url: string) => EventTarget & { close: () => void }>().mockReturnValueOnce(source).mockReturnValueOnce(otherSource);
+    const events = makeAlbumPhotoEvents(construct);
+    const receive = vi.fn();
+    const otherReceive = vi.fn();
+    const dispose = events.subscribe("album/id", receive);
+    events.subscribe("album/id", otherReceive);
+    return { source, otherSource, construct, receive, otherReceive, dispose };
+  }
 });

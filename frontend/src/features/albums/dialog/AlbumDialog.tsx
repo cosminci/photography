@@ -14,7 +14,7 @@ export function AlbumDialog(props: {
   const [confirmed, setConfirmed] = createSignal(false);
   const [publishing, setPublishing] = createSignal(false);
   const [closing, setClosing] = createSignal(false);
-  const save = createContentSave<number, AlbumSummary | undefined>({
+  const albumSave = createContentSave<number, AlbumSummary | undefined>({
     save: (requestedYear) => props.client.create(requestedYear),
     read: async (requestedYear) => {
       let totalPages = 1;
@@ -24,14 +24,14 @@ export function AlbumDialog(props: {
         if (saved !== undefined) return saved;
         totalPages = catalog.totalPages;
       }
-      if (save.recovery() === "acknowledged") throw new AlbumRequestError(404, "The saved album could not be found.");
+      if (albumSave.recovery() === "acknowledged") throw new AlbumRequestError(404, "The saved album could not be found.");
       return undefined;
     },
-    equal: (saved, requestedYear) => saved?.year === requestedYear,
+    matchesSaved: (saved, requestedYear) => saved?.year === requestedYear,
     onSaved: () => setConfirmed(true),
   });
   const unavailable = createMemo(
-    () => save.unavailable() ?? (publishing() ? "Refreshing albums. Please wait." : closing() ? "Closing album dialog." : undefined),
+    () => albumSave.unavailable() ?? (publishing() ? "Refreshing albums. Please wait." : closing() ? "Closing album dialog." : undefined),
   );
   let dialog: HTMLDialogElement;
   let input: HTMLInputElement;
@@ -43,7 +43,7 @@ export function AlbumDialog(props: {
     input.focus();
   });
   createEffect(() => {
-    if ((error() ?? save.error()) !== undefined && !save.pending() && !publishing()) feedback.focus();
+    if ((error() ?? albumSave.error()) !== undefined && !albumSave.pending() && !publishing()) feedback.focus();
   });
   onCleanup(() => {
     setActive(false);
@@ -58,7 +58,7 @@ export function AlbumDialog(props: {
     if (active()) props.onClose();
   }
 
-  async function finish() {
+  async function publishSavedAlbum() {
     if (!active() || !confirmed()) return;
     setPublishing(true);
     setError(undefined);
@@ -76,16 +76,15 @@ export function AlbumDialog(props: {
   }
 
   async function reconcile() {
-    await save.reconcile();
-    await finish();
+    await albumSave.reconcile();
+    await publishSavedAlbum();
   }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    /* v8 ignore next */
     if (unavailable() !== undefined) return;
     if (confirmed()) {
-      await finish();
+      await publishSavedAlbum();
       return;
     }
     const validation = validateYear(year());
@@ -95,10 +94,10 @@ export function AlbumDialog(props: {
     }
     const selectedYear = Number(year());
     setError(undefined);
-    if (save.draft() === undefined) save.begin(selectedYear);
-    else save.change(selectedYear);
-    await save.commit();
-    await finish();
+    if (albumSave.draft() === undefined) albumSave.begin(selectedYear);
+    else albumSave.changeDraft(selectedYear);
+    await albumSave.commit();
+    await publishSavedAlbum();
   }
 
   return (
@@ -159,17 +158,17 @@ export function AlbumDialog(props: {
           }}
           tabindex="-1"
         >
-          <Show when={error() ?? save.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
+          <Show when={error() ?? albumSave.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
           <div class="dialog-status">
             <Show when={unavailable()}>{(reason) => <p role="status">{reason()}</p>}</Show>
             <Show when={confirmed() && unavailable() === undefined}>
               <p role="status">Album saved. Refresh albums to continue.</p>
             </Show>
           </div>
-          <Show when={save.recovery() !== undefined}>
+          <Show when={albumSave.recovery() !== undefined}>
             <button
               type="button"
-              disabled={save.pending()}
+              disabled={albumSave.pending()}
               aria-describedby="album-dialog-feedback"
               onClick={() => {
                 void reconcile();

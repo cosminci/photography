@@ -47,9 +47,9 @@ export const readSummary = (value: unknown): AlbumSummary => parse(summary, valu
 export const readAlbum = (value: unknown): Album => parse(album, value);
 export const readPage = (value: unknown): AlbumPage => parse(page, value);
 
-export function readFailureMessage(value: unknown): string {
-  const result = safeParse(object({ message: string() }), value);
-  return result.success ? result.output.message : "The request could not be completed. Please try again.";
+export function readFailureMessage(value: unknown): string | undefined {
+  const failureBody = safeParse(object({ message: string() }), value);
+  return failureBody.success ? failureBody.output.message : undefined;
 }
 
 export const readRecord = (value: unknown): Record<string, unknown> => parse(jsonObject, value);

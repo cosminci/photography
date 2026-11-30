@@ -1,3 +1,5 @@
+import type { SpreadLayout } from "./Layout";
+
 export interface PhotoTransform {
   readonly x: number;
   readonly y: number;
@@ -36,7 +38,6 @@ export interface SpreadSnapshot {
   readonly placements: readonly SpreadPlacement[];
   readonly layout: SpreadLayout;
 }
-import type { SpreadLayout } from "./Layout";
 export interface CoverSnapshot {
   readonly kind: "cover";
   readonly placements: readonly CoverPlacement[];

@@ -7,7 +7,13 @@ import org.http4s.{InvalidMessageBodyFailure, Request}
 import org.http4s.circe.CirceInstances
 
 private[http] object JsonBody:
-  val text: Decoder[String] = Decoder.decodeString.prepare(_.downField("text"))
+  private val text: Decoder[String] = Decoder.decodeString.prepare(_.downField("text"))
+
+  def decodeText[F[_]: Concurrent](request: Request[F]): F[Either[String, String]] =
+    decodeWithFixedError(request, text, message = "Supply a text string")
+
+  def decodeWithFixedError[F[_]: Concurrent, A](request: Request[F], decoder: Decoder[A], message: String): F[Either[String, A]] =
+    decode(request, decoder, malformed = message)(_ => message)
 
   def decode[F[_]: Concurrent, A](request: Request[F], decoder: Decoder[A], malformed: String)(
       explain: DecodingFailure => String

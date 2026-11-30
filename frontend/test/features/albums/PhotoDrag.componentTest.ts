@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { photoDragType, readPhotoChoice, startPhotoDrag } from "../../../src/features/albums/workspace/PhotoDrag";
 
 describe("rendered photo drag previews", () => {
+  const paint = () => undefined;
+  const failPaint = () => {
+    throw new Error("paint failed");
+  };
+  const capture = () => undefined;
+  const failCapture = () => {
+    throw new Error("capture failed");
+  };
+
   it.each(["oops", "null", "[]", '{"kind":"other"}', '{"kind":"photo","photoId":1}'])("should reject foreign drag %s", (value) => {
     expect(readPhotoChoice(value)).toBeUndefined();
   });
@@ -18,7 +27,10 @@ describe("rendered photo drag previews", () => {
     vi.restoreAllMocks();
   });
 
-  it.each([false, true])("paints the clipped CSS frame with mirrored %s and a frame-relative hotspot", async (mirrored) => {
+  it.each([
+    { mirrored: false, translateX: -40, flip: 1 },
+    { mirrored: true, translateX: 200.8, flip: -1 },
+  ])("should paint the clipped CSS frame with mirrored $mirrored and a frame-relative hotspot", async ({ mirrored, translateX, flip }) => {
     const image = document.createElement("img");
     Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 1600 } });
     vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(60, 30, 240.8, 160.6));
@@ -45,8 +57,8 @@ describe("rendered photo drag previews", () => {
     expect(attachedDuringDrag).toBe(true);
     expect(attachedAfterCapture).toBe(false);
     expect(context.scale).toHaveBeenNthCalledWith(1, 120 / 120.4, 80 / 80.3);
-    expect(context.translate).toHaveBeenCalledWith(mirrored ? 200.8 : -40, -20);
-    expect(context.scale).toHaveBeenNthCalledWith(2, mirrored ? -1 : 1, 1);
+    expect(context.translate).toHaveBeenCalledWith(translateX, -20);
+    expect(context.scale).toHaveBeenNthCalledWith(2, flip, 1);
     expect(context.drawImage).toHaveBeenCalledWith(image, 0, 0, 240.8, 160.6);
     expect(x).toBeCloseTo((110 * 120) / 120.4);
     expect(y).toBeCloseTo((7 * 80) / 80.3);
@@ -55,14 +67,102 @@ describe("rendered photo drag previews", () => {
   });
 
   it.each([
-    { name: "missing transfer", transfer: false, image: true, ready: true, naturalWidth: 100, width: 100, height: 80, canvas: true, failure: "" },
-    { name: "missing image", transfer: true, image: false, ready: true, naturalWidth: 100, width: 100, height: 80, canvas: true, failure: "" },
-    { name: "loading image", transfer: true, image: true, ready: false, naturalWidth: 100, width: 100, height: 80, canvas: true, failure: "" },
-    { name: "undecodable image", transfer: true, image: true, ready: true, naturalWidth: 0, width: 100, height: 80, canvas: true, failure: "" },
-    { name: "empty width", transfer: true, image: true, ready: true, naturalWidth: 100, width: 0, height: 80, canvas: true, failure: "" },
-    { name: "empty height", transfer: true, image: true, ready: true, naturalWidth: 100, width: 100, height: 0, canvas: true, failure: "" },
-    { name: "canvas unavailable", transfer: true, image: true, ready: true, naturalWidth: 100, width: 100, height: 80, canvas: false, failure: "" },
-    { name: "paint failure", transfer: true, image: true, ready: true, naturalWidth: 100, width: 100, height: 80, canvas: true, failure: "paint" },
+    {
+      name: "missing transfer",
+      transfer: false,
+      image: true,
+      ready: true,
+      naturalWidth: 100,
+      width: 100,
+      height: 80,
+      canvas: true,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "missing image",
+      transfer: true,
+      image: false,
+      ready: true,
+      naturalWidth: 100,
+      width: 100,
+      height: 80,
+      canvas: true,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "loading image",
+      transfer: true,
+      image: true,
+      ready: false,
+      naturalWidth: 100,
+      width: 100,
+      height: 80,
+      canvas: true,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "undecodable image",
+      transfer: true,
+      image: true,
+      ready: true,
+      naturalWidth: 0,
+      width: 100,
+      height: 80,
+      canvas: true,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "empty width",
+      transfer: true,
+      image: true,
+      ready: true,
+      naturalWidth: 100,
+      width: 0,
+      height: 80,
+      canvas: true,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "empty height",
+      transfer: true,
+      image: true,
+      ready: true,
+      naturalWidth: 100,
+      width: 100,
+      height: 0,
+      canvas: true,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "canvas unavailable",
+      transfer: true,
+      image: true,
+      ready: true,
+      naturalWidth: 100,
+      width: 100,
+      height: 80,
+      canvas: false,
+      drawImage: paint,
+      setDragImage: capture,
+    },
+    {
+      name: "paint failure",
+      transfer: true,
+      image: true,
+      ready: true,
+      naturalWidth: 100,
+      width: 100,
+      height: 80,
+      canvas: true,
+      drawImage: failPaint,
+      setDragImage: capture,
+    },
     {
       name: "native capture failure",
       transfer: true,
@@ -72,28 +172,21 @@ describe("rendered photo drag previews", () => {
       width: 100,
       height: 80,
       canvas: true,
-      failure: "capture",
+      drawImage: paint,
+      setDragImage: failCapture,
     },
-  ])("cancels $name without falling back to an enormous native image", async (scenario) => {
+  ])("should cancel $name without falling back to an enormous native image", async (scenario) => {
     const image = document.createElement("img");
     Object.defineProperties(image, { complete: { value: scenario.ready }, naturalWidth: { value: scenario.naturalWidth } });
     vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 80));
     const frame = document.createElement("button");
     vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, scenario.width, scenario.height));
-    const context = { scale: vi.fn(), translate: vi.fn(), drawImage: vi.fn() };
-    if (scenario.failure === "paint")
-      context.drawImage.mockImplementation(() => {
-        throw new Error("paint failed");
-      });
+    const context = { scale: vi.fn(), translate: vi.fn(), drawImage: vi.fn(scenario.drawImage) };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(vi.fn().mockReturnValue(scenario.canvas ? context : null));
-    const transfer = { setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: "none" } satisfies Pick<
+    const transfer = { setData: vi.fn(), setDragImage: vi.fn(scenario.setDragImage), effectAllowed: "none" } satisfies Pick<
       DataTransfer,
       "setData" | "setDragImage" | "effectAllowed"
     >;
-    if (scenario.failure === "capture")
-      transfer.setDragImage.mockImplementation(() => {
-        throw new Error("capture failed");
-      });
     const event = { dataTransfer: scenario.transfer ? transfer : null, clientX: -10, clientY: 900, preventDefault: vi.fn() };
 
     const started = startPhotoDrag(event, { kind: "photo", photoId: "photo" }, { frame, image: scenario.image ? image : undefined, mirrored: false });

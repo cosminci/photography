@@ -1,18 +1,9 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { buildNativeBook } from "./NativeBook";
+import { runScripts } from "./Scripts";
 
 describe("shipped InDesign book logic", () => {
-  function evaluate(expression: string): unknown {
-    const context = createContext({});
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/crop.js"), "utf8"), context);
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/gear.js"), "utf8"), context);
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/book.jsxinc"), "utf8"), context);
-    const result: unknown = runInContext(expression, context);
-    return result;
-  }
-
   it.each([
     { title: "Journey of the Shepherds 2025", expected: "Journey of the Shepherds" },
     { title: "Journey of the Shepherds", expected: "Journey of the Shepherds" },
@@ -76,8 +67,14 @@ describe("shipped InDesign book logic", () => {
     });
   });
 
+  it("should decode every JSON string escape", () => {
+    expect(evaluate(String.raw`PhotographyBook.parse('"\\u0219\\"\\\\\\/\\b\\f\\n\\r\\t"')`)).toEqual('ș"\\/\b\f\n\r\t');
+  });
+
   it.each([
     "",
+    "[1 2]",
+    '{"x" 1}',
     "[1,]",
     '{"x":1,}',
     '{"x":1,"x":2}',
@@ -95,7 +92,7 @@ describe("shipped InDesign book logic", () => {
   });
 
   it("should validate the complete single book before native placement", () => {
-    const book = nativeBook();
+    const book = buildNativeBook();
     expect(evaluate(`PhotographyBook.verify(${JSON.stringify(book)})`)).toEqual(book);
   });
 
@@ -115,7 +112,7 @@ describe("shipped InDesign book logic", () => {
     ["missing chapter owner", "book.chapters=[]"],
     ["invalid gear identity", "book.chapters[0].gear=[{camera:'missing',lenses:[]}]"],
   ])("should reject %s before changing a native document", (_label, mutation) => {
-    expect(() => evaluate(`var book=${JSON.stringify(nativeBook())};${mutation};PhotographyBook.verify(book)`)).toThrow("Invalid print book");
+    expect(() => evaluate(`var book=${JSON.stringify(buildNativeBook())};${mutation};PhotographyBook.verify(book)`)).toThrow("Invalid print book");
   });
 
   it("should retain the proven synopsis and jingle paragraph spacing", () => {
@@ -131,8 +128,79 @@ describe("shipped InDesign book logic", () => {
     ]);
   });
 
+  it.each([
+    {
+      text: "",
+      role: "synopsis",
+      expected: [
+        { text: "Synopsis", role: "synopsisTitle" },
+        { text: "", role: "synopsisBody" },
+        { text: "", role: "synopsisBody" },
+      ],
+    },
+    {
+      text: " Synopsis \n\nBody",
+      role: "synopsis",
+      expected: [
+        { text: " Synopsis ", role: "synopsisTitle" },
+        { text: "", role: "synopsisBody" },
+        { text: "", role: "synopsisBody" },
+        { text: "Body", role: "synopsisBody" },
+      ],
+    },
+    { text: "Title only", role: "chapter", expected: [{ text: "Title only", role: "title" }] },
+    {
+      text: "Title\n\n\nRhyming line\nRhyming line\n\nGear",
+      role: "chapter",
+      expected: [
+        { text: "Title", role: "title" },
+        { text: "", role: "body" },
+        { text: "", role: "body" },
+        { text: "", role: "body" },
+        { text: "", role: "body" },
+        { text: "Rhyming line", role: "body" },
+        { text: "Rhyming line", role: "body" },
+        { text: "", role: "body" },
+        { text: "", role: "body" },
+        { text: "Gear", role: "gear" },
+      ],
+    },
+  ])("should split $role text $text into printed paragraphs", ({ text, role, expected }) => {
+    expect(evaluate(`PhotographyBook.parts(${JSON.stringify(text)}, ${JSON.stringify(role)})`)).toEqual(expected);
+  });
+
+  it.each([
+    { firstDay: "2025-01-01", days: 365, expected: "2025" },
+    { firstDay: "2025-01-01", days: 364, expected: "January - December 2025" },
+    { firstDay: "2024-01-01", days: 731, expected: "January 2024 - December 2025" },
+    { firstDay: "2024-12-30", days: 5, expected: "December 2024 - January 2025" },
+    { firstDay: "2025-03-10", days: 30, expected: "March - April 2025" },
+  ])("should print the period of $days days from $firstDay as $expected", ({ firstDay, days, expected }) => {
+    const chapter = { ...buildNativeBook().chapters[0], firstDay, days };
+
+    const text = evaluate(`PhotographyBook.chapterText(${JSON.stringify(chapter)}, {cameras:[],lenses:[]})`);
+
+    expect(text).toEqual(`Țară\n\nȘ description\n\n${expected}`);
+  });
+
+  it("should reject a photo transform outside the supported zoom range", () => {
+    expect(() => evaluate("PhotographyCrop.bound({width:200,height:100},{width:100,height:50},{x:0,y:0,zoom:6,mirrored:false})")).toThrow(
+      "Invalid photo transform",
+    );
+  });
+
+  it("should publish the crop and gear owners on the ExtendScript global when globalThis is absent", () => {
+    const extendScriptGlobal: Record<string, unknown> = {};
+    const context = createContext({ $: { global: extendScriptGlobal } });
+    runInContext("delete globalThis.globalThis", context);
+
+    runScripts(context, ["crop.js", "gear.js"]);
+
+    expect(Object.keys(extendScriptGlobal)).toEqual(["PhotographyCrop", "PhotographyGear"]);
+  });
+
   it("should retain chapter body diacritics and separate its print date and authoritative selected gear", () => {
-    expect(evaluate(`PhotographyBook.chapterText(${JSON.stringify(nativeBook().chapters[0])}, {cameras:[],lenses:[]})`)).toEqual(
+    expect(evaluate(`PhotographyBook.chapterText(${JSON.stringify(buildNativeBook().chapters[0])}, {cameras:[],lenses:[]})`)).toEqual(
       "Țară\n\nȘ description\n\nJanuary 2025",
     );
     expect(evaluate('PhotographyBook.parts("Title\\n\\nBody\\n\\nJanuary 2025\\nCamera", "chapter")')).toEqual([
@@ -145,123 +213,20 @@ describe("shipped InDesign book logic", () => {
       { text: "Camera", role: "gear" },
     ]);
   });
-  function nativeBook() {
-    const frame = { xPt: 0, yPt: 0, widthPt: 100, heightPt: 100 };
-    const transform = { xPt: 12, yPt: -8, zoom: 1.5, mirrored: true };
-    return {
-      formatVersion: 1,
-      album: { id: "album", title: "Țară", year: 2025, synopsis: "Ș synopsis", authors: ["Cosmin", "Mara"] },
-      sources: [{ id: "photo", source: "/NAS/coast", filename: "same.jpg", hash: "hash", width: 4000, height: 3000, caption: "Ș caption" }],
-      interior: {
-        widthPt: 2381.102,
-        heightPt: 765.354,
-        pageCount: 6,
-        spreads: ["synopsis", "chapter_opening", "photos"].map((kind, index) => ({
-          id: `spread-${String(index)}`,
-          kind,
-          textFrame: kind === "photos" ? null : frame,
-          slots: kind === "photos" ? [{ id: "slot", frame, captionFrame: frame }] : [],
-          placements: kind === "photos" ? [{ slot: "slot", photo: "photo", transform, captionCorner: "bottom_left" }] : [],
-        })),
-      },
-      chapters: [
-        {
-          id: "chapter",
-          name: "Țară",
-          description: "Ș description",
-          opening: "spread-1",
-          firstDay: "2025-01-01",
-          days: 1,
-          countries: [{ code: "RO", name: "Romania", flag: "/flags/ro.png" }],
-          gear: [],
-        },
-      ],
-      cover: {
-        widthPt: 2520,
-        heightPt: 816,
-        spineStartPt: 1224,
-        spineWidthPt: 72,
-        spineOwner: "front",
-        frontSlot: "front",
-        backSlot: "back",
-        frontFrame: frame,
-        backFrame: frame,
-        placements: ["front", "back"].map((slot) => ({ slot, photo: "photo", transform })),
-      },
-      gear: { cameras: [], lenses: [] },
-      warnings: [],
-    };
-  }
-
-  it.each(["cover", "interior"])("should require an open %s template before asking for files", (part) => {
-    const alerts: string[] = [];
-    const context = createContext({
-      app: { documents: [] },
-      alert: (message: string) => alerts.push(message),
-    });
-    runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/import.jsxinc"), "utf8"), context);
-
-    runInContext(`PhotographyImport.main(${JSON.stringify(part)})`, context);
-
-    expect(alerts).toEqual([
-      `Import failed: Open the empty Saal ${part} template first.\nNo document content was imported.\nNothing has been saved.`,
-    ]);
-  });
-
-  it.each(["cancel", "invalid book", "incompatible template"])(
-    "should use and preserve the active document without asking for another template: %s",
-    (outcome) => {
-      const context = createContext({});
-      for (const file of ["crop.js", "gear.js", "book.jsxinc", "import.jsxinc"]) {
-        runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign", file), "utf8"), context);
-      }
-      const book = nativeBook();
-      const source = outcome === "invalid book" ? "{}" : JSON.stringify(book);
-      runInContext(
-        `var alerts=[], picked=[], closed=false, opened=false;
-        var MeasurementUnits={POINTS:"points"}, RulerOrigin={PAGE_ORIGIN:"page"}, FontStatus={INSTALLED:"installed"};
-        var doc={isValid:true,extractLabel:function(){return "";},close:function(){closed=true;},
-          viewPreferences:{horizontalMeasurementUnits:"picas",verticalMeasurementUnits:"mm",rulerOrigin:"spread"},
-          zeroPoint:[4,5],documentPreferences:{facingPages:false,pageWidth:1,pageHeight:1},pages:{length:1}};
-        var app={documents:[doc],activeDocument:doc,open:function(){opened=true;throw Error("Unexpected template open");},
-          fonts:{itemByName:function(){return {isValid:true,status:"installed"};}},scriptPreferences:{enableRedraw:true}};
-        function alert(message){alerts.push(message);}
-        function File(path){this.fsName=path;this.exists=true;}
-        File.openDialog=function(title){picked.push(title);return ${outcome === "cancel" ? "null" : `{open:function(){return true;},read:function(){return ${JSON.stringify(source)};},close:function(){}}`};};
-        function Folder(path){this.fsName=path;}
-        Folder.selectDialog=function(){return {fsName:"/local"};};`,
-        context,
-      );
-
-      runInContext('PhotographyImport.main("cover")', context);
-
-      expect(
-        runInContext(
-          "({picked:picked,closed:closed,opened:opened,view:doc.viewPreferences,zero:doc.zeroPoint,redraw:app.scriptPreferences.enableRedraw})",
-          context,
-        ),
-      ).toEqual({
-        picked: ["Select the complete album InDesign JSON"],
-        closed: false,
-        opened: false,
-        view: { horizontalMeasurementUnits: "picas", verticalMeasurementUnits: "mm", rulerOrigin: "spread" },
-        zero: [4, 5],
-        redraw: true,
-      });
-      if (outcome === "cancel") expect(runInContext("alerts", context)).toEqual([]);
-      else
-        expect(runInContext("alerts[0]", context)).toContain(
-          outcome === "invalid book" ? "Invalid print book" : "Cover template artwork dimensions do not match this saved book.",
-        );
-    },
-  );
 
   it("should consume the exported selected camera and lens identities through the shared presentation owner", () => {
-    const book = nativeBook();
+    const book = buildNativeBook();
     const expression = `var book=${JSON.stringify(book)};
       book.gear={cameras:[{id:"camera",name:"Sony α6000"}],lenses:[{id:"lens",name:"Sigma 30mm f/2.8 DN Art"}]};
       book.chapters[0].gear=[{cameraId:"camera",lensIds:["lens"]}];
       PhotographyBook.verify(book); PhotographyBook.chapterText(book.chapters[0],book.gear);`;
     expect(evaluate(expression)).toEqual("Țară\n\nȘ description\n\nJanuary 2025\nSony α6000 w/ Sigma 30mm f/2.8 DN Art");
   });
+
+  function evaluate(expression: string): unknown {
+    const context = createContext({});
+    runScripts(context, ["crop.js", "gear.js", "book.jsxinc"]);
+    const evaluation: unknown = runInContext(expression, context);
+    return evaluation;
+  }
 });

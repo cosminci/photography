@@ -3,7 +3,7 @@ package photography.adapters.sqlite.spread
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import org.typelevel.doobie.implicits.*
-import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.{ConnectionIO, Fragment}
 import photography.adapters.sqlite.SqliteCodecs.given
 import io.github.iltotore.iron.doobie.given
 import photography.domain.album.ChapterId
@@ -27,28 +27,31 @@ object SqliteSpreadRepository:
       val update          = sql"UPDATE spread SET template_id = ${spread.template.value} WHERE id = $id"
       val incompleteWrite = new IllegalStateException("Expected one persisted row")
       update.update.run.ensure(incompleteWrite)(_ === 1) >>
-        sql"DELETE FROM spread_photo_slot WHERE spread_id = $id".update.run >>
-        sql"DELETE FROM spread_text_slot WHERE spread_id = $id".update.run >>
+        removeRows(fr"spread_photo_slot WHERE spread_id = $id", component = "photo slots") >>
+        removeRows(fr"spread_text_slot WHERE spread_id = $id", component = "text slots") >>
         collectSlots(spread).traverse_(insertSlot(spread.id, _)) >>
         spread.placements.traverse_(insertPlacement(spread.id, _))
 
     override def replacePlacements(spread: SpreadId, placements: Vector[SpreadPlacement]): ConnectionIO[Unit] =
+      val existingPlacements = fr"""placement WHERE spread_photo_slot_id IN
+          (SELECT id FROM spread_photo_slot WHERE spread_id = ${spread.value})"""
       requireSpread(spread) >>
-        sql"""DELETE FROM placement WHERE spread_photo_slot_id IN
-          (SELECT id FROM spread_photo_slot WHERE spread_id = ${spread.value})""".update.run >>
+        removeRows(existingPlacements, component = "placements") >>
         placements.traverse_(insertPlacement(spread, _))
 
     override def replaceBleed(spread: SpreadId, edges: Map[PhotoSpreadSlotId, Set[SpreadEdge]]): ConnectionIO[Unit] =
-      val slots = sql"SELECT id FROM spread_photo_slot WHERE spread_id = ${spread.value}".query[UUID].to[Set]
+      val spreadSlots   = fr"SELECT id FROM spread_photo_slot WHERE spread_id = ${spread.value}"
+      val slots         = spreadSlots.query[UUID].to[Set]
+      val existingEdges = fr"spread_photo_slot_bleed WHERE slot_id IN (" ++ spreadSlots ++ fr")"
       requireSpread(spread) >>
         slots.ensure(new IllegalArgumentException("Bleed must describe exactly this spread's photo slots"))(_ === edges.keySet.map(_.value)) >>
-        sql"""DELETE FROM spread_photo_slot_bleed WHERE slot_id IN
-          (SELECT id FROM spread_photo_slot WHERE spread_id = ${spread.value})""".update.run >>
+        removeRows(existingEdges, component = "bleed edges") >>
         edges.toList.traverse_ { case (slot, directions) => insertEdges(slot, directions) }
 
     override def reorder(chapter: ChapterId, order: NonEmptyList[SpreadId]): ConnectionIO[Unit] =
-      val supplied = order.toList.map(_.value)
-      val shift    = sql"UPDATE spread SET position = position + 1000000 WHERE chapter_id = ${chapter.value} AND kind = 'photos_only'"
+      val temporaryPositionOffset = 1000000
+      val supplied                = order.toList.map(_.value)
+      val shift = sql"UPDATE spread SET position = position + $temporaryPositionOffset WHERE chapter_id = ${chapter.value} AND kind = 'photos_only'"
       sql"SELECT id FROM spread WHERE chapter_id = ${chapter.value}".query[UUID].to[List].flatMap: stored =>
         validateOrder(stored = stored, supplied = supplied).liftTo[ConnectionIO] >> shift.update.run >>
           supplied.zipWithIndex.traverse_ { case (id, position) => assignPosition(id, position = position) }
@@ -87,9 +90,22 @@ object SqliteSpreadRepository:
       slot match
         case SpreadSlot.Photo(id, box, bleed) =>
           val photo = sql"INSERT INTO spread_photo_slot (id, spread_id, x, y, width, height) VALUES (${id.value}, ${spread.value}, $box)"
-          photo.update.run >> insertEdges(id, bleed)
+          requireInserted(photo.update.run, "photo slot") >> insertEdges(id, bleed)
         case SpreadSlot.Text(id, box) =>
-          sql"INSERT INTO spread_text_slot (id, spread_id, x, y, width, height) VALUES (${id.value}, ${spread.value}, $box)".update.run.void
+          val text = sql"INSERT INTO spread_text_slot (id, spread_id, x, y, width, height) VALUES (${id.value}, ${spread.value}, $box)"
+          requireInserted(text.update.run, "text slot")
 
     private def insertEdges(slot: PhotoSpreadSlotId, edges: Set[SpreadEdge]) =
-      edges.toList.traverse_(edge => sql"INSERT INTO spread_photo_slot_bleed (slot_id, edge) VALUES (${slot.value}, $edge)".update.run.void)
+      edges.toList.traverse_ { edge =>
+        val insert = sql"INSERT INTO spread_photo_slot_bleed (slot_id, edge) VALUES (${slot.value}, $edge)"
+        requireInserted(insert.update.run, "bleed edge")
+      }
+
+    private def requireInserted(rowCount: ConnectionIO[Int], component: String): ConnectionIO[Unit] =
+      rowCount.ensure(new IllegalStateException(s"Expected one inserted $component"))(_ === 1).void
+
+    private def removeRows(rows: Fragment, component: String): ConnectionIO[Unit] =
+      val count  = (fr"SELECT count(*) FROM" ++ rows).query[Long].unique
+      val delete = (fr"DELETE FROM" ++ rows).update.run
+      count.flatMap: expected =>
+        delete.ensure(new IllegalStateException(s"Expected to remove $expected $component"))(_.toLong === expected).void

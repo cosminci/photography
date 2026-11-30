@@ -9,6 +9,8 @@ import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.sqlite.{SQLiteErrorCode, SQLiteException}
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.SqliteTransaction
+import photography.adapters.sqlite.SqliteTransaction.CommitFailure
 import photography.domain.gear.*
 import photography.ports.gear.GearRepository
 import photography.ports.gear.GearRepository.*
@@ -16,10 +18,24 @@ import photography.ports.gear.GearRepository.*
 import java.util.UUID
 
 object SqliteGearRepository:
-  def make[F[_]: Async: Logger](transactor: Transactor[F]): GearRepository[F] =
-    new LiveSqliteGearRepository(transactor)
+  trait TransactionalCatalogRead:
+    def catalogRead: CatalogRead[ConnectionIO]
 
-  final private class LiveSqliteGearRepository[F[_]: Async: Logger](transactor: Transactor[F]) extends GearRepository[F]:
+  def make[F[_]: Async: Logger](transactor: Transactor[F]): GearRepository[F] & TransactionalCatalogRead =
+    new LiveSqliteGearRepository(SqliteTransaction.make(transactor))
+
+  final private class LiveSqliteGearRepository[F[_]: Async: Logger](transaction: SqliteTransaction[F])
+      extends GearRepository[F] with TransactionalCatalogRead:
+    final private case class CameraRow(
+        id: UUID,
+        code: String,
+        friendlyName: String,
+        kind: String,
+        maybeMount: Option[String],
+        maybeSensorFormat: Option[String]
+    )
+    final private case class LensRow(id: UUID, code: String, friendlyName: String, mount: String, coverage: String)
+
     override def createCamera(camera: Camera): F[CameraCreateResult] =
       val (kind, maybeMount, maybeSensor) = encodeKind(camera.kind)
       val insert                          = sql"""INSERT INTO camera (id, code, friendly_name, kind, mount, sensor_format)
@@ -82,18 +98,23 @@ object SqliteGearRepository:
         case WriteResult.Uncertain       => LensDeleteResult.Uncertain
         case _                           => LensDeleteResult.Failed
 
+    override val catalogRead: CatalogRead[ConnectionIO] = new CatalogRead[ConnectionIO]:
+      override def readCatalog: ConnectionIO[CatalogReadResult] = loadCatalog
+
     override def readCatalog: F[CatalogReadResult] =
+      transaction.resolve(loadCatalog).handleErrorWith: error =>
+        Logger[F].error(error)("SQLite gear catalog read failed").as(CatalogReadResult.Failed)
+
+    private def loadCatalog =
       val readCameras = sql"SELECT id, code, friendly_name, kind, mount, sensor_format FROM camera ORDER BY rowid"
-        .query[(UUID, String, String, String, Option[String], Option[String])].to[Vector]
+        .query[CameraRow].to[Vector]
       val readLenses =
-        sql"SELECT id, code, friendly_name, mount, coverage FROM lens ORDER BY rowid".query[(UUID, String, String, String, String)].to[Vector]
-      val query =
-        for
-          cameras <- readCameras
-          lenses  <- readLenses
-          catalog <- (cameras.traverse(decodeCamera), lenses.traverse(decodeLens)).mapN(GearCatalog.apply).liftTo[ConnectionIO]
-        yield CatalogReadResult.Found(catalog): CatalogReadResult
-      query.transact(transactor).handleErrorWith(error => Logger[F].error(error)("SQLite gear catalog read failed").as(CatalogReadResult.Failed))
+        sql"SELECT id, code, friendly_name, mount, coverage FROM lens ORDER BY rowid".query[LensRow].to[Vector]
+      for
+        cameras <- readCameras
+        lenses  <- readLenses
+        catalog <- (cameras.traverse(decodeCamera), lenses.traverse(decodeLens)).mapN(GearCatalog.apply).liftTo[ConnectionIO]
+      yield CatalogReadResult.Found(catalog): CatalogReadResult
 
     private def requireApplied(statement: Fragment) =
       statement.update.run.ensure(new IllegalStateException("Expected one applied gear catalog row"))(_ === 1).void
@@ -103,39 +124,40 @@ object SqliteGearRepository:
         case false => false.pure[ConnectionIO]
         case true  => requireApplied(statement).as(true)
 
-    private def executeWrite[A](query: ConnectionIO[A]) =
-      val commit = transactor.strategy.after.handleErrorWith(error => new UncertainCommit(error).raiseError[ConnectionIO, Unit])
-      query.transact(Transactor.after.set(transactor, commit)).attempt.flatMap:
-        case Right(value) => WriteResult.Applied(value).pure[F]
-        case Left(error)  =>
-          val failure = error match
-            case _: UncertainCommit => WriteResult.Uncertain
-            case sqlite: SQLiteException
-                if sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_UNIQUE.code ||
-                  sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_PRIMARYKEY.code => WriteResult.Conflict
-            case sqlite: SQLiteException if sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY.code => WriteResult.Used
-            case _                                                                                                          => WriteResult.Failed
-          Logger[F].error(error)(s"SQLite gear catalog write failed: $failure").as(failure)
+    private def executeWrite[A](query: ConnectionIO[A]): F[WriteResult[A]] =
+      transaction.commit(query).flatMap:
+        case Right(value)                               => WriteResult.Applied(value).pure[F]
+        case Left(CommitFailure.Acknowledgement(cause)) => reportWriteFailure(WriteResult.Uncertain, cause)
+        case Left(CommitFailure.Start(cause))           => reportWriteFailure(classifyRejection(cause), cause)
+        case Left(CommitFailure.Other(cause))           => reportWriteFailure(classifyRejection(cause), cause)
 
-    private def decodeCamera(row: (UUID, String, String, String, Option[String], Option[String])) =
-      val (id, code, name, kind, maybeMount, maybeSensor) = row
-      val cameraDecodeResult                              =
+    private def classifyRejection(cause: Throwable) = cause match
+      case sqlite: SQLiteException
+          if sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_UNIQUE.code ||
+            sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_PRIMARYKEY.code => WriteResult.Conflict
+      case sqlite: SQLiteException if sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY.code => WriteResult.Used
+      case _                                                                                                          => WriteResult.Failed
+
+    private def reportWriteFailure[A](failure: WriteResult[A], cause: Throwable): F[WriteResult[A]] =
+      Logger[F].error(cause)(s"SQLite gear catalog write failed: $failure").as(failure)
+
+    private def decodeCamera(row: CameraRow) =
+      val cameraDecodeResult =
         for
-          validCode <- code.refineEither[Not[Empty]]
-          validName <- name.refineEither[Not[Empty]]
-          validKind <- decodeKind(kind = kind, maybeMount = maybeMount, maybeSensor = maybeSensor)
-        yield Camera(CameraId(id), validCode, validName, validKind)
+          validCode <- row.code.refineEither[Not[Empty]]
+          validName <- row.friendlyName.refineEither[Not[Empty]]
+          validKind <- decodeKind(kind = row.kind, maybeMount = row.maybeMount, maybeSensor = row.maybeSensorFormat)
+        yield Camera(CameraId(row.id), validCode, validName, validKind)
       cameraDecodeResult.leftMap(new IllegalArgumentException(_))
 
-    private def decodeLens(row: (UUID, String, String, String, String)) =
-      val (id, code, name, mount, coverage) = row
-      val lensDecodeResult                  =
+    private def decodeLens(row: LensRow) =
+      val lensDecodeResult =
         for
-          validCode     <- code.refineEither[Not[Empty]]
-          validName     <- name.refineEither[Not[Empty]]
-          validMount    <- decodeMount(value = mount)
-          validCoverage <- decodeFormat(value = coverage)
-        yield Lens(LensId(id), validCode, validName, validMount, validCoverage)
+          validCode     <- row.code.refineEither[Not[Empty]]
+          validName     <- row.friendlyName.refineEither[Not[Empty]]
+          validMount    <- decodeMount(value = row.mount)
+          validCoverage <- decodeFormat(value = row.coverage)
+        yield Lens(LensId(row.id), validCode, validName, validMount, validCoverage)
       lensDecodeResult.leftMap(new IllegalArgumentException(_))
 
     private def decodeKind(kind: String, maybeMount: Option[String], maybeSensor: Option[String]) =
@@ -166,8 +188,6 @@ object SqliteGearRepository:
     private def encodeFormat(value: SensorFormat) = value match
       case SensorFormat.ApsC      => "aps_c"
       case SensorFormat.FullFrame => "full_frame"
-
-    final private class UncertainCommit(cause: Throwable) extends RuntimeException(cause)
 
     private enum WriteResult[+A]:
       case Applied(value: A)

@@ -9,13 +9,13 @@ export function CountryPicker(props: {
 }) {
   const id = createUniqueId();
   const [query, setQuery] = createSignal("");
-  const [open, setOpen] = createSignal(false);
+  const [isOpen, setOpen] = createSignal(false);
   const [active, setActive] = createSignal(0);
   const matches = createMemo(() => searchCountries(props.countries, query()));
   const selectedCountries = createMemo(() => props.countries.filter((country) => props.selected.includes(country.id)));
-  const activeOption = createMemo(() => (open() ? matches()[active()] : undefined));
+  const activeOption = createMemo(() => (isOpen() ? matches()[active()] : undefined));
   let container: HTMLDivElement;
-  let search: HTMLInputElement;
+  let searchInput: HTMLInputElement;
 
   function toggle(country: Country) {
     props.onChange(
@@ -23,21 +23,21 @@ export function CountryPicker(props: {
     );
   }
 
-  function handleKey(event: KeyboardEvent) {
-    if (event.key === "Escape" && open()) {
+  function closeOnEscape(event: KeyboardEvent) {
+    if (event.key === "Escape" && isOpen()) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      const nextActive = open() && matches().length > 0 ? (active() + step + matches().length) % matches().length : 0;
+      const nextActive = isOpen() && matches().length > 0 ? (active() + step + matches().length) % matches().length : 0;
       setActive(nextActive);
       setOpen(true);
       queueMicrotask(() => {
         document.getElementById(`${id}-${String(nextActive)}`)?.scrollIntoView({ block: "nearest" });
       });
-    } else if (event.key === "Enter" && open()) {
+    } else if (event.key === "Enter" && isOpen()) {
       event.preventDefault();
       const country = activeOption();
       if (country !== undefined) toggle(country);
@@ -63,7 +63,7 @@ export function CountryPicker(props: {
               aria-label={`Remove ${country.name}`}
               onClick={() => {
                 toggle(country);
-                search.focus();
+                searchInput.focus();
               }}
             >
               {country.name} <span aria-hidden="true">×</span>
@@ -73,14 +73,14 @@ export function CountryPicker(props: {
       </div>
       <input
         ref={(element) => {
-          search = element;
+          searchInput = element;
         }}
         id={`${id}-search`}
         role="combobox"
         aria-label="Search countries"
         autocomplete="off"
         aria-autocomplete="list"
-        aria-expanded={open()}
+        aria-expanded={isOpen()}
         aria-controls={`${id}-options`}
         aria-activedescendant={activeOption() === undefined ? undefined : `${id}-${String(active())}`}
         disabled={props.disabled}
@@ -98,9 +98,9 @@ export function CountryPicker(props: {
           setActive(0);
           setOpen(true);
         }}
-        onKeyDown={handleKey}
+        onKeyDown={closeOnEscape}
       />
-      <Show when={open()}>
+      <Show when={isOpen()}>
         <div class="country-popup">
           <div id={`${id}-options`} role="listbox" aria-label="Countries" aria-multiselectable="true" class="country-options">
             <For each={matches()}>

@@ -1,9 +1,8 @@
 package photography.usecases.album
 
-import cats.effect.Async
+import cats.data.NonEmptyList
+import cats.MonadThrow
 import cats.syntax.all.*
-import com.networknt.schema.{ExecutionConfig, InputFormat, SchemaLocation, SchemaRegistry, SpecificationVersion}
-import io.circe.{Encoder, Json}
 import org.typelevel.log4cats.Logger
 import photography.domain.album.*
 import photography.domain.layout.*
@@ -13,51 +12,49 @@ import photography.usecases.cover.CoverManager
 import photography.ports.gear.GearRepository
 import photography.ports.photo.PhotoRepository
 import photography.ports.album.{AlbumRepository, AlbumCompositionRepository}
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Located, SpreadResult}
+import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Located, Member, SpreadResult}
 import photography.ports.chapter.ChapterRepository
 import photography.syntax.EitherSyntax.*
-import scala.jdk.CollectionConverters.*
 
 trait BookExport[F[_]]:
   def exportBook(album: AlbumId): F[BookExport.Result]
 
 object BookExport:
-  def make[F[_]: Async: Logger, Db[_]](
-      albums: AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F],
+  private val pointsPerInch  = 72.0
+  private val recommendedDpi = 300
+
+  private enum AcquisitionFailure:
+    case AlbumNotFound
+    case InvalidSnapshot(reason: String)
+
+  import AcquisitionFailure.*
+
+  private def rejectSnapshot[A](reason: String): Either[AcquisitionFailure, A] = (InvalidSnapshot(reason): AcquisitionFailure).asLeft[A]
+
+  def make[F[_]: MonadThrow: Logger, Db[_]: MonadThrow](
+      albums: AlbumRepository.MetadataRead[Db] & AlbumRepository.ChapterRead[Db],
       composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipRead[Db],
       chapters: ChapterRepository[Db],
-      covers: CoverManager[F],
+      covers: CoverManager.CompositionRead[Db],
       photos: PhotoRepository[Db],
-      gear: GearRepository[F]
-  )(using Transaction[Db, F]): F[BookExport[F]] = Async[F].blocking(new LiveBookExport(albums, composition, chapters, covers, photos, gear))
+      gear: GearRepository.CatalogRead[Db],
+      serialization: Serialization[F]
+  )(using transaction: Transaction[Db, F]): BookExport[F] =
+    val snapshot = new LiveSavedBookRead(albums, composition, chapters, covers, photos, gear)
+    new LiveBookExport(id => transaction.run(snapshot.readBook(id).value), serialization)
 
-  final private class LiveBookExport[F[_]: Async: Logger, Db[_]](
-      albums: AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F],
+  final private class LiveSavedBookRead[Db[_]: MonadThrow](
+      albums: AlbumRepository.MetadataRead[Db] & AlbumRepository.ChapterRead[Db],
       composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipRead[Db],
       chapters: ChapterRepository[Db],
-      covers: CoverManager[F],
+      covers: CoverManager.CompositionRead[Db],
       photos: PhotoRepository[Db],
-      gear: GearRepository[F]
-  )(using Transaction[Db, F]) extends BookExport[F]:
-    private val schema =
-      val registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
-      val loaded   = registry.getSchema(SchemaLocation.of("classpath:indesign-book.schema.json"))
-      loaded.initializeValidators()
-      loaded
-    private val validationConfig = ExecutionConfig.builder().formatAssertionsEnabled(true).build()
-
-    override def exportBook(album: AlbumId): F[Result] =
-      readBook(album).value.flatMap {
-        case Left(Result.Failed) =>
-          Logger[F].error(s"Saved book acquisition failed for ${album.value}").as(Result.Failed)
-        case Left(result) => result.pure[F]
-        case Right(book)  => validate(book)
-      }.handleErrorWith(error => Logger[F].error(error)(s"Book export failed for ${album.value}").as(Result.Failed))
-
-    private def readBook(id: AlbumId) =
+      gear: GearRepository.CatalogRead[Db]
+  ):
+    def readBook(id: AlbumId) =
       for
         metadata  <- readMetadata(id).eitherT
-        album     <- assembleAlbum(metadata).map(_.asRight[Result]).eitherT
+        album     <- assembleAlbum(metadata)
         cover     <- readCover(id).eitherT
         inventory <- album.chapters.traverse(chapter => readPhotos(chapter.id).eitherT)
         catalog   <- readCatalog.eitherT
@@ -66,92 +63,102 @@ object BookExport:
         SavedBook(album, cover, inventory.flatten.filter(photo => references.contains(photo.id)), catalog)
 
     private def readMetadata(id: AlbumId) =
-      albums.metadata(id).map:
-        case AlbumRepository.MetadataResult.Found(saved) => saved.asRight[Result]
-        case AlbumRepository.MetadataResult.NotFound     => Result.NotFound.asLeft[AlbumRepository.Metadata]
-        case _: AlbumRepository.MetadataResult.Failed    => Result.Failed.asLeft[AlbumRepository.Metadata]
+      albums.readMetadata(id).map:
+        case AlbumRepository.MetadataResult.Found(saved)   => saved.asRight[AcquisitionFailure]
+        case AlbumRepository.MetadataResult.NotFound       => (AlbumNotFound: AcquisitionFailure).asLeft[AlbumRepository.Metadata]
+        case AlbumRepository.MetadataResult.Failed(reason) => rejectSnapshot[AlbumRepository.Metadata](s"Album metadata unavailable: $reason")
 
     private def readCover(id: AlbumId) =
       covers.read(id).map:
-        case CoverManager.ReadResult.Found(value)                                   => value.asRight[Result]
-        case CoverManager.ReadResult.CoverNotFound | CoverManager.ReadResult.Failed => Result.Failed.asLeft[CoverManager.Composition]
+        case CoverManager.ReadResult.Found(value)  => value.asRight[AcquisitionFailure]
+        case CoverManager.ReadResult.CoverNotFound => rejectSnapshot[CoverManager.Composition]("Missing saved cover")
+        case CoverManager.ReadResult.Failed        => rejectSnapshot[CoverManager.Composition]("Saved cover unavailable")
 
     private def readPhotos(chapter: ChapterId) =
-      Transaction[Db, F].run(photos.listChapter(chapter)).map:
-        case PhotoRepository.ListResult.Listed(values) => values.asRight[Result]
-        case PhotoRepository.ListResult.Failed         => Result.Failed.asLeft[Vector[Photo]]
+      photos.listChapter(chapter).map:
+        case PhotoRepository.ListResult.Listed(values) => values.asRight[AcquisitionFailure]
+        case PhotoRepository.ListResult.Failed         => rejectSnapshot[Vector[Photo]]("Chapter photos unavailable")
 
     private def readCatalog =
       gear.readCatalog.map:
-        case GearRepository.CatalogReadResult.Found(value) => value.asRight[Result]
-        case GearRepository.CatalogReadResult.Failed       => Result.Failed.asLeft[GearCatalog]
+        case GearRepository.CatalogReadResult.Found(value) => value.asRight[AcquisitionFailure]
+        case GearRepository.CatalogReadResult.Failed       => rejectSnapshot[GearCatalog]("Gear catalog unavailable")
 
     private def assembleAlbum(metadata: AlbumRepository.Metadata) =
       for
-        saved   <- readChapters(metadata.id)
-        members <- readComposition(metadata.id)
-        opening <- findAlbumOpening(members).liftTo[F]
-        loaded  <- saved.traverse(chapter => assembleChapter(metadata.id, chapter, members))
+        saved              <- readChapters(metadata.id).eitherT
+        (members, opening) <- readComposition(metadata.id).subflatMap(members => findAlbumOpening(members).tupleLeft(members))
+        loaded             <- saved.traverse(chapter => assembleChapter(metadata.id, chapter, members).eitherT)
       yield Album(metadata.id, metadata.year, metadata.title, metadata.synopsis, metadata.authors, metadata.createdAt, opening, loaded)
 
     private def readChapters(album: AlbumId) =
-      albums.chapters(album).flatMap:
-        case AlbumRepository.ChaptersResult.Found(values) => values.pure[F]
-        case _                                            => unavailable[Vector[AlbumRepository.ChapterMetadata]]("Album chapters unavailable")
+      albums.readChapters(album).map:
+        case AlbumRepository.ChaptersResult.Found(values) => values.asRight[AcquisitionFailure]
+        case AlbumRepository.ChaptersResult.AlbumNotFound =>
+          rejectSnapshot[Vector[AlbumRepository.ChapterMetadata]]("Missing album during chapter acquisition")
+        case AlbumRepository.ChaptersResult.Failed(reason) =>
+          rejectSnapshot[Vector[AlbumRepository.ChapterMetadata]](s"Album chapters unavailable: $reason")
 
     private def readComposition(album: AlbumId) =
-      Transaction[Db, F].run(composition.composition(album)).flatMap:
-        case CompositionResult.Found(values) => values.toList.traverse(member => readSpread(album, member.id))
-        case _                               => unavailable[List[Located]]("Album composition unavailable")
+      composition.readComposition(album).map {
+        case CompositionResult.Found(values)  => values.asRight[AcquisitionFailure]
+        case CompositionResult.AlbumNotFound  => rejectSnapshot[NonEmptyList[Member]]("Missing album during composition acquisition")
+        case CompositionResult.Failed(reason) => rejectSnapshot[NonEmptyList[Member]](s"Album composition unavailable: $reason")
+      }.eitherT.flatMap(values => values.toList.traverse(member => readSpread(album, member.id).eitherT))
 
     private def readSpread(album: AlbumId, spread: SpreadId) =
-      Transaction[Db, F].run(composition.findSpread(album, spread)).flatMap:
-        case SpreadResult.Found(value) => value.pure[F]
-        case SpreadResult.NotFound     => unavailable[Located]("Missing saved spread")
+      composition.findSpread(album, spread).map:
+        case SpreadResult.Found(value) => value.asRight[AcquisitionFailure]
+        case SpreadResult.NotFound     => rejectSnapshot[Located](s"Missing saved spread ${spread.value}")
 
     private def findAlbumOpening(members: List[Located]) = members match
       case Located.AlbumOpening(value) :: rest if !rest.exists {
-            case _: Located.AlbumOpening => true
-            case _                       => false
-          } => value.asRight[Throwable]
-      case _ => new IllegalStateException("Album must begin with its only opening").asLeft[Spread.AlbumStart]
+            case _: Located.AlbumOpening                      => true
+            case _: Located.ChapterOpening | _: Located.Photo => false
+          } => value.asRight[AcquisitionFailure]
+      case _ => rejectSnapshot[Spread.AlbumStart]("Album must begin with its only opening")
 
     private def assembleChapter(album: AlbumId, metadata: AlbumRepository.ChapterMetadata, members: List[Located]) =
       val owned = members.collect:
         case Located.ChapterOpening(owner, value) if owner.value === metadata.id.value => value
         case Located.Photo(owner, value) if owner.value === metadata.id.value          => value
-      for
-        (opening, photos) <- findChapterSpreads(owned).liftTo[F]
-        gear              <- readChapterGear(album, metadata.id)
-      yield Chapter(metadata.id, metadata.destination, metadata.period, metadata.description, gear, metadata.sourceFolder, opening, photos)
+      findChapterSpreads(owned) match
+        case Left(failure)            => failure.asLeft[Chapter].pure[Db]
+        case Right((opening, photos)) =>
+          def buildChapter(gear: GearSelection) =
+            Chapter(metadata.id, metadata.destination, metadata.period, metadata.description, gear, metadata.sourceFolder, opening, photos)
+          readChapterGear(album, metadata.id).map(_.map(buildChapter))
 
     private def findChapterSpreads(members: List[Spread]) = members match
       case (opening: Spread.ChapterStart) :: rest =>
         val photos = rest.collect { case photo: Spread.PhotosOnly => photo }.toVector
-        Either.cond(photos.size === rest.size, (opening, photos), new IllegalStateException("Invalid chapter composition"))
-      case _ => new IllegalStateException("Chapter must begin with its opening").asLeft[(Spread.ChapterStart, Vector[Spread.PhotosOnly])]
+        Either.cond(photos.size === rest.size, (opening, photos), InvalidSnapshot("Invalid chapter composition"): AcquisitionFailure)
+      case _ => rejectSnapshot[(Spread.ChapterStart, Vector[Spread.PhotosOnly])]("Chapter must begin with its opening")
 
     private def readChapterGear(album: AlbumId, chapter: ChapterId) =
-      Transaction[Db, F].run(chapters.readGear(album, chapter)).flatMap:
-        case ChapterRepository.GearReadResult.Found(value) => value.pure[F]
-        case _                                             => unavailable[GearSelection]("Chapter gear unavailable")
+      chapters.readGear(album, chapter).map:
+        case ChapterRepository.GearReadResult.Found(value) => value.asRight[AcquisitionFailure]
+        case ChapterRepository.GearReadResult.NotFound     => rejectSnapshot[GearSelection]("Missing saved chapter gear")
+        case ChapterRepository.GearReadResult.Failed       => rejectSnapshot[GearSelection]("Saved chapter gear unavailable")
 
-    private def unavailable[A](message: String): F[A] =
-      new IllegalStateException(message).raiseError[F, A]
+  final private class LiveBookExport[F[_]: MonadThrow: Logger](
+      readSnapshot: AlbumId => F[Either[AcquisitionFailure, SavedBook]],
+      serialization: Serialization[F]
+  ) extends BookExport[F]:
+    override def exportBook(album: AlbumId): F[Result] =
+      readSnapshot(album).flatMap {
+        case Left(AlbumNotFound)           => Result.NotFound.pure[F]
+        case Left(InvalidSnapshot(reason)) =>
+          Logger[F].error(s"Saved book acquisition failed for ${album.value}: $reason").as(Result.Failed)
+        case Right(book) => validate(book)
+      }.handleErrorWith(error => Logger[F].error(error)(s"Book export failed for ${album.value}").as(Result.Failed))
 
     private def validate(book: SavedBook) =
       val readinessResult = (checkInterior(book), checkCover(book)).mapN(checkContent(book) ++ _ ++ _)
-      val encodeResult    = readinessResult.flatMap(issues => BookExportJson.encode(book, warnings = issues).tupleLeft(issues))
-      encodeResult.leftMap(new IllegalStateException(_)).liftTo[F].flatMap: (issues, json) =>
-        if issues.exists(_.severity === Severity.Blocking) then Result.Blocked(issues).pure[F]
-        else validateArtifact(json, book.album.year)
-
-    private def validateArtifact(json: Json, year: Int) =
-      Async[F].blocking:
-        val errors = schema.validate(json.noSpaces, InputFormat.JSON, context => context.setExecutionConfig(validationConfig)).asScala.toList
-        errors.toNel.toLeft(json).leftMap: errors =>
-          new IllegalStateException(s"Book export schema validation failed: ${errors.toList.mkString("; ")}")
-      .flatMap(_.liftTo[F]).map(json => Result.Ready(json, filename = s"album-$year-indesign.json"))
+      readinessResult.leftMap(new IllegalStateException(_)).liftTo[F].flatMap: issues =>
+        serialization.encode(book, issues).flatMap: artifact =>
+          if issues.exists(_.severity === Severity.Blocking) then Result.Blocked(issues).pure[F]
+          else serialization.validate(artifact).as(Result.Ready(artifact, filename = s"album-${book.album.year}-indesign.json"))
 
     private def checkContent(book: SavedBook) =
       val synopsis = Option.when(book.album.synopsis.isBlank)(
@@ -175,11 +182,11 @@ object BookExport:
             case None            => Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed.")).asRight[String]
             case Some(placement) =>
               for
-                box   <- slot.visibleBox
+                box   <- slot.computeVisibleBox.leftMap(_.description)
                 photo <- book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable")
               yield
                 val frame = InteriorDimensions.photoFrame(box, slot.bleed)
-                resolutionWarning(photo, placement.transform, frame.width, frame.height, target, location)
+                checkResolution(photo, placement.transform, frame.width, frame.height, target, location)
         }
       }
 
@@ -196,20 +203,24 @@ object BookExport:
           case None            => Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed.")).asRight[String]
           case Some(placement) =>
             book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable").map { photo =>
-              resolutionWarning(photo, placement.transform, frame.width, frame.height, target, location)
+              checkResolution(photo, placement.transform, frame.width, frame.height, target, location)
             }
       }
 
-    private def resolutionWarning(photo: Photo, transform: PhotoTransform, width: Double, height: Double, target: Target, location: String) =
+    private def checkResolution(photo: Photo, transform: PhotoTransform, width: Double, height: Double, target: Target, location: String) =
       val scale   = math.max(width / photo.metadata.dimensions.width, height / photo.metadata.dimensions.height) * transform.zoom
-      val dpi     = 72.0 / scale
-      val message = s"$location: ${photo.original.filename} is ${math.floor(dpi).toLong} DPI (recommended 300 DPI)."
-      Option.when(dpi < 300.0)(Issue(Code.LowResolution, Severity.Warning, target, message)).toList.toVector
+      val dpi     = pointsPerInch / scale
+      val message = s"$location: ${photo.original.filename} is ${math.floor(dpi).toLong} DPI (recommended $recommendedDpi DPI)."
+      Option.when(dpi < recommendedDpi)(Issue(Code.LowResolution, Severity.Warning, target, message)).toList.toVector
 
-  final private[album] case class SavedBook(album: Album, cover: CoverManager.Composition, photos: Vector[Photo], gear: GearCatalog)
+  final case class SavedBook(album: Album, cover: CoverManager.Composition, photos: Vector[Photo], gear: GearCatalog)
+
+  trait Serialization[F[_]]:
+    def encode(book: SavedBook, issues: Vector[Issue]): F[String]
+    def validate(artifact: String): F[Unit]
 
   enum Result:
-    case Ready(json: Json, filename: String)
+    case Ready(artifact: String, filename: String)
     case Blocked(issues: Vector[Issue])
     case NotFound, Failed
 
@@ -231,6 +242,3 @@ object BookExport:
     case LowResolution
 
   final case class Issue(code: Code, severity: Severity, target: Target, message: String)
-
-  object Issue:
-    given Encoder[Issue] = Encoder.instance(BookExportJson.encodeIssue)

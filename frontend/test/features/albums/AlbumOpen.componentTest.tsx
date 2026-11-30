@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { render, screen } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { createSignal, type ComponentProps } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { AlbumOpen } from "../../../src/features/albums/open/AlbumOpen";
@@ -18,30 +19,44 @@ describe("AlbumOpen", () => {
   const album: Album = { id: "album", year: 2026, title: "Journey", createdAt: "2026-10-24T12:00:00Z", synopsis: "", authors: [] };
   const workspace: Workspace = { year: 2026, chapters: [], countries: [], photoRoot: "/photos", spreads: [], photoInventories: {} };
 
-  it("should show initial loading without partial metadata, then forward the loaded workspace and callbacks", () => {
-    const [loaded, setLoaded] = createSignal<Workspace>();
-    const live = buildLive({ workspace: loaded, album: () => album });
-    vi.mocked(createLiveWorkspace).mockReturnValue(live);
-    const ready = vi.fn();
-    const client = buildAlbumClient();
-    const events = { subscribe: vi.fn() };
-    render(() => <AlbumOpen id={album.id} client={client} events={events} session={editingSession} historyLimit={1} onReady={ready} />);
-    expect(screen.getByRole("status", { name: "Loading album" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: album.title })).not.toBeInTheDocument();
+  it("should show initial loading without partial metadata", () => {
+    renderLoading();
+
+    const heading = screen.queryByRole("heading", { name: album.title });
+
+    expect({ loading: screen.getByRole("status", { name: "Loading album" }), heading }).toEqual({
+      loading: expect.any(HTMLElement) as unknown,
+      heading: null,
+    });
+  });
+
+  it("should replace loading with the loaded workspace", () => {
+    const { setLoaded } = renderLoading();
 
     setLoaded(workspace);
 
-    expect(screen.getByRole("heading", { name: album.title })).toBeVisible();
-    expect(screen.queryByRole("status", { name: "Loading album" })).not.toBeInTheDocument();
+    expect({ heading: screen.getByRole("heading", { name: album.title }), loading: screen.queryByRole("status", { name: "Loading album" }) }).toEqual(
+      {
+        heading: expect.any(HTMLElement) as unknown,
+        loading: null,
+      },
+    );
+  });
+
+  it("should forward the loaded workspace and callbacks", () => {
+    const { setLoaded, live, onReady, client } = renderLoading();
+
+    setLoaded(workspace);
+
     expect(vi.mocked(AlbumWorkspace).mock.lastCall?.[0]).toEqual({
       album,
       workspace,
       client,
       session: editingSession,
       historyLimit: 1,
-      onReady: ready,
+      onReady: onReady,
       onRefresh: live.reload,
-      onSaved: live.saved,
+      onSaved: live.applyChapterSave,
       workspaceError: undefined,
       workspaceLoading: true,
       photoErrors: {},
@@ -51,46 +66,78 @@ describe("AlbumOpen", () => {
       onInventoryRetry: live.retryChapter,
       onAlbumSaved: live.publishAlbum,
     });
+  });
+
+  it("should acquire the addressed album through the client and events", () => {
+    const { client, events } = renderLoading();
+
     const acquisition = vi.mocked(createLiveWorkspace).mock.lastCall;
-    expect(acquisition?.[0]()).toBe(album.id);
-    expect(acquisition?.slice(1)).toEqual([client, events]);
+
+    expect({ id: acquisition?.[0](), sources: acquisition?.slice(1) }).toEqual({ id: album.id, sources: [client, events] });
   });
 
   it.each([
-    { status: 404, message: "could not be found", retryable: false },
-    { status: 500, message: "could not be loaded", retryable: true },
-  ])("should present HTTP $status opening failure and expose retry only when recoverable", ({ status, message, retryable }) => {
-    const live = buildLive({ loading: () => false, error: () => new AlbumRequestError(status, "Failed") });
-    vi.mocked(createLiveWorkspace).mockReturnValue(live);
-    const ready = vi.fn();
+    { status: 404, message: "could not be found" },
+    { status: 500, message: "could not be loaded" },
+  ])("should present HTTP $status opening failure without album metadata", ({ status, message }) => {
+    vi.mocked(createLiveWorkspace).mockReturnValue(buildLive({ loading: () => false, error: () => new AlbumRequestError(status, "Failed") }));
+    const onReady = vi.fn();
 
-    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={ready} />);
+    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={onReady} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     expect(screen.queryByRole("heading", { name: album.title })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to album catalog" })).toHaveAttribute("href", "/");
-    expect(ready).toHaveBeenCalled();
-    if (retryable) {
-      fireEvent.click(screen.getByRole("button", { name: "Retry album" }));
-      expect(live.reload).toHaveBeenCalledOnce();
-    } else expect(screen.queryByRole("button", { name: "Retry album" })).not.toBeInTheDocument();
+    expect(onReady).toHaveBeenCalled();
   });
 
-  it.each(["invalid", "interrupted"] as const)("keeps initial %s quiet unless reloading requires the user", (status) => {
+  it("should not offer retry for an album that cannot be found", () => {
+    vi.mocked(createLiveWorkspace).mockReturnValue(buildLive({ loading: () => false, error: () => new AlbumRequestError(404, "Failed") }));
+
+    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Retry album" })).not.toBeInTheDocument();
+  });
+
+  it("should reload a recoverable opening failure when the user retries", async () => {
+    const user = userEvent.setup();
+    const live = buildLive({ loading: () => false, error: () => new AlbumRequestError(500, "Failed") });
+    vi.mocked(createLiveWorkspace).mockReturnValue(live);
+    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Retry album" }));
+
+    expect(live.reload).toHaveBeenCalledOnce();
+  });
+
+  it("should report initial invalid live updates with a reopen link instead of loading", () => {
+    vi.mocked(createLiveWorkspace).mockReturnValue(buildLive({ album: () => album, liveStatus: () => "invalid" }));
+    const onReady = vi.fn();
+
+    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={onReady} />);
+
+    expect(onReady).toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Live photo updates stopped.");
+    expect(screen.getByRole("link", { name: "Reopen album" })).toHaveAttribute("href", window.location.href);
+    expect(screen.queryByRole("status", { name: "Loading album" })).not.toBeInTheDocument();
+  });
+
+  it("should keep initial interrupted live updates quiet while loading", () => {
+    vi.mocked(createLiveWorkspace).mockReturnValue(buildLive({ album: () => album, liveStatus: () => "interrupted" }));
+    const onReady = vi.fn();
+
+    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={onReady} />);
+
+    expect(onReady).toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading album" })).toBeVisible();
+  });
+
+  it.each(["invalid", "interrupted"] as const)("should clear initial %s status once the workspace is live", (status) => {
     const [loaded, setLoaded] = createSignal<Workspace>();
     const [liveStatus, setLiveStatus] = createSignal<ReturnType<ReturnType<typeof createLiveWorkspace>["liveStatus"]>>(status);
     vi.mocked(createLiveWorkspace).mockReturnValue(buildLive({ workspace: loaded, album: () => album, liveStatus }));
-    const ready = vi.fn();
-    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={ready} />);
-    expect(ready).toHaveBeenCalled();
-    if (status === "invalid") {
-      expect(screen.getByRole("alert")).toHaveTextContent("Live photo updates stopped.");
-      expect(screen.getByRole("link", { name: "Reopen album" })).toHaveAttribute("href", window.location.href);
-      expect(screen.queryByRole("status", { name: "Loading album" })).not.toBeInTheDocument();
-    } else {
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.getByRole("status", { name: "Loading album" })).toBeVisible();
-    }
+    render(() => <AlbumOpen id={album.id} client={buildAlbumClient()} events={{ subscribe: vi.fn() }} session={editingSession} onReady={vi.fn()} />);
 
     setLiveStatus("live");
     setLoaded(workspace);
@@ -98,6 +145,17 @@ describe("AlbumOpen", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: album.title })).toBeVisible();
   });
+
+  function renderLoading() {
+    const [loaded, setLoaded] = createSignal<Workspace>();
+    const live = buildLive({ workspace: loaded, album: () => album });
+    vi.mocked(createLiveWorkspace).mockReturnValue(live);
+    const onReady = vi.fn();
+    const client = buildAlbumClient();
+    const events = { subscribe: vi.fn() };
+    render(() => <AlbumOpen id={album.id} client={client} events={events} session={editingSession} historyLimit={1} onReady={onReady} />);
+    return { setLoaded, live, onReady, client, events };
+  }
 });
 
 function buildLive(overrides: Partial<ReturnType<typeof createLiveWorkspace>> = {}): ReturnType<typeof createLiveWorkspace> {
@@ -112,7 +170,7 @@ function buildLive(overrides: Partial<ReturnType<typeof createLiveWorkspace>> = 
     reload: vi.fn().mockResolvedValue(undefined),
     retryChapter: vi.fn(),
     refresh: vi.fn().mockResolvedValue(undefined),
-    saved: vi.fn().mockResolvedValue(undefined),
+    applyChapterSave: vi.fn().mockResolvedValue(undefined),
     publishAlbum: vi.fn(),
     ...overrides,
   };

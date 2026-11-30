@@ -15,14 +15,36 @@ import photography.ports.spread.SpreadTemplateRepository.*
 import java.util.UUID
 
 object SqliteSpreadTemplateRepository:
-  def make[F[_]: Async: Logger](transactor: Transactor[F]): SpreadTemplateRepository[F] =
+  def make[F[_]: Async: Logger](transactor: Transactor[F]): SpreadTemplateRepository[F] & DefaultRead[F] =
     new LiveSqliteSpreadTemplateRepository(transactor)
 
-  final private class LiveSqliteSpreadTemplateRepository[F[_]: Async: Logger](transactor: Transactor[F]) extends SpreadTemplateRepository[F]:
+  final private class LiveSqliteSpreadTemplateRepository[F[_]: Async: Logger](transactor: Transactor[F])
+      extends SpreadTemplateRepository[F] with DefaultRead[F]:
+    final private case class OpeningTemplate(id: SpreadTemplateId, name: SpreadTemplateName, photos: Vector[SlotBox], text: SlotBox)
+
+    override def readDefaultAlbumStart: F[DefaultResult[SpreadTemplate.AlbumStart]] =
+      readDefault(kind = "album_start") { (id, name) =>
+        loadSlots(id).map((photos, text) => SpreadTemplate.AlbumStart(SpreadTemplateId(id), name, photos, text))
+      }
+
+    override def readDefaultChapterStart: F[DefaultResult[SpreadTemplate.ChapterStart]] =
+      readDefault(kind = "chapter_start") { (id, name) =>
+        loadSlots(id).map((photos, text) => SpreadTemplate.ChapterStart(SpreadTemplateId(id), name, photos, text))
+      }
+
+    override def readDefaultPhotosOnly: F[DefaultResult[SpreadTemplate.PhotosOnly]] =
+      readDefault(kind = "photos_only")(loadPhotoTemplate)
+
+    private def readDefault[A](kind: String)(load: (UUID, SpreadTemplateName) => ConnectionIO[A]): F[DefaultResult[A]] =
+      sql"SELECT id, name FROM spread_template WHERE kind = $kind AND is_default = 1".query[(UUID, SpreadTemplateName)].unique
+        .flatMap((id, name) => load(id, name)).transact(transactor).attempt.flatMap:
+          case Right(template) => (DefaultResult.Found(template): DefaultResult[A]).pure[F]
+          case Left(error)     => Logger[F].error(error)(s"Could not read the default $kind template").as(DefaultResult.Failed)
+
     override def listAlbumStartTemplates: F[ListAlbumStartTemplatesResult] =
       loadOpenings(kind = "album_start").transact(transactor).attempt.flatMap:
         case Right(rows) =>
-          val templates = rows.map { case (id, name, photos, text) => SpreadTemplate.AlbumStart(id, name, photos, text) }
+          val templates = rows.map(row => SpreadTemplate.AlbumStart(row.id, row.name, row.photos, row.text))
           ListAlbumStartTemplatesResult.Listed(templates).pure[F]
         case Left(error) =>
           Logger[F].error(error)("Could not list album opening templates").as(ListAlbumStartTemplatesResult.Failed(Failure.DatabaseFailure))
@@ -30,7 +52,7 @@ object SqliteSpreadTemplateRepository:
     override def listChapterStartTemplates: F[ListChapterStartTemplatesResult] =
       loadOpenings(kind = "chapter_start").transact(transactor).attempt.flatMap:
         case Right(rows) =>
-          val templates = rows.map { case (id, name, photos, text) => SpreadTemplate.ChapterStart(id, name, photos, text) }
+          val templates = rows.map(row => SpreadTemplate.ChapterStart(row.id, row.name, row.photos, row.text))
           ListChapterStartTemplatesResult.Listed(templates).pure[F]
         case Left(error) =>
           Logger[F].error(error)("Could not list chapter opening templates").as(ListChapterStartTemplatesResult.Failed(Failure.DatabaseFailure))
@@ -72,9 +94,7 @@ object SqliteSpreadTemplateRepository:
           loadSlots(id).map { case (photos, text) =>
             (SpreadTemplate.ChapterStart(SpreadTemplateId(id), name, photoSlots = photos, text): SpreadTemplate).some
           }
-        // $COVERAGE-OFF$
         case Some((kind, _)) => new IllegalArgumentException(s"Unknown spread template kind $kind").raiseError[ConnectionIO, Option[SpreadTemplate]]
-        // $COVERAGE-ON$
 
     private def loadPhotoSlots(id: UUID) =
       val select = sql"SELECT kind, x, y, width, height FROM spread_template_slot WHERE template_id = $id ORDER BY id"
@@ -88,9 +108,12 @@ object SqliteSpreadTemplateRepository:
       val select = sql"SELECT id, name FROM spread_template WHERE kind = $kind ORDER BY id"
       for
         rows      <- select.query[(UUID, SpreadTemplateName)].to[List]
-        templates <- rows.traverse { case (id, name) => loadSlots(id).map { case (photos, text) => (SpreadTemplateId(id), name, photos, text) } }
+        templates <- rows.traverse { case (id, name) => loadOpening(id, name) }
         nonEmpty  <- NonEmptyList.fromList(templates).toRight(new IllegalArgumentException(s"No $kind templates")).liftTo[ConnectionIO]
       yield nonEmpty
+
+    private def loadOpening(id: UUID, name: SpreadTemplateName): ConnectionIO[OpeningTemplate] =
+      loadSlots(id).map { case (photos, text) => OpeningTemplate(SpreadTemplateId(id), name, photos, text) }
 
     private def loadSlots(id: UUID) =
       val select = sql"SELECT kind, x, y, width, height FROM spread_template_slot WHERE template_id = $id ORDER BY id"

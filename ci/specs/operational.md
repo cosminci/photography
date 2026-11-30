@@ -1,6 +1,6 @@
 # Dagger operations
 
-Run from the repository root with the [contributor toolchain](../../CONTRIBUTING.md#setup) installed and Docker available. Checks use isolated container state; the service and NAS need not be running.
+Run from the repository root with the [contributor toolchain](../../CONTRIBUTING.md#setup) installed and Docker available. Checks use isolated container state; it is not necessary for the service and NAS to operate.
 
 ## Select and check
 
@@ -12,9 +12,23 @@ dagger call changed --base=origin/main
 dagger call verify --base=origin/main
 ```
 
-Use `dagger call verify --all` to check all components without Git selection. For a single gate, use `dagger call backend-check`, `dagger call frontend-check` or `dagger call pipeline-check`; [design](design.md#selection-and-execution) explains their different scope.
+Use `dagger call verify --all` to check all components without Git selection. For a single gate, use `dagger call backend-check`, `dagger call frontend-check`, `dagger call pipeline-check` or `dagger call local-setup-check`; [design](design.md#selection-and-execution) gives their different scope.
 
 These commands do not replace the shared host checks required for publication; use [contribution validation](../../CONTRIBUTING.md#validation) for that entrypoint.
+
+## Local-setup check
+
+`local-setup-check` lints and type-checks `scripts/*.py` with ruff and strict mypy. Then it runs the script tests with coverage.py with a 100% branch threshold.
+
+It also runs shellcheck on the Bash entrypoints and actionlint on the workflows and their `run:` blocks. [Python configuration](../pyproject.toml) holds the rules and their exclusions; [requirements](../requirements.txt) pins the tools.
+
+## Pinned versions
+
+[Image pins](../../.dagger/images/Dockerfile) give all container images a tag and digest; module load rejects an unpinned image. Dependabot updates image pins, Python tools, npm and sbt dependencies, and the actions used by workflows and local actions.
+
+Dependabot cannot update `.mise.toml` or the Dagger version. Update them by hand: change `engineVersion` in `dagger.json` and `dagger` in `.mise.toml` together.
+
+A script test fails when they are different. Workflows read Node.js from `.mise.toml` and Dagger from `dagger.json`.
 
 ## Engine storage
 
@@ -24,15 +38,17 @@ flowchart LR
   Engine --> Cleanup["Remove engine and volume on exit"]
 ```
 
-For direct commands, use `bash scripts/with_dagger_engine dagger ...`. An explicit verification runner remains operator-managed.
+For direct commands, use `bash scripts/with_dagger_engine dagger ...`. An explicit verification runner stays operator-managed.
 
 Dagger uses a 20 GB GC target, not a hard quota for active builds. The volume and required OverlayFS prevent full-filesystem snapshot copies.
 
-SIGKILL or Docker failure can leave resources behind. Inspect containers labelled `dagger.ephemeral=true` and their attached volumes before removing idle resources; never remove another active invocation.
+SIGKILL or Docker failure can stop the removal of resources. Examine containers labelled `dagger.ephemeral=true` and their attached volumes before removing idle resources; do not remove an active invocation of a different caller.
 
 ## Actions cache
 
-`build.yml` verifies affected PR components and runs full verification on main pushes or manual dispatch. Set the manual `cache` input to false for an uncached comparison. Main verification and publication restore trusted main caches without saving.
+`build.yml` verifies affected PR components and runs full verification on main pushes or manual dispatch. Set the manual `cache` input to false for an uncached comparison.
+
+Dispatch `verify-main.yml` from `main` for full verification that restores the trusted cache without saving a new snapshot. Publication also restores without saving.
 
 ```mermaid
 flowchart LR
@@ -42,24 +58,15 @@ flowchart LR
   Snapshot -->|Save within budget| Actions
 ```
 
-The snapshot retains Coursier, sbt boot, frontend npm downloads, and coverage-only compiler targets with sbt 2's native task store. `testFull` reruns every backend test; old coverage measurements are deleted and the transient scoverage report task computes current-run coverage. The frontend resource generator is uncached. Release compilation stays uninstrumented and separate; SDK generation and engine layers remain disposable.
+The snapshot keeps dependency downloads and compiler state for coverage builds. It does not contain generated SDKs or engine layers.
 
-Each snapshot is capped at 1.5 GB; oversized snapshots emit a warning and are not saved. All generations share GitHub's free default [10 GB repository allowance](https://docs.github.com/en/actions/concepts/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy), using native LRU eviction and seven-day idle expiry without paid storage. Keys combine OS, architecture, month, toolchain/build definitions, dependency locks and commit SHA. No fallback crosses monthly or dependency generations, so obsolete versions stop being restored and expire. Native PR scope isolates untrusted saves from main, and concurrent identical-key saves use the first successful upload.
+Verification runs all backend tests again and measures coverage from that run. Release compilation stays uninstrumented and isolated.
 
-### Measured cost
+Each snapshot has a 1.5 GB limit; the workflow writes a warning for a larger snapshot and does not save it. All generations share GitHub's free default [10 GB repository allowance](https://docs.github.com/en/actions/concepts/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy), with native LRU eviction and seven-day idle expiry without paid storage.
 
-The full-verification comparison at `4e92871` includes setup and all cache transfers:
+Keys contain OS, architecture, month, toolchain/build definitions, dependency locks and commit SHA. No fallback goes across monthly or dependency generations, so earlier versions are not restored and expire.
 
-| Measurement | [Uncached control](https://github.com/cosminci/photography/actions/runs/44148433727) | [Cold population](https://github.com/cosminci/photography/actions/runs/44147069980) | [Warm](https://github.com/cosminci/photography/actions/runs/44148767484) |
-| --- | --- | --- | --- |
-| Complete job | 6m43s | 8m05s | 5m19s |
-| Full verification step | 6m33s | 7m50s | 5m06s |
-| Actions restore / save | none | 1s / 4s | 4s / no save |
-| Backend sbt execution | 148s | 194s | 47s |
-| Backend tests executed | 512 | 512 | 512 |
-| Statement / branch coverage | 100% / 100% | 100% / 100% | 100% / 100% |
-
-The compressed snapshot was 509 MB; warm import/export took about three seconds within verification. The warm run performed no production or test Scala compilation and saved 1m24s against the uncached control; release compilation and publication were not measured.
+Native PR scope isolates untrusted saves from main. Concurrent saves with the same key use the first upload that completes.
 
 ## Build without publishing
 
@@ -67,12 +74,12 @@ The compressed snapshot was 509 MB; warm import/export took about three seconds 
 dagger call build --version=dev export --path=.agent-work/photography-dev.tar
 ```
 
-The result is a Docker-loadable image archive. The [runtime Dockerfile](../../containers/photography/Dockerfile) owns its packaging; [delivery ownership](design.md#image-delivery) explains the prerequisites.
+The output is a Docker-loadable image archive. The [runtime Dockerfile](../../containers/photography/Dockerfile) owns its packaging; [delivery ownership](design.md#image-delivery) gives the prerequisites.
 
-## Diagnose failures
+## Find the cause of failures
 
-Keep the failing stage's output and candidate/baseline revisions. Dagger logs distinguish tool failures from engine/container setup failures; fix that boundary without bypassing the gate.
+Keep the failing stage's output and candidate/baseline revisions. Dagger logs distinguish tool failures from engine/container setup failures; correct the problem at that boundary without bypassing the gate.
 
-For unexpected selection, inspect `git merge-base origin/main HEAD` and `git diff --name-only origin/main...HEAD` before blaming the mapping. Missing ancestry can trigger the direct Git adapter's fallback; fetch the intended baseline and rerun.
+If the selection is not correct, examine `git merge-base origin/main HEAD` and `git diff --name-only origin/main...HEAD` before you change the mapping. Missing ancestry can start the fallback of the direct Git adapter; fetch the correct baseline and run the check again.
 
-If container Git commands cannot resolve a linked worktree's external metadata, use a full clone containing the same committed candidate and baseline. Keep the original worktree intact; changing the source container does not authorize skipping verification.
+If container Git commands cannot resolve a linked worktree's external metadata, use a full clone containing the same committed candidate and baseline. Do not change the initial worktree; changing the source container does not authorize skipping verification.

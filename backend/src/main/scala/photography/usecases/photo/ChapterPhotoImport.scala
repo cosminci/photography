@@ -2,10 +2,10 @@ package photography.usecases.photo
 
 import cats.Eq
 import cats.effect.{Async, Fiber, Ref, Resource}
-import cats.effect.std.{Mutex, Semaphore, Supervisor}
+import cats.effect.std.{Semaphore, Supervisor}
 import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
-import photography.capabilities.Transaction
+import photography.capabilities.{Transaction, MutationLock}
 import photography.domain.album.*
 import photography.usecases.photo.ChapterPhotoImport.*
 
@@ -14,13 +14,14 @@ trait ChapterPhotoImport[F[_]]:
   def launch(request: Request): F[Scheduling]
   def retire(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit]
   def suspend(chapter: ChapterId): F[Unit]
-  def status(chapter: ChapterId): F[ExecutionOutcome]
+  def readStatus(chapter: ChapterId): F[ExecutionOutcome]
 
 object ChapterPhotoImport:
-  def make[F[_]: Async: Logger: Mutex, Db[_]](
+  def make[F[_]: Async: Logger, Db[_]](
       buildManager: Transaction[Db, F] => PhotoManager[F],
       recovery: PhotoWriteRecovery[F],
-      events: AlbumPhotoEvents[F]
+      events: AlbumPhotoEvents[F],
+      mutationLock: MutationLock[F]
   )(using Transaction[Db, F]): Resource[F, ChapterPhotoImport[F]] =
     for
       state      <- Resource.eval(Ref.of[F, Map[ChapterId, Feedback[F]]](Map.empty))
@@ -28,14 +29,15 @@ object ChapterPhotoImport:
       supervisor <- Supervisor[F](await = false)
     yield
       given Semaphore[F] = processing
-      new LiveChapterPhotoImport(buildManager, recovery, state, events, supervisor)
+      new LiveChapterPhotoImport(buildManager, recovery, state, events, supervisor, mutationLock)
 
-  final private class LiveChapterPhotoImport[F[_]: Async: Logger: Mutex: Semaphore, Db[_]](
+  final private class LiveChapterPhotoImport[F[_]: Async: Logger: Semaphore, Db[_]](
       buildManager: Transaction[Db, F] => PhotoManager[F],
       recovery: PhotoWriteRecovery[F],
       state: Ref[F, Map[ChapterId, Feedback[F]]],
       events: AlbumPhotoEvents[F],
-      supervisor: Supervisor[F]
+      supervisor: Supervisor[F],
+      mutationLock: MutationLock[F]
   )(using transaction: Transaction[Db, F]) extends ChapterPhotoImport[F]:
     override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): F[Request] =
       state.modify { current =>
@@ -51,7 +53,7 @@ object ChapterPhotoImport:
       }.flatMap { case (request, changed) => invalidateInventory(album, chapter).whenA(changed).as(request) }
 
     override def launch(request: Request): F[Scheduling] =
-      val launch = summon[Mutex[F]].lock.surround:
+      val launch = mutationLock.runExclusive:
         state.get.flatMap: current =>
           current.get(request.chapter).flatMap(_.maybeEntry) match
             case Some(entry) if entry.request === request && entry.maybeWorker.isEmpty && isActive(entry.status) =>
@@ -83,7 +85,7 @@ object ChapterPhotoImport:
         (suspended, maybeRequest)
       }.flatMap(_.traverse_(request => invalidateInventory(request.album, chapter)))
 
-    override def status(chapter: ChapterId): F[ExecutionOutcome] =
+    override def readStatus(chapter: ChapterId): F[ExecutionOutcome] =
       state.get.map: current =>
         val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]))
         ExecutionOutcome(feedback.maybeEntry.fold[Status](Status.Idle)(_.status), feedback.retirementIssues)
@@ -91,7 +93,7 @@ object ChapterPhotoImport:
     private def run(request: Request) =
       val guarded = ImportTransaction.make(request)
       val manager = buildManager(guarded)
-      val started = summon[Mutex[F]].lock.surround(recordStatus(request, Status.Running))
+      val started = mutationLock.runExclusive(recordStatus(request, Status.Running))
       summon[Semaphore[F]].permit.use: _ =>
         started.flatMap: current =>
           manager.refresh(request.chapter, request.source).flatMap(result => finish(request, result)).void.whenA(current)
@@ -106,7 +108,7 @@ object ChapterPhotoImport:
 
       final private class LiveImportTransaction(request: Request) extends Transaction[Db, F]:
         override def run[A](program: Db[A]): F[A] =
-          val execute = summon[Mutex[F]].lock.surround:
+          val execute = mutationLock.runExclusive:
             state.get.flatMap: current =>
               val isCurrent = current.get(request.chapter).flatMap(_.maybeEntry).exists(entry => entry.request === request && isActive(entry.status))
               if isCurrent then transaction.run(program)

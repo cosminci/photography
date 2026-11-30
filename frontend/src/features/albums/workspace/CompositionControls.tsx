@@ -3,7 +3,7 @@ import type { PlacementSession } from "./PlacementSession";
 import type { PlacementEdit } from "../model/Placement";
 import "./preview.css";
 
-export function CompositionControls(props: { session: PlacementSession; unavailable: string | undefined; reader: boolean; feedbackId?: string }) {
+export function CompositionControls(props: { session: PlacementSession; unavailable: string | undefined; readerOpen: boolean; feedbackId?: string }) {
   const [restoreFocus, setRestoreFocus] = createSignal(false);
   let control: HTMLButtonElement | undefined;
   const spread = createMemo(() => {
@@ -14,15 +14,16 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
     const saved = props.session.snapshot();
     return saved?.kind === "cover" ? saved : undefined;
   });
-  const reason = () => props.unavailable ?? props.session.unavailable() ?? props.session.navigationReason();
-  const bleedReason = () =>
-    reason() ??
+  const explainCompositionUnavailable = () => props.unavailable ?? props.session.unavailable() ?? props.session.navigationReason();
+  const explainBleedUnavailable = () =>
+    explainCompositionUnavailable() ??
     (spread()?.layout.bleed.state === "mixed"
       ? "This spread has nonstandard bleed. The bleed toggle is unavailable."
       : spread()?.layout.bleed.available === false
         ? "This spread has no eligible outer photo slots."
         : undefined);
-  const sharedFeedback = () => (props.session.error() !== undefined && reason() === props.session.error() ? props.feedbackId : undefined);
+  const findSharedFeedbackId = () =>
+    props.session.error() !== undefined && explainCompositionUnavailable() === props.session.error() ? props.feedbackId : undefined;
 
   function edit(command: PlacementEdit, opener: HTMLButtonElement) {
     const focused = document.activeElement === opener;
@@ -31,16 +32,17 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
     setRestoreFocus(focused);
   }
   createEffect(() => {
-    if (!restoreFocus() || reason() !== undefined) return;
+    if (!restoreFocus() || explainCompositionUnavailable() !== undefined) return;
     queueMicrotask(() => {
-      if (!restoreFocus() || reason() !== undefined || control === undefined || !control.isConnected || control.disabled) return;
+      if (!restoreFocus() || explainCompositionUnavailable() !== undefined || control === undefined || !control.isConnected || control.disabled)
+        return;
       if (document.activeElement === document.body) control.focus();
       setRestoreFocus(false);
     });
   });
 
   return (
-    <Show when={!props.reader}>
+    <Show when={!props.readerOpen}>
       <div class="composition-controls" role="group" aria-label="Saved composition settings">
         <Show when={spread()}>
           {(saved) => (
@@ -49,10 +51,10 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
               class="icon-button bleed-toggle"
               role="checkbox"
               aria-label="Spread bleed"
-              title={bleedReason() ?? `Spread bleed: ${saved().layout.bleed.state}`}
+              title={explainBleedUnavailable() ?? `Spread bleed: ${saved().layout.bleed.state}`}
               aria-checked={saved().layout.bleed.state === "mixed" ? "mixed" : saved().layout.bleed.state === "enabled"}
-              disabled={bleedReason() !== undefined}
-              aria-describedby={bleedReason() === undefined ? undefined : (sharedFeedback() ?? "spread-bleed-reason")}
+              disabled={explainBleedUnavailable() !== undefined}
+              aria-describedby={explainBleedUnavailable() === undefined ? undefined : (findSharedFeedbackId() ?? "spread-bleed-reason")}
               onClick={(event) => {
                 edit({ operation: "bleed", enabled: saved().layout.bleed.state !== "enabled" }, event.currentTarget);
               }}
@@ -63,7 +65,7 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
             </button>
           )}
         </Show>
-        <Show when={spread() !== undefined && sharedFeedback() === undefined && bleedReason()}>
+        <Show when={spread() !== undefined && findSharedFeedbackId() === undefined && explainBleedUnavailable()}>
           {(message) => (
             <p id="spread-bleed-reason" class="visually-hidden">
               {message()}
@@ -80,9 +82,9 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
                     <button
                       type="button"
                       aria-pressed={saved().spineOwner === owner}
-                      disabled={reason() !== undefined}
-                      title={reason() ?? (owner === "front" ? "Spine/gutter on front cover" : "Spine/gutter on back cover")}
-                      aria-describedby={reason() === undefined ? undefined : (sharedFeedback() ?? "spine-owner-reason")}
+                      disabled={explainCompositionUnavailable() !== undefined}
+                      title={explainCompositionUnavailable() ?? (owner === "front" ? "Spine/gutter on front cover" : "Spine/gutter on back cover")}
+                      aria-describedby={explainCompositionUnavailable() === undefined ? undefined : (findSharedFeedbackId() ?? "spine-owner-reason")}
                       onClick={(event) => {
                         if (saved().spineOwner !== owner) edit({ operation: "spineOwner", owner }, event.currentTarget);
                       }}
@@ -95,7 +97,7 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
             </div>
           )}
         </Show>
-        <Show when={cover() !== undefined && sharedFeedback() === undefined && reason()}>
+        <Show when={cover() !== undefined && findSharedFeedbackId() === undefined && explainCompositionUnavailable()}>
           {(message) => (
             <p id="spine-owner-reason" class="control-help">
               {message()}

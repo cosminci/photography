@@ -9,8 +9,9 @@ export default defineConfig({
     include: ["test/**/*.componentTest.{ts,tsx}", "test/**/*.seamIntegrationTest.{ts,tsx}"],
     coverage: {
       provider: "v8",
-      include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/main.tsx", "src/app/App.tsx", "src/**/*.d.ts"],
+      include: ["src/**/*.{ts,tsx}", "../scripts/indesign/**/*.{js,jsxinc}"],
+      allowExternal: true,
+      exclude: ["src/main.tsx", "src/**/*.d.ts"],
       thresholds: {
         statements: 100,
         branches: 100,

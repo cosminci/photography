@@ -22,28 +22,32 @@ export function AlbumAuthors(props: {
       }
     });
   }
-  const save = createContentSave({
+  const authorsSave = createContentSave({
     maybeAuthority: untrack(() => props.maybeAuthority),
     save: (authors: readonly Author[]) => props.save(authors),
     read: () => props.read(),
-    equal: (left, right) => left.length === right.length && left.every((author) => right.includes(author)),
+    matchesSaved: (left, right) => left.length === right.length && left.every((author) => right.includes(author)),
     rebase: (saved) => saved,
     onSaved: restoreFocus,
     onCompleted: (before, after) => props.onCompleted?.(before, after),
   });
-  const reason = createMemo(() => save.unavailable() ?? props.unavailable);
-  const selection = createMemo(() => save.draft()?.value ?? props.authors);
+  const reason = createMemo(() => authorsSave.unavailable() ?? props.unavailable);
+  const selection = createMemo(() => authorsSave.draft()?.edited ?? props.authors);
   const finalAuthor = createMemo(() => (selection().length === 1 ? selection()[0] : undefined));
   const finalReasonId = createMemo(() => {
     const author = finalAuthor();
     return author === undefined ? undefined : `${feedback}-${author}`;
   });
   createEffect(() => {
-    if (save.error() !== undefined && !save.pending() && (document.activeElement === document.body || group.contains(document.activeElement)))
+    if (
+      authorsSave.error() !== undefined &&
+      !authorsSave.pending() &&
+      (document.activeElement === document.body || group.contains(document.activeElement))
+    )
       group.focus();
   });
   createEffect(() => {
-    props.onBlock(save.draft() === undefined ? undefined : (save.unavailable() ?? "Resolve the author save before leaving."));
+    props.onBlock(authorsSave.draft() === undefined ? undefined : (authorsSave.unavailable() ?? "Resolve the author save before leaving."));
   });
   onCleanup(() => {
     props.onBlock(undefined);
@@ -56,34 +60,34 @@ export function AlbumAuthors(props: {
       class="album-author-selector"
       role="group"
       aria-label="Album authors"
-      aria-busy={save.pending()}
+      aria-busy={authorsSave.pending()}
       tabindex="-1"
-      aria-describedby={save.error() !== undefined ? feedback : finalReasonId()}
+      aria-describedby={authorsSave.error() !== undefined ? feedback : finalReasonId()}
     >
       <div class="workspace-mode workspace-authors">
         <For each={albumAuthors}>
           {(author) => {
-            const final = () => finalAuthor() === author;
-            const unavailable = () => reason() ?? (final() ? "Choose at least one author." : undefined);
+            const isFinalAuthor = () => finalAuthor() === author;
+            const selectionBlockReason = () => reason() ?? (isFinalAuthor() ? "Choose at least one author." : undefined);
             return (
               <button
                 type="button"
                 aria-label={author}
                 aria-pressed={selection().includes(author)}
-                disabled={unavailable() !== undefined}
-                aria-describedby={unavailable() === undefined ? undefined : `${feedback}-${author}`}
+                disabled={selectionBlockReason() !== undefined}
+                aria-describedby={selectionBlockReason() === undefined ? undefined : `${feedback}-${author}`}
                 onClick={(event) => {
                   opener = event.currentTarget;
                   const selected = albumAuthors.filter((candidate) =>
                     candidate === author ? !selection().includes(candidate) : selection().includes(candidate),
                   );
-                  save.begin(props.authors);
-                  save.change(selected);
-                  void save.commit();
+                  authorsSave.begin(props.authors);
+                  authorsSave.changeDraft(selected);
+                  void authorsSave.commit();
                 }}
               >
                 {author}
-                <Show when={unavailable()}>
+                <Show when={selectionBlockReason()}>
                   {(message) => (
                     <span class="visually-hidden" id={`${feedback}-${author}`}>
                       {message()}
@@ -95,21 +99,21 @@ export function AlbumAuthors(props: {
           }}
         </For>
       </div>
-      <Show when={save.error()}>
+      <Show when={authorsSave.error()}>
         {(message) => (
           <div role="alert" class="author-inline-feedback" id={feedback}>
             {message()}{" "}
             <button
               type="button"
               class="gear-manage-link"
-              disabled={save.pending()}
+              disabled={authorsSave.pending()}
               aria-describedby={feedback}
               onClick={() => {
-                if (save.recovery() !== undefined) void save.reconcile();
-                else void save.commit(true);
+                if (authorsSave.recovery() !== undefined) void authorsSave.reconcile();
+                else void authorsSave.commit(true);
               }}
             >
-              {save.recovery() === undefined ? "Retry authors" : "Read saved authors"}
+              {authorsSave.recovery() === undefined ? "Retry authors" : "Read saved authors"}
             </button>
           </div>
         )}

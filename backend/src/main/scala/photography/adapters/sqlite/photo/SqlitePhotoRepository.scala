@@ -7,6 +7,7 @@ import io.github.iltotore.iron.constraint.all.*
 import org.typelevel.doobie.{ConnectionIO, Fragment, Meta, Read}
 import org.typelevel.doobie.free.connection
 import org.typelevel.doobie.implicits.*
+import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
 import io.github.iltotore.iron.doobie.given
 import photography.domain.album.*
@@ -17,21 +18,22 @@ import java.time.format.{DateTimeFormatter, DateTimeParseException}
 import java.util.{Locale, UUID}
 
 object SqlitePhotoRepository:
-  def make: PhotoRepository[ConnectionIO] = new LiveSqlitePhotoRepository
+  def make(using Logger[ConnectionIO]): PhotoRepository[ConnectionIO] = new LiveSqlitePhotoRepository
 
-  final private class LiveSqlitePhotoRepository extends PhotoRepository[ConnectionIO]:
+  final private class LiveSqlitePhotoRepository(using Logger[ConnectionIO]) extends PhotoRepository[ConnectionIO]:
     override def find(photo: PhotoId): ConnectionIO[FindResult] = (selectPhoto ++ fr"WHERE p.id = ${photo.value}").query[Photo].option
       .map(_.fold[FindResult](FindResult.NotFound)(FindResult.Found(_)))
-      .handleError(error => FindResult.Failed(error))
+      .handleErrorWith(error => Logger[ConnectionIO].error(error)(s"Photo ${photo.value} read failed").as(FindResult.Failed))
 
     override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): ConnectionIO[SaveCaptionResult] =
-      writeCaption(chapter, photo, maybeCaption = Option.when(text.nonEmpty)(text)).map:
-        case Right(1)    => SaveCaptionResult.Saved
-        case Right(_)    => SaveCaptionResult.PhotoNotFound
-        case Left(cause) => SaveCaptionResult.Failed(cause)
+      writeCaption(chapter, photo, maybeCaption = Option.when(text.nonEmpty)(text)).flatMap:
+        case Right(1)    => SaveCaptionResult.Saved.pure[ConnectionIO]
+        case Right(_)    => SaveCaptionResult.PhotoNotFound.pure[ConnectionIO]
+        case Left(cause) => Logger[ConnectionIO].error(cause)(s"Photo ${photo.value} caption write failed").as(SaveCaptionResult.Failed)
 
     override def listChapter(chapter: ChapterId): ConnectionIO[ListResult] = (selectPhoto ++ fr"WHERE p.chapter_id = ${chapter.value} ORDER BY p.id")
-      .query[Photo].to[Vector].map(photos => ListResult.Listed(photos = photos))
+      .query[Photo].to[Vector].map[ListResult](photos => ListResult.Listed(photos = photos))
+      .handleErrorWith(error => Logger[ConnectionIO].error(error)(s"Chapter ${chapter.value} photo list failed").as(ListResult.Failed))
 
     private def selectPhoto: Fragment =
       fr"""
@@ -106,8 +108,10 @@ object SqlitePhotoRepository:
         case 1 => WriteResult.Applied
         case _ => WriteResult.Failed
 
-    override def remove(photo: PhotoId): ConnectionIO[WriteResult] =
-      sql"DELETE FROM photo WHERE id = ${photo.value}".update.run.as(WriteResult.Applied)
+    override def remove(photo: PhotoId): ConnectionIO[RemoveResult] =
+      val delete = sql"DELETE FROM photo WHERE id = ${photo.value}"
+      val exists = sql"SELECT EXISTS(SELECT 1 FROM photo WHERE id = ${photo.value})"
+      deleteExisting(delete, exists).map(removed => if removed then RemoveResult.Removed else RemoveResult.NotFound)
 
     override def recordWrite(intent: PhotoWriteIntent): ConnectionIO[RecordWriteResult] =
       val (kind, location, maybePrevious) = intent match
@@ -115,14 +119,24 @@ object SqlitePhotoRepository:
         case retirement: PhotoWriteIntent.Retirement   => ("retirement", retirement.location.value, none[UUID])
       sql"""INSERT INTO photo_write_intent (id, chapter_id, photo_id, kind, location, previous)
         VALUES (${intent.id.value}, ${intent.chapter.value}, ${intent.photo.value}, $kind, $location, $maybePrevious)"""
-        .update.run.as(RecordWriteResult.Recorded)
+        .update.run.ensure(new IllegalStateException("Photo write intent was not recorded"))(_ === 1).as(RecordWriteResult.Recorded)
 
     override def completeWrite(id: PhotoWriteIntentId): ConnectionIO[CompleteWriteResult] =
-      sql"DELETE FROM photo_write_intent WHERE id = ${id.value}".update.run.as(CompleteWriteResult.Completed)
+      val delete = sql"DELETE FROM photo_write_intent WHERE id = ${id.value}"
+      val exists = sql"SELECT EXISTS(SELECT 1 FROM photo_write_intent WHERE id = ${id.value})"
+      deleteExisting(delete, exists).map(removed => if removed then CompleteWriteResult.Completed else CompleteWriteResult.AlreadyCompleted)
+
+    private def deleteExisting(delete: Fragment, exists: Fragment): ConnectionIO[Boolean] =
+      val failure = new IllegalStateException("Delete did not remove the expected row")
+      delete.update.run.flatMap: rows =>
+        if rows > 0 then true.pure[ConnectionIO]
+        else exists.query[Boolean].unique.ensure(failure)(!_).as(false)
+
+    final private case class WriteIntentRow(id: UUID, chapter: UUID, photo: UUID, kind: String, location: UUID, maybePrevious: Option[UUID])
 
     override def listUnfinishedWrites: ConnectionIO[ListUnfinishedWritesResult] =
       sql"SELECT id, chapter_id, photo_id, kind, location, previous FROM photo_write_intent ORDER BY id"
-        .query[(UUID, UUID, UUID, String, UUID, Option[UUID])].to[Vector].flatMap(rows => rows.traverse(decodeIntent).liftTo[ConnectionIO])
+        .query[WriteIntentRow].to[Vector].flatMap(rows => rows.traverse(decodeIntent).liftTo[ConnectionIO])
         .map(intents => ListUnfinishedWritesResult.Listed(intents = intents))
 
     private def writeCaption(chapter: ChapterId, photo: PhotoId, maybeCaption: Option[String]) =
@@ -140,20 +154,19 @@ object SqlitePhotoRepository:
         sql"SELECT EXISTS(SELECT 1 FROM photo WHERE chapter_id = ${chapter.value} AND id = ${photo.value})".query[Boolean].unique
           .ensure(new IllegalStateException("Caption update did not change the existing photo"))(!_).as(0)
 
-    private def decodeIntent(row: (UUID, UUID, UUID, String, UUID, Option[UUID])) =
-      val (id, chapter, photo, kind, location, maybePrevious) = row
-      kind match
+    private def decodeIntent(row: WriteIntentRow) =
+      row.kind match
         case "publication" =>
           PhotoWriteIntent.Publication(
-            PhotoWriteIntentId(id),
-            ChapterId(chapter),
-            PhotoId(photo),
-            ThumbnailLocation(location),
-            maybePrevious = maybePrevious.map(ThumbnailLocation(_))
+            PhotoWriteIntentId(row.id),
+            ChapterId(row.chapter),
+            PhotoId(row.photo),
+            ThumbnailLocation(row.location),
+            maybePrevious = row.maybePrevious.map(ThumbnailLocation(_))
           )
             .asRight[IllegalArgumentException]
-        case "retirement" if maybePrevious.isEmpty =>
-          PhotoWriteIntent.Retirement(PhotoWriteIntentId(id), ChapterId(chapter), PhotoId(photo), ThumbnailLocation(location))
+        case "retirement" if row.maybePrevious.isEmpty =>
+          PhotoWriteIntent.Retirement(PhotoWriteIntentId(row.id), ChapterId(row.chapter), PhotoId(row.photo), ThumbnailLocation(row.location))
             .asRight[IllegalArgumentException]
         case _ => new IllegalArgumentException("Invalid photo write evidence").asLeft[PhotoWriteIntent]
 
@@ -166,9 +179,7 @@ object SqlitePhotoRepository:
       case "low"      => ThumbnailQuality.Low.asRight[String]
       case "standard" => ThumbnailQuality.Standard.asRight[String]
       case "high"     => ThumbnailQuality.High.asRight[String]
-      // $COVERAGE-OFF$
-      case _ => "Invalid thumbnail quality".asLeft[ThumbnailQuality]
-      // $COVERAGE-ON$
+      case _          => "Invalid thumbnail quality".asLeft[ThumbnailQuality]
     } {
       case ThumbnailQuality.Low      => "low"
       case ThumbnailQuality.Standard => "standard"
@@ -177,19 +188,34 @@ object SqlitePhotoRepository:
     private given Read[PhotoDimensions] = Read[(PixelCount, PixelCount)].map(PhotoDimensions.apply.tupled)
     private given Read[PhotoMetadata]   =
       Read[(String :| Not[Blank], Option[LocalDateTime], PhotoDimensions)].map(PhotoMetadata.apply.tupled)
+    final private case class ThumbnailRow(
+        location: UUID,
+        version: String :| Not[Blank],
+        width: Long,
+        height: Long,
+        quality: ThumbnailQuality,
+        bytes: Long
+    )
     private given Read[Thumbnail] =
-      Read[(UUID, String :| Not[Blank], Long, Long, ThumbnailQuality, Long)].emap {
-        case (location, version, width, height, quality, bytes) =>
-          for
-            checkedWidth  <- thumbnailInt(width).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
-            checkedHeight <- thumbnailInt(height).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
-            checkedSize   <- thumbnailInt(bytes).flatMap(_.refineEither[ThumbnailByteCountConstraint])
-            metadata      <- ThumbnailMetadata.from(ThumbnailDimensions(checkedWidth, checkedHeight), quality, checkedSize)
-          yield Thumbnail(ThumbnailLocation(location), version = version, metadata)
+      Read[ThumbnailRow].emap { row =>
+        for
+          checkedWidth  <- narrowThumbnailInt(row.width).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
+          checkedHeight <- narrowThumbnailInt(row.height).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
+          checkedSize   <- narrowThumbnailInt(row.bytes).flatMap(_.refineEither[ThumbnailByteCountConstraint])
+          metadata      <- ThumbnailMetadata.from(ThumbnailDimensions(checkedWidth, checkedHeight), row.quality, checkedSize).leftMap(_.diagnostic)
+        yield Thumbnail(ThumbnailLocation(row.location), version = row.version, metadata)
       }(using Show.fromToString)
-    private def thumbnailInt(raw: Long) =
+    private def narrowThumbnailInt(raw: Long) =
       Either.cond(raw.isValidInt, raw.toInt, "Stored thumbnail value exceeds integer range")
+    final private case class PhotoRow(
+        id: UUID,
+        chapter: UUID,
+        source: PhotoSource,
+        filename: PhotoFilename,
+        metadata: PhotoMetadata,
+        thumbnail: Thumbnail,
+        maybeCaption: Option[String]
+    )
     private given Read[Photo] =
-      Read[(UUID, UUID, PhotoSource, PhotoFilename, PhotoMetadata, Thumbnail, Option[String])].map:
-        case (id, chapter, source, filename, metadata, thumbnail, maybeCaption) =>
-          Photo(PhotoId(id), ChapterId(chapter), OriginalPhotoLocation(source, filename), metadata, thumbnail, maybeCaption = maybeCaption)
+      Read[PhotoRow].map: row =>
+        Photo(PhotoId(row.id), ChapterId(row.chapter), OriginalPhotoLocation(row.source, row.filename), row.metadata, row.thumbnail, row.maybeCaption)

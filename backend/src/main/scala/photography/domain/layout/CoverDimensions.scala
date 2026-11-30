@@ -1,6 +1,5 @@
 package photography.domain.layout
 
-import cats.data.NonEmptyVector
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.numeric.Positive
 import photography.domain.album.{InteriorSpreadCount, PixelCount}
@@ -8,14 +7,21 @@ import photography.domain.album.{InteriorSpreadCount, PixelCount}
 final case class CoverSpecification private (pageLimit: Int :| Positive, width: PixelCount, height: PixelCount, spine: PixelCount)
 
 object CoverSpecification:
-  def from(pageLimit: Int, width: Int, height: Int, spine: Int): Either[String, CoverSpecification] =
+  enum Rejection(val description: String):
+    case NonPositivePageLimit        extends Rejection("Cover page limit must be positive")
+    case NonPositiveWidth            extends Rejection("Cover width must be positive")
+    case NonPositiveHeight           extends Rejection("Cover height must be positive")
+    case NonPositiveSpine            extends Rejection("Cover spine width must be positive")
+    case SpineNotNarrowerThanArtwork extends Rejection("Cover spine must be narrower than the artwork")
+
+  def from(pageLimit: Int, width: Int, height: Int, spine: Int): Either[Rejection, CoverSpecification] =
     for
-      pages      <- pageLimit.refineEither[Positive]
-      total      <- width.refineEither[Positive]
-      vertical   <- height.refineEither[Positive]
-      horizontal <- spine.refineEither[Positive]
-      _          <- Either.cond(horizontal < total, right = (), "Cover spine must be narrower than the artwork")
-    yield CoverSpecification(pages, total, vertical, horizontal)
+      positivePageLimit <- pageLimit.refineEither[Positive].left.map(_ => Rejection.NonPositivePageLimit)
+      artworkWidth      <- width.refineEither[Positive].left.map(_ => Rejection.NonPositiveWidth)
+      artworkHeight     <- height.refineEither[Positive].left.map(_ => Rejection.NonPositiveHeight)
+      spineWidth        <- spine.refineEither[Positive].left.map(_ => Rejection.NonPositiveSpine)
+      _                 <- Either.cond(spineWidth < artworkWidth, right = (), Rejection.SpineNotNarrowerThanArtwork)
+    yield CoverSpecification(positivePageLimit, artworkWidth, artworkHeight, spineWidth)
 
 final case class CoverPhotoFrame(x: Double, width: Double, height: Double)
 
@@ -33,10 +39,8 @@ final case class CoverDimensions private (pageCount: Long, width: Double, height
     CoverPhotoFrame(x = 0.0, width = end, height = height)
 
 object CoverDimensions:
-  def forSpreads(spreads: InteriorSpreadCount, specifications: NonEmptyVector[CoverSpecification]): CoverDimensions =
-    val ordered       = specifications.sortBy(_.pageLimit: Int)
-    val specification = ordered.find(_.pageLimit >= 2L * spreads).getOrElse(ordered.last)
-    val width         = specification.width * 72.0 / 300.0
-    val height        = specification.height * 72.0 / 300.0
-    val spine         = specification.spine * 72.0 / 300.0
+  def fromSpecification(spreads: InteriorSpreadCount, specification: CoverSpecification): CoverDimensions =
+    val width  = specification.width * 72.0 / 300.0
+    val height = specification.height * 72.0 / 300.0
+    val spine  = specification.spine * 72.0 / 300.0
     CoverDimensions(pageCount = 2L * spreads, width = width, height = height, spineStart = (width - spine) / 2, spineWidth = spine)

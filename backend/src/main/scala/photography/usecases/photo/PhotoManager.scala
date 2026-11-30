@@ -37,9 +37,9 @@ object PhotoManager:
   )(using Transaction[Db, F]) extends PhotoManager[F]:
     override def read(photo: PhotoId): F[ReadResult] =
       Transaction[Db, F].resolve(photos.find(photo)).flatMap:
-        case PhotoRepository.FindResult.Found(value)  => ReadResult.Found(value).pure[F]
-        case PhotoRepository.FindResult.NotFound      => ReadResult.NotFound.pure[F]
-        case PhotoRepository.FindResult.Failed(error) => Logger[F].error(error)("Photo read failed").as(ReadResult.Failed)
+        case PhotoRepository.FindResult.Found(value) => ReadResult.Found(value).pure[F]
+        case PhotoRepository.FindResult.NotFound     => ReadResult.NotFound.pure[F]
+        case PhotoRepository.FindResult.Failed       => ReadResult.Failed.pure[F]
       .handleErrorWith(error => Logger[F].error(error)("Photo read failed").as(ReadResult.Failed))
 
     override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): F[SaveCaptionResult] =
@@ -47,19 +47,13 @@ object PhotoManager:
         Transaction[Db, F].run(photos.saveCaption(chapter, photo, text = text)).flatMap:
           case PhotoRepository.SaveCaptionResult.Saved         => SaveCaptionResult.Saved.pure[F]
           case PhotoRepository.SaveCaptionResult.PhotoNotFound => SaveCaptionResult.PhotoNotFound.pure[F]
-          case PhotoRepository.SaveCaptionResult.Failed(cause) => Logger[F].error(cause)("Photo caption write failed").as(SaveCaptionResult.Failed)
+          case PhotoRepository.SaveCaptionResult.Failed        => SaveCaptionResult.Failed.pure[F]
           case PhotoRepository.SaveCaptionResult.Uncertain     => SaveCaptionResult.Uncertain.pure[F]
         .handleErrorWith(error => Logger[F].error(error)("Photo caption commit acknowledgement failed").as(SaveCaptionResult.Uncertain))
 
     override def refresh(chapter: ChapterId, source: PhotoSource): F[RefreshResult] =
       photoStorage.discoverOriginals(source).flatMap:
-        case PhotoStorage.DiscoveryResult.Failed(cause) =>
-          Logger[F].error(cause)(s"Photo discovery failed for chapter ${chapter.value} at $source").as {
-            RefreshResult(
-              unsupportedCount = 0,
-              issues = Vector(Issue.Discovery)
-            )
-          }
+        case PhotoStorage.DiscoveryResult.Failed => RefreshResult(unsupportedCount = 0, issues = Vector(Issue.Discovery)).pure[F]
         case PhotoStorage.DiscoveryResult.Complete(originals, unsupported) =>
           reconcile(chapter, originals = originals).map(issues => RefreshResult(unsupportedCount = unsupported, issues = issues))
       .handleErrorWith: error =>
@@ -83,10 +77,9 @@ object PhotoManager:
             (photo.metadata.hash: String) === (metadata.hash: String) && photo.thumbnail.quality === thumbnails.quality
           if unchanged then Vector.empty[Issue].pure[F]
           else generateThumbnail(chapter, original, content, metadata, maybePrevious = maybePrevious)
-        case PhotoStorage.ReadResult.Undecodable   => Vector(Issue.Undecodable(original.filename)).pure[F]
-        case PhotoStorage.ReadResult.Unstable      => Vector(Issue.Unstable(original.filename)).pure[F]
-        case PhotoStorage.ReadResult.Failed(cause) =>
-          Logger[F].error(cause)(s"Photo read failed for chapter ${chapter.value}: ${original.filename}").as(Vector(Issue.Read(original.filename)))
+        case PhotoStorage.ReadResult.Undecodable => Vector(Issue.Undecodable(original.filename)).pure[F]
+        case PhotoStorage.ReadResult.Unstable    => Vector(Issue.Unstable(original.filename)).pure[F]
+        case PhotoStorage.ReadResult.Failed      => Vector(Issue.Read(original.filename)).pure[F]
       refresh.handleErrorWith { error =>
         Logger[F].error(error)(s"Photo reconciliation failed for chapter ${chapter.value}: ${original.filename}").as(Vector(Issue.Unexpected))
       }
@@ -99,9 +92,9 @@ object PhotoManager:
         maybePrevious: Option[Photo]
     ) =
       thumbnails.generate(content).flatMap:
-        case PhotoThumbnailGenerator.GenerationResult.Failed(cause) =>
-          Logger[F].error(cause)(
-            s"Photo generation failed for chapter ${chapter.value}: ${original.filename}"
+        case PhotoThumbnailGenerator.GenerationResult.Failed | PhotoThumbnailGenerator.GenerationResult.ExceedsPreset =>
+          Logger[F].warn(
+            s"Thumbnail not generated for chapter ${chapter.value}: ${original.filename}"
           ).as(Vector(Issue.Generation(original.filename)))
         case PhotoThumbnailGenerator.GenerationResult.Generated(image) =>
           allocatePublication(chapter, maybePrevious = maybePrevious).flatMap: intent =>
@@ -126,10 +119,8 @@ object PhotoManager:
     private def publish(intent: PhotoWriteIntent.Publication, photo: Thumbnail => Photo, image: EncodedThumbnail) =
       Async[F].uncancelable: _ =>
         Transaction[Db, F].run(recordWrite(intent)) >>
-          storage.storeThumbnail(intent.location, image).handleError(ThumbnailStorage.StoreResult.Failed(_)).flatMap:
-            case ThumbnailStorage.StoreResult.Failed(cause) =>
-              Logger[F].error(cause)(s"Photo thumbnail storage failed for chapter ${intent.chapter.value}, photo ${intent.photo.value}") >>
-                finishWrite(intent).map(Issue.Storage +: _)
+          storeThumbnail(intent, image).flatMap:
+            case ThumbnailStorage.StoreResult.Failed            => finishWrite(intent).map(Issue.Storage +: _)
             case ThumbnailStorage.StoreResult.Stored(thumbnail) =>
               Transaction[Db, F].run(photos.save(photo(thumbnail))).attempt.flatMap:
                 case Right(PhotoRepository.WriteResult.Applied) => finishWrite(intent)
@@ -138,13 +129,18 @@ object PhotoManager:
                   Logger[F].error(error)("Photo persistence failed") >> finishWrite(intent).map(Issue.Persistence +: _)
       .handleErrorWith(error => Logger[F].error(error)("Photo reconciliation failed").as(Vector(Issue.Persistence)))
 
+    private def storeThumbnail(intent: PhotoWriteIntent.Publication, image: EncodedThumbnail) =
+      storage.storeThumbnail(intent.location, image).handleErrorWith: error =>
+        Logger[F].error(error)(s"Photo thumbnail storage failed for chapter ${intent.chapter.value}, photo ${intent.photo.value}")
+          .as(ThumbnailStorage.StoreResult.Failed)
+
     private def retire(photo: Photo) =
       Async[F].uncancelable: _ =>
         IdGenerator[F].generateId.map(PhotoWriteIntentId(_)).flatMap: id =>
           val intent: PhotoWriteIntent.Retirement = PhotoWriteIntent.Retirement(id, photo.chapter, photo.id, photo.thumbnail.location)
           val remove                              = recordWrite(intent) >> photos.remove(photo.id).flatMap:
-            case PhotoRepository.WriteResult.Applied => ().pure[Db]
-            case PhotoRepository.WriteResult.Failed  => new IllegalStateException("Photo removal rejected").raiseError[Db, Unit]
+            case PhotoRepository.RemoveResult.Removed | PhotoRepository.RemoveResult.NotFound => ().pure[Db]
+            case PhotoRepository.RemoveResult.Failed => new IllegalStateException("Photo removal rejected").raiseError[Db, Unit]
           Transaction[Db, F].run(remove).attempt.flatMap:
             case Right(())   => finishWrite(intent)
             case Left(error) =>

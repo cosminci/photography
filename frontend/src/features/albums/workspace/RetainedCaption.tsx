@@ -29,7 +29,7 @@ export function RetainedCaption(props: { caption: CaptionState; focus: CaptionEd
       id={feedback}
     >
       The caption's photo is no longer placed here. Its draft is retained.
-      <pre>{caption.save.draft()?.value}</pre>
+      <pre>{caption.save.draft()?.edited}</pre>
       <Show when={caption.save.error()}>{(message) => <p>{message()}</p>}</Show>
       <Show when={caption.save.unavailable()}>{(reason) => <p role="status">{reason()}</p>}</Show>
       <button

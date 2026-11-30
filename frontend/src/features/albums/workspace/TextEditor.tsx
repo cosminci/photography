@@ -23,11 +23,11 @@ export function TextEditor(props: {
 }) {
   const feedback = createUniqueId();
   const [validation, setValidation] = createSignal<string>();
-  const save = createContentSave({
+  const textSave = createContentSave({
     maybeAuthority: () => props.ownership.maybeAuthority,
     save: (text: string) => props.save(text),
     read: () => props.read(),
-    equal: (left, right) => left === right,
+    matchesSaved: (left, right) => left === right,
     rebase: (saved) => saved,
     onCompleted: (before, after) => props.onCompleted?.(before, after),
     onSaved: () => {
@@ -35,26 +35,26 @@ export function TextEditor(props: {
     },
   });
   const needsOwnership = createMemo(() => props.ownership.maybeAuthority === undefined);
-  const unavailable = createMemo(() => (needsOwnership() ? props.ownership.reason : save.unavailable()));
+  const unavailable = createMemo(() => (needsOwnership() ? props.ownership.reason : textSave.unavailable()));
   let dialog!: HTMLDialogElement;
   let input!: HTMLTextAreaElement | HTMLInputElement;
   let status!: HTMLDivElement;
   onMount(() => {
-    save.begin(props.text);
+    textSave.begin(props.text);
     dialog.showModal();
     input.focus();
     input.setSelectionRange(0, 0);
     input.scrollTop = 0;
   });
   createEffect(() => {
-    props.onBlock(save.unavailable() ?? "Finish the content edit before leaving.");
+    props.onBlock(textSave.unavailable() ?? "Finish the content edit before leaving.");
   });
   createEffect(
     on(
-      save.pending,
+      textSave.pending,
       (pending) => {
-        if (!pending && save.error() !== undefined) {
-          if (save.recovery() === undefined) input.focus();
+        if (!pending && textSave.error() !== undefined) {
+          if (textSave.recovery() === undefined) input.focus();
           else status.focus();
         }
       },
@@ -68,8 +68,8 @@ export function TextEditor(props: {
   });
 
   function cancel() {
-    if (save.unavailable() !== undefined) return;
-    save.cancel();
+    if (textSave.unavailable() !== undefined) return;
+    textSave.cancel();
     props.onClose();
   }
 
@@ -98,7 +98,7 @@ export function TextEditor(props: {
             input.focus();
             return;
           }
-          void save.commit(true);
+          void textSave.commit(true);
         }}
       >
         <Show when={needsOwnership() && props.ownership.recoveryLabel}>
@@ -122,12 +122,12 @@ export function TextEditor(props: {
               }}
               aria-label={props.label}
               rows={14}
-              value={save.draft()?.value ?? props.text}
+              value={textSave.draft()?.edited ?? props.text}
               disabled={unavailable() !== undefined}
               aria-describedby={feedback}
               onInput={(event) => {
                 setValidation(undefined);
-                save.change(event.currentTarget.value);
+                textSave.changeDraft(event.currentTarget.value);
               }}
             />
           }
@@ -137,12 +137,12 @@ export function TextEditor(props: {
               input = element;
             }}
             aria-label={props.label}
-            value={save.draft()?.value ?? props.text}
+            value={textSave.draft()?.edited ?? props.text}
             disabled={unavailable() !== undefined}
             aria-describedby={feedback}
             onInput={(event) => {
               setValidation(undefined);
-              save.change(event.currentTarget.value);
+              textSave.changeDraft(event.currentTarget.value);
             }}
           />
         </Show>
@@ -154,15 +154,15 @@ export function TextEditor(props: {
           tabindex="-1"
         >
           <Show when={unavailable()}>{(reason) => <p role="status">{reason()}</p>}</Show>
-          <Show when={save.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
+          <Show when={textSave.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
           <Show when={validation()}>{(message) => <p role="alert">{message()}</p>}</Show>
-          <Show when={save.recovery() !== undefined}>
+          <Show when={textSave.recovery() !== undefined}>
             <button
               type="button"
-              disabled={save.pending()}
+              disabled={textSave.pending()}
               aria-describedby={feedback}
               onClick={() => {
-                void save.reconcile();
+                void textSave.reconcile();
               }}
             >
               Read saved content
@@ -175,8 +175,8 @@ export function TextEditor(props: {
             class="editor-icon-action editor-cancel"
             aria-label="Cancel"
             title="Cancel"
-            disabled={save.unavailable() !== undefined}
-            aria-describedby={save.unavailable() === undefined ? undefined : feedback}
+            disabled={textSave.unavailable() !== undefined}
+            aria-describedby={textSave.unavailable() === undefined ? undefined : feedback}
             onClick={cancel}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">

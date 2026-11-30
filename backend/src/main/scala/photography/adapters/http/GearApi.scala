@@ -13,12 +13,10 @@ import photography.domain.gear.*
 import photography.usecases.gear.GearManager
 import photography.usecases.gear.GearManager.*
 
-trait GearApi[F[_]] extends Routes[F]
-
 object GearApi:
-  def make[F[_]: Async](gear: GearManager[F]): GearApi[F] = new LiveGearApi(gear)
+  def make[F[_]: Async](gear: GearManager[F]): Routes[F] = new LiveGearApi(gear)
 
-  final private class LiveGearApi[F[_]: Async](gear: GearManager[F]) extends GearApi[F] with Http4sDsl[F]:
+  final private class LiveGearApi[F[_]: Async](gear: GearManager[F]) extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "gear"                                => Route.public(readCatalog)
       case request @ POST -> Root / "api" / "cameras"                  => Route.public(createCamera(request))

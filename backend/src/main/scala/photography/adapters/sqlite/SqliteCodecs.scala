@@ -2,7 +2,7 @@ package photography.adapters.sqlite
 
 import cats.syntax.all.*
 import io.github.iltotore.iron.doobie.given
-import org.typelevel.doobie.{Meta, Read, Write}
+import org.typelevel.doobie.{Get, Meta, Read, Write}
 import photography.domain.album.AbsoluteLocation
 import photography.domain.layout.*
 
@@ -16,13 +16,9 @@ private[sqlite] object SqliteCodecs:
       Either.cond(id.toString === value, id, s"Noncanonical UUID: $value")
   }(_.toString)
 
-  given Meta[AbsoluteLocation] = Meta[String].tiemap[AbsoluteLocation] { value =>
+  given Get[AbsoluteLocation] = Get[String].temap[AbsoluteLocation] { value =>
     Either.catchOnly[InvalidPathException](Path.of(value)).leftMap(_.getMessage).flatMap: path =>
       Either.cond(path.isAbsolute, AbsoluteLocation(path), "Expected absolute flag path")
-  } {
-    // $COVERAGE-OFF$
-    _.value.toString
-    // $COVERAGE-ON$
   }
 
   given Read[SlotBox] =
@@ -38,9 +34,7 @@ private[sqlite] object SqliteCodecs:
     case "top_right"    => CaptionCorner.TopRight.asRight[String]
     case "bottom_left"  => CaptionCorner.BottomLeft.asRight[String]
     case "bottom_right" => CaptionCorner.BottomRight.asRight[String]
-    // $COVERAGE-OFF$
-    case other => s"Unknown caption corner $other".asLeft[CaptionCorner]
-    // $COVERAGE-ON$
+    case other          => s"Unknown caption corner $other".asLeft[CaptionCorner]
   } {
     case CaptionCorner.TopLeft     => "top_left"
     case CaptionCorner.TopRight    => "top_right"
@@ -53,9 +47,7 @@ private[sqlite] object SqliteCodecs:
     case "bottom" => SpreadEdge.Bottom.asRight[String]
     case "left"   => SpreadEdge.Left.asRight[String]
     case "right"  => SpreadEdge.Right.asRight[String]
-    // $COVERAGE-OFF$
-    case other => s"Unknown bleed edge $other".asLeft[SpreadEdge]
-    // $COVERAGE-ON$
+    case other    => s"Unknown bleed edge $other".asLeft[SpreadEdge]
   } {
     case SpreadEdge.Top    => "top"
     case SpreadEdge.Bottom => "bottom"

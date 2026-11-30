@@ -30,36 +30,38 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
   private val retirement        = PhotoWriteIntent.Retirement(writeId, chapter, photoId, old)
   private val metadata          = PhotoMetadata(hash = "hash", maybeCapturedLocal = None, PhotoDimensions(width = 10, height = 10))
   private val thumbnailMetadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 5), ThumbnailQuality.Low, bytes = 1)
-    .fold(message => fail(message), identity)
+    .fold(rejection => fail(rejection.diagnostic), identity)
   private val thumbnail = Thumbnail(fresh, version = "v", thumbnailMetadata)
   private val photo     =
     Photo(photoId, chapter, OriginalPhotoLocation(source = "/photos", filename = "one.jpg"), metadata, thumbnail, maybeCaption = None)
   private val error = new RuntimeException("boundary failed")
 
   test("should resolve only known unused locations and preserve every current chapter reference"):
+    val bothLocationsReferenced = (
+      intent = publication,
+      photos = Vector(photo, photo.copy(id = PhotoId(new UUID(0L, 6L)), thumbnail = thumbnail.copy(location = old))),
+      removed = Vector.empty[ThumbnailLocation]
+    )
     Vector(
-      (publication, Vector(photo), Vector(old)),
-      (publication, Vector(photo.copy(thumbnail = thumbnail.copy(location = old))), Vector(fresh)),
-      (publication, Vector.empty[Photo], Vector(fresh, old)),
-      (publication.copy(maybePrevious = None), Vector.empty[Photo], Vector(fresh)),
-      (
-        publication,
-        Vector(photo, photo.copy(id = PhotoId(new UUID(0L, 6L)), thumbnail = thumbnail.copy(location = old))),
-        Vector.empty[ThumbnailLocation]
-      ),
-      (retirement, Vector.empty[Photo], Vector(old)),
-      (retirement, Vector(photo.copy(thumbnail = thumbnail.copy(location = old))), Vector.empty[ThumbnailLocation])
-    ).traverse_ { case (intent, photos, removed) =>
+      (intent = publication, photos = Vector(photo), removed = Vector(old)),
+      (intent = publication, photos = Vector(photo.copy(thumbnail = thumbnail.copy(location = old))), removed = Vector(fresh)),
+      (intent = publication, photos = Vector.empty[Photo], removed = Vector(fresh, old)),
+      (intent = publication.copy(maybePrevious = None), photos = Vector.empty[Photo], removed = Vector(fresh)),
+      bothLocationsReferenced,
+      (intent = retirement, photos = Vector.empty[Photo], removed = Vector(old)),
+      (intent = retirement, photos = Vector(photo.copy(thumbnail = thumbnail.copy(location = old))), removed = Vector.empty[ThumbnailLocation])
+    ).traverse_ { row =>
+      val intent     = row.intent
       val refs       = Refs()
       val pending    = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(intent)).pure[IO]
-      val recovery   = buildRecovery(refs, pending = pending, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])
+      val recovery   = buildRecovery(refs, pending = pending, listed = PhotoRepository.ListResult.Listed(photos = row.photos).pure[IO])
       val superseded = new Transaction[IO, IO]:
         override def run[A](program: IO[A]): IO[A]     = new AssertionError("Superseded import cannot start guarded writes").raiseError[IO, A]
         override def resolve[A](program: IO[A]): IO[A] = program
 
       for
         first     <- recovery.recover
-        resolved  <- buildRecovery(refs, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])(using superseded).resolve(intent)
+        resolved  <- buildRecovery(refs, listed = PhotoRepository.ListResult.Listed(photos = row.photos).pure[IO])(using superseded).resolve(intent)
         second    <- buildRecovery(refs).recover
         deletions <- refs.removed.get
         completed <- refs.completed.get
@@ -68,7 +70,7 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
         assertEquals(first, RecoveryResult.Recovered)
         assertEquals(resolved, RecoveryResult.Recovered)
         assertEquals(second, RecoveryResult.Recovered)
-        assertEquals(deletions, removed ++ removed)
+        assertEquals(deletions, row.removed ++ row.removed)
         assertEquals(completed, Vector(intent.id, intent.id))
         assertEquals(reads, Vector(intent.chapter, intent.chapter))
     }
@@ -103,19 +105,19 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
     }
 
   test("should report cleanup or completion failure and retry supplied unfinished evidence"):
-    Vector(false, true).traverse_ { failCompletion =>
-      Vector(false, true).traverse_ { throwError =>
+    Vector(false, true).traverse_ { completionFails =>
+      Vector(false, true).traverse_ { throwsError =>
         val refs     = Refs()
         val pending  = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
         val cleaning =
-          if failCompletion then ThumbnailStorage.RemoveResult.Removed.pure[IO]
-          else if throwError then error.raiseError[IO, ThumbnailStorage.RemoveResult]
-          else ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
+          if completionFails then ThumbnailStorage.RemoveResult.Removed.pure[IO]
+          else if throwsError then error.raiseError[IO, ThumbnailStorage.RemoveResult]
+          else ThumbnailStorage.RemoveResult.Failed.pure[IO]
         val completing =
-          if !failCompletion then PhotoRepository.CompleteWriteResult.Completed.pure[IO]
-          else if throwError then error.raiseError[IO, PhotoRepository.CompleteWriteResult]
+          if !completionFails then PhotoRepository.CompleteWriteResult.Completed.pure[IO]
+          else if throwsError then error.raiseError[IO, PhotoRepository.CompleteWriteResult]
           else PhotoRepository.CompleteWriteResult.Failed.pure[IO]
-        val issue = if failCompletion then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
+        val issue = if completionFails then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
 
         for
           failed    <- buildRecovery(refs, pending = pending, cleaning = cleaning, completing = completing).recover
@@ -124,26 +126,27 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
           completed <- refs.completed.get
         yield
           assertEquals(failed, RecoveryResult.Failed(issues = Vector(issue)))
-          assertEquals(attempted, if failCompletion then Vector(writeId) else Vector.empty[PhotoWriteIntentId])
+          assertEquals(attempted, if completionFails then Vector(writeId) else Vector.empty[PhotoWriteIntentId])
           assertEquals(retried, RecoveryResult.Recovered)
           assertEquals(completed, attempted :+ writeId)
       }
     }
 
   test("should retain partially cleaned evidence while resolving other writes and safely retry known locations"):
-    val otherId       = PhotoWriteIntentId(new UUID(0L, 7L))
-    val otherLocation = ThumbnailLocation(new UUID(0L, 8L))
-    val otherWrite    = PhotoWriteIntent.Retirement(otherId, chapter, photoId, otherLocation)
-    val refs          = Refs()
-    val pending       = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication, otherWrite)).pure[IO]
-    val remaining     = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
-    val responses     = Ref.unsafe[IO, List[ThumbnailStorage.RemoveResult]](List(
-      ThumbnailStorage.RemoveResult.Failed(error),
+    val otherId          = PhotoWriteIntentId(new UUID(0L, 7L))
+    val otherLocation    = ThumbnailLocation(new UUID(0L, 8L))
+    val otherWrite       = PhotoWriteIntent.Retirement(otherId, chapter, photoId, otherLocation)
+    val refs             = Refs()
+    val pending          = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication, otherWrite)).pure[IO]
+    val remaining        = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
+    val cleanupResponses = List(
+      ThumbnailStorage.RemoveResult.Failed,
       ThumbnailStorage.RemoveResult.Removed,
       ThumbnailStorage.RemoveResult.Removed
-    ))
-    val cleaning = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected cleanup")))
-    val empty    = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]).pure[IO]
+    )
+    val responses = Ref.unsafe[IO, List[ThumbnailStorage.RemoveResult]](cleanupResponses)
+    val cleaning  = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected cleanup")))
+    val empty     = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]).pure[IO]
 
     for
       failed    <- buildRecovery(refs, pending = pending, listed = empty, cleaning = cleaning).recover
@@ -187,7 +190,6 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
     val chapterReads: Ref[IO, Vector[ChapterId]]       = Ref.unsafe(Vector.empty)
     val removed: Ref[IO, Vector[ThumbnailLocation]]    = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildRecovery(
       refs: Refs,
       listed: IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(photos = Vector(photo)).pure[IO],
@@ -204,8 +206,8 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
       override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] = refs.chapterReads.update(_ :+ id) >> listed
       override def save(value: Photo): IO[PhotoRepository.WriteResult]        =
         new AssertionError("Unexpected publication").raiseError[IO, PhotoRepository.WriteResult]
-      override def remove(id: PhotoId): IO[PhotoRepository.WriteResult] =
-        new AssertionError("Unexpected photo removal").raiseError[IO, PhotoRepository.WriteResult]
+      override def remove(id: PhotoId): IO[PhotoRepository.RemoveResult] =
+        new AssertionError("Unexpected photo removal").raiseError[IO, PhotoRepository.RemoveResult]
       override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult] =
         new AssertionError("Unexpected evidence creation").raiseError[IO, PhotoRepository.RecordWriteResult]
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] =
@@ -220,4 +222,3 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
       override def removeThumbnail(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         refs.removed.update(_ :+ location) >> cleaning
     PhotoWriteRecovery.make(photos, storage)
-  // scalafix:on DisableSyntax.defaultArgs

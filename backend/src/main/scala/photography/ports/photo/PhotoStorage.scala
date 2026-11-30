@@ -11,9 +11,8 @@ trait PhotoStorage[F[_]]:
 object PhotoStorage:
   enum DiscoveryResult:
     case Complete(originals: Vector[OriginalPhotoLocation], unsupportedCount: Int :| GreaterEqual[0])
-    case Failed(cause: Throwable)
+    case Failed
 
   enum ReadResult:
     case Read(content: PhotoContent, metadata: PhotoMetadata)
-    case Undecodable, Unstable
-    case Failed(cause: Throwable)
+    case Undecodable, Unstable, Failed

@@ -1,3 +1,9 @@
+import type { Slot, SpreadLayout } from "./Layout";
+import type { PhotoInventory } from "./Photo";
+import type { SpreadPlacement, SpreadSnapshot } from "./Placement";
+
+export type { Slot } from "./Layout";
+
 export interface Country {
   readonly id: string;
   readonly name: string;
@@ -69,7 +75,3 @@ export interface Workspace {
   readonly spreads: readonly Spread[];
   readonly countries: readonly Country[];
 }
-import type { PhotoInventory } from "./Photo";
-import type { SpreadPlacement, SpreadSnapshot } from "./Placement";
-import type { Slot, SpreadLayout } from "./Layout";
-export type { Slot } from "./Layout";

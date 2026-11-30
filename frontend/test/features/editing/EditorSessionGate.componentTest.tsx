@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EditorSessionGate } from "../../../src/features/editing/EditorSessionGate";
@@ -24,7 +25,66 @@ afterAll(() => {
 });
 
 describe("browser identification and tab gate", () => {
-  it("should identify the profile before exposing any application content and retain the application through connection loss", () => {
+  it("should hide application content until the profile is identified", () => {
+    renderGate();
+
+    expect(screen.queryByRole("main")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("should retain an unsaved draft behind the connection-loss dialog", async () => {
+    await renderDraftAfterConnectionLoss();
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
+  });
+
+  it("should refuse dismissing the connection-loss dialog", async () => {
+    await renderDraftAfterConnectionLoss();
+
+    const dispatched = fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+
+    expect(dispatched).toBe(false);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it.each([{ connecting: true }, { connecting: false }])("should reconnect on request while connecting=$connecting", async ({ connecting }) => {
+    const { user, setConnecting, reconnect } = await renderDraftAfterConnectionLoss();
+    setConnecting(connecting);
+
+    await user.click(screen.getByRole("button", { name: "Reconnect browser" }));
+
+    expect(reconnect).toHaveBeenCalledOnce();
+    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
+  });
+
+  it("should hide application content while another tab owns editing", async () => {
+    const { setBlocked } = await renderDraftAfterConnectionLoss();
+
+    setBlocked(true);
+
+    expect(screen.queryByRole("main")).not.toBeInTheDocument();
+  });
+
+  it("should restore the retained draft when the tab regains editing", async () => {
+    const { setBlocked } = await renderDraftAfterConnectionLoss();
+    setBlocked(true);
+
+    setBlocked(false);
+
+    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
+  });
+
+  it("should close the connection-loss dialog once the connection recovers", async () => {
+    const { setMessage } = await renderDraftAfterConnectionLoss();
+
+    setMessage(undefined);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
+  });
+
+  function renderGate() {
     const [opened, setOpened] = createSignal(false);
     const [blocked, setBlocked] = createSignal(false);
     const [message, setMessage] = createSignal<string>();
@@ -39,28 +99,15 @@ describe("browser identification and tab gate", () => {
         </main>
       </EditorSessionGate>
     ));
+    return { setOpened, setBlocked, setMessage, setConnecting, reconnect };
+  }
 
-    expect(screen.queryByRole("main")).not.toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    setOpened(true);
-    setMessage(undefined);
-    const draft = screen.getByRole("textbox", { name: "Retained draft" });
-    fireEvent.input(draft, { target: { value: "Unsaved" } });
-    setMessage("Connection lost.");
-    setConnecting(true);
-    expect(fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }))).toBe(false);
-    expect(screen.getByRole("button", { name: "Reconnect browser" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect browser" }));
-    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
-    setConnecting(false);
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect browser" }));
-    expect(reconnect).toHaveBeenCalledTimes(2);
-    setBlocked(true);
-    expect(screen.queryByRole("main")).not.toBeInTheDocument();
-    setBlocked(false);
-    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
-    setMessage(undefined);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(draft).toHaveValue("Unsaved");
-  });
+  async function renderDraftAfterConnectionLoss() {
+    const user = userEvent.setup();
+    const gate = renderGate();
+    gate.setOpened(true);
+    await user.type(screen.getByRole("textbox", { name: "Retained draft" }), "Unsaved");
+    gate.setMessage("Connection lost.");
+    return { user, ...gate };
+  }
 });

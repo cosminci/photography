@@ -3,10 +3,10 @@ package photography.adapters.http
 import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Json
-import io.circe.syntax.*
-import org.http4s.{Request, Response}
+import org.http4s.{EntityEncoder, MediaType, Request, Response, Status}
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import org.http4s.headers.`Content-Type`
 import photography.adapters.http.Routes.Route
 import photography.domain.album.AlbumId
 import photography.usecases.album.BookExport
@@ -23,10 +23,12 @@ object BookExportApi:
 
     private def exportBook(album: AlbumId): F[Response[F]] =
       exports.exportBook(album).flatMap {
-        case BookExport.Result.Ready(json, filename) =>
-          Ok(json).map(_.putHeaders("Content-Disposition" -> s"""attachment; filename="$filename""""))
+        case BookExport.Result.Ready(artifact, filename) =>
+          Response[F](Status.Ok).withEntity(artifact)(using EntityEncoder.stringEncoder[F])
+            .putHeaders(`Content-Type`(MediaType.application.json), "Content-Disposition" -> s"""attachment; filename="$filename"""").pure[F]
         case BookExport.Result.Blocked(issues) =>
-          UnprocessableContent(Json.obj("code" -> Json.fromString("export_blocked"), "issues" -> issues.asJson))
+          val encodedIssues = Json.fromValues(issues.map(BookExportJson.encodeIssue))
+          UnprocessableContent(Json.obj("code" -> Json.fromString("export_blocked"), "issues" -> encodedIssues))
         case BookExport.Result.NotFound => NotFound(Json.obj("code" -> Json.fromString("album_not_found")))
         case BookExport.Result.Failed   => InternalServerError(Json.obj("code" -> Json.fromString("service_failure")))
       }

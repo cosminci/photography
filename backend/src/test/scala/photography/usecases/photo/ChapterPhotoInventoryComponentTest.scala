@@ -26,8 +26,8 @@ final class ChapterPhotoInventoryComponentTest extends CatsEffectSuite:
       (status = completed, state = ChapterPhotoInventory.ProcessingState.Completed, unsupported = 3, skipped = 2),
       (status = failed, state = ChapterPhotoInventory.ProcessingState.Failed, unsupported = 3, skipped = 2)
     )
-    cases.traverse_ { case (status, state, unsupported, skippedCount) =>
-      val processing = execution.copy(status = status)
+    cases.traverse_ { row =>
+      val processing = execution.copy(status = row.status)
       val unresolved = processing.copy(retirementIssues = Vector(PhotoWriteRecovery.Issue.Listing))
       val response   = PhotoInventory.ListResult.Listed(inventory)
 
@@ -37,9 +37,9 @@ final class ChapterPhotoInventoryComponentTest extends CatsEffectSuite:
       yield
         result match
           case ChapterPhotoInventory.Result.Found(snapshot) =>
-            assertEquals(snapshot.processingState, state)
-            assertEquals(snapshot.unsupportedCount, unsupported)
-            assertEquals(snapshot.skippedCount, skippedCount)
+            assertEquals(snapshot.processingState, row.state)
+            assertEquals(snapshot.unsupportedCount, row.unsupported)
+            assertEquals(snapshot.skippedCount, row.skipped)
           case other => fail(s"Expected chapter inventory, got $other")
         failed match
           case ChapterPhotoInventory.Result.Found(snapshot) => assertEquals(snapshot.processingState, ChapterPhotoInventory.ProcessingState.Failed)
@@ -78,7 +78,7 @@ final class ChapterPhotoInventoryComponentTest extends CatsEffectSuite:
       override def listChapter(id: ChapterId): IO[PhotoInventory.ListResult] =
         refs.inventoryReads.update(_ :+ id).as(read)
     val imports = new ChapterPhotoImport[IO]:
-      override def status(id: ChapterId): IO[ExecutionOutcome] =
+      override def readStatus(id: ChapterId): IO[ExecutionOutcome] =
         refs.statusReads.update(_ :+ id).as(processing)
       override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): IO[Request] =
         new AssertionError("Unexpected preparation").raiseError[IO, Request]

@@ -23,6 +23,8 @@ describe("findComponentsForPath", () => {
     const paths = [
       "scripts/local.py",
       ".agents/skills/agentic-engineering/scripts/check_markdown_wrapping.py",
+      "ci/pyproject.toml",
+      "ci/requirements.txt",
     ];
 
     for (const path of paths) {
@@ -73,6 +75,12 @@ describe("selectAffected", () => {
     const expected = { kind: "some", components: ["backend", "frontend"] };
 
     expect(Selection.selectAffected(paths)).toEqual(expected);
+  });
+
+  it("should check both application components when the HTTP contract changes", () => {
+    const selection = Selection.selectAffected(["specs/http-api.openapi.json"]);
+
+    expect(selection).toEqual({ kind: "some", components: ["backend", "frontend"] });
   });
 
   it("should return all when every component changed", () => {

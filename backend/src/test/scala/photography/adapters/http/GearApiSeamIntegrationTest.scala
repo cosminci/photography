@@ -20,6 +20,66 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   private val lensPath   = s"/api/lenses/${lens.id.value}"
   private val fixedInput = """{"code":" code ","name":"\nName ","kind":"fixed_lens"}"""
   private val lensInput  = """{"code":"lens","name":"Lens","mount":"sony_e","coverage":"full_frame"}"""
+  private val conflictingCreation = CreationScenario(
+    cameraResult = CameraCreateResult.Conflict,
+    lensResult = LensCreateResult.Conflict,
+    status = Status.Conflict,
+    code = "catalog_conflict"
+  )
+  private val failedCreation = CreationScenario(
+    cameraResult = CameraCreateResult.Failed,
+    lensResult = LensCreateResult.Failed,
+    status = Status.InternalServerError,
+    code = "service_failure"
+  )
+  private val uncertainCreation = CreationScenario(
+    cameraResult = CameraCreateResult.Uncertain,
+    lensResult = LensCreateResult.Uncertain,
+    status = Status.InternalServerError,
+    code = "mutation_uncertain"
+  )
+  private val conflictingUpdate = UpdateScenario(
+    cameraResult = CameraUpdateResult.Conflict,
+    lensResult = LensUpdateResult.Conflict,
+    status = Status.Conflict,
+    code = "catalog_conflict"
+  )
+  private val invalidatingUpdate = UpdateScenario(
+    cameraResult = CameraUpdateResult.InvalidatesSelection,
+    lensResult = LensUpdateResult.InvalidatesSelection,
+    status = Status.Conflict,
+    code = "invalidates_selection"
+  )
+  private val failedUpdate = UpdateScenario(
+    cameraResult = CameraUpdateResult.Failed,
+    lensResult = LensUpdateResult.Failed,
+    status = Status.InternalServerError,
+    code = "service_failure"
+  )
+  private val uncertainUpdate = UpdateScenario(
+    cameraResult = CameraUpdateResult.Uncertain,
+    lensResult = LensUpdateResult.Uncertain,
+    status = Status.InternalServerError,
+    code = "mutation_uncertain"
+  )
+  private val missingDeletion = DeletionScenario(
+    cameraResult = CameraDeleteResult.NotFound,
+    lensResult = LensDeleteResult.NotFound,
+    status = Status.NotFound,
+    code = "not_found"
+  )
+  private val failedDeletion = DeletionScenario(
+    cameraResult = CameraDeleteResult.Failed,
+    lensResult = LensDeleteResult.Failed,
+    status = Status.InternalServerError,
+    code = "service_failure"
+  )
+  private val uncertainDeletion = DeletionScenario(
+    cameraResult = CameraDeleteResult.Uncertain,
+    lensResult = LensDeleteResult.Uncertain,
+    status = Status.InternalServerError,
+    code = "mutation_uncertain"
+  )
 
   test("should publish ordered catalogs with every camera optic and lens enum and explicit empty success"):
     val cameras = Vector(camera) ++ LensMount.values.toVector.flatMap: mount =>
@@ -54,7 +114,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
     val checkCameras = cameras.traverse_ { value =>
       val refs           = Refs()
-      val server         = buildGearApi(refs, cameraCreate = CameraCreateResult.Created(value))
+      val server         = buildGearApi(refs, cameraCreateResult = CameraCreateResult.Created(value))
       val expectedCamera = encodeCamera(value)
       val creationInput  = expectedCamera.mapObject(_.remove(key = "id"))
       val updateInput    = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
@@ -71,7 +131,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     }
     val checkLenses = lenses.traverse_ { value =>
       val refs          = Refs()
-      val server        = buildGearApi(refs, lensCreate = LensCreateResult.Created(value))
+      val server        = buildGearApi(refs, lensCreateResult = LensCreateResult.Created(value))
       val expectedLens  = encodeLens(value)
       val creationInput = expectedLens.mapObject(_.remove(key = "id"))
       val updateInput   = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
@@ -90,28 +150,13 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     checkCameras >> checkLenses
 
   Vector(
-    CreationScenario(
-      cameraResult = CameraCreateResult.Conflict,
-      lensResult = LensCreateResult.Conflict,
-      status = Status.Conflict,
-      code = "catalog_conflict"
-    ),
-    CreationScenario(
-      cameraResult = CameraCreateResult.Failed,
-      lensResult = LensCreateResult.Failed,
-      status = Status.InternalServerError,
-      code = "service_failure"
-    ),
-    CreationScenario(
-      cameraResult = CameraCreateResult.Uncertain,
-      lensResult = LensCreateResult.Uncertain,
-      status = Status.InternalServerError,
-      code = "mutation_uncertain"
-    )
+    conflictingCreation,
+    failedCreation,
+    uncertainCreation
   ).foreach { case CreationScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera creation $cameraResult and lens creation $lensResult"):
       val refs          = Refs()
-      val server        = buildGearApi(refs, cameraCreate = cameraResult, lensCreate = lensResult)
+      val server        = buildGearApi(refs, cameraCreateResult = cameraResult, lensCreateResult = lensResult)
       val expectedCalls = Vector(
         Call.CreateCamera(camera.code, camera.friendlyName, camera.kind),
         Call.CreateLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)
@@ -129,34 +174,14 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   Vector(
     UpdateScenario(cameraResult = CameraUpdateResult.Updated, lensResult = LensUpdateResult.Updated, status = Status.NoContent, code = ""),
     UpdateScenario(cameraResult = CameraUpdateResult.NotFound, lensResult = LensUpdateResult.NotFound, status = Status.NotFound, code = "not_found"),
-    UpdateScenario(
-      cameraResult = CameraUpdateResult.Conflict,
-      lensResult = LensUpdateResult.Conflict,
-      status = Status.Conflict,
-      code = "catalog_conflict"
-    ),
-    UpdateScenario(
-      cameraResult = CameraUpdateResult.InvalidatesSelection,
-      lensResult = LensUpdateResult.InvalidatesSelection,
-      status = Status.Conflict,
-      code = "invalidates_selection"
-    ),
-    UpdateScenario(
-      cameraResult = CameraUpdateResult.Failed,
-      lensResult = LensUpdateResult.Failed,
-      status = Status.InternalServerError,
-      code = "service_failure"
-    ),
-    UpdateScenario(
-      cameraResult = CameraUpdateResult.Uncertain,
-      lensResult = LensUpdateResult.Uncertain,
-      status = Status.InternalServerError,
-      code = "mutation_uncertain"
-    )
+    conflictingUpdate,
+    invalidatingUpdate,
+    failedUpdate,
+    uncertainUpdate
   ).foreach { case UpdateScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera update $cameraResult and lens update $lensResult"):
       val refs   = Refs()
-      val server = buildGearApi(refs, cameraUpdate = cameraResult, lensUpdate = lensResult)
+      val server = buildGearApi(refs, cameraUpdateResult = cameraResult, lensUpdateResult = lensResult)
 
       for
         cameraResponse <- send(server, Method.PUT, path = cameraPath, body = fixedInput)
@@ -169,29 +194,14 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   }
   Vector(
     DeletionScenario(cameraResult = CameraDeleteResult.Deleted, lensResult = LensDeleteResult.Deleted, status = Status.NoContent, code = ""),
-    DeletionScenario(
-      cameraResult = CameraDeleteResult.NotFound,
-      lensResult = LensDeleteResult.NotFound,
-      status = Status.NotFound,
-      code = "not_found"
-    ),
+    missingDeletion,
     DeletionScenario(cameraResult = CameraDeleteResult.Used, lensResult = LensDeleteResult.Used, status = Status.Conflict, code = "used"),
-    DeletionScenario(
-      cameraResult = CameraDeleteResult.Failed,
-      lensResult = LensDeleteResult.Failed,
-      status = Status.InternalServerError,
-      code = "service_failure"
-    ),
-    DeletionScenario(
-      cameraResult = CameraDeleteResult.Uncertain,
-      lensResult = LensDeleteResult.Uncertain,
-      status = Status.InternalServerError,
-      code = "mutation_uncertain"
-    )
+    failedDeletion,
+    uncertainDeletion
   ).foreach { case DeletionScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera deletion $cameraResult and lens deletion $lensResult"):
       val refs   = Refs()
-      val server = buildGearApi(refs, cameraDelete = cameraResult, lensDelete = lensResult)
+      val server = buildGearApi(refs, cameraDeleteResult = cameraResult, lensDeleteResult = lensResult)
 
       for
         cameraResponse <- send(server, Method.DELETE, path = cameraPath, body = "")
@@ -227,83 +237,101 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
         case _          => s"DecodingFailure at .$field: !(Should be empty)"
       buildInvalidFields(lensJsonInput, field = field, emptyMessage = emptyMessage)
     }
+    val unknownCameraKind = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"unknown"}""",
+      message = "DecodingFailure at : Choose fixed_lens or interchangeable_lens"
+    )
+    val numericCameraKind = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":1}""",
+      message = "DecodingFailure at .kind: Got value '1' with wrong type, expecting string"
+    )
+    val fixedCameraWithNullMount = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"fixed_lens","mount":null}""",
+      message = "DecodingFailure at : Fixed-lens cameras must omit mount and sensorFormat"
+    )
+    val fixedCameraWithSensorFormat = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"fixed_lens","sensorFormat":"aps_c"}""",
+      message = "DecodingFailure at : Fixed-lens cameras must omit mount and sensorFormat"
+    )
+    val interchangeableCameraWithoutMount = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens"}""",
+      message = "DecodingFailure at .mount: Missing required field"
+    )
+    val cameraWithSensorFormatButNoMount = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","sensorFormat":"aps_c"}""",
+      message = "DecodingFailure at .mount: Missing required field"
+    )
+    val interchangeableCameraWithNullMount = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":null,"sensorFormat":"aps_c"}""",
+      message = "DecodingFailure at .mount: Got value 'null' with wrong type, expecting string"
+    )
+    val interchangeableCameraWithoutSensorFormat = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e"}""",
+      message = "DecodingFailure at .sensorFormat: Missing required field"
+    )
+    val interchangeableCameraWithNullSensorFormat = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e","sensorFormat":null}""",
+      message = "DecodingFailure at .sensorFormat: Got value 'null' with wrong type, expecting string"
+    )
+    val interchangeableCameraWithUnknownMount = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"bad","sensorFormat":"aps_c"}""",
+      message = "DecodingFailure at .mount: Choose sony_e or nikon_z"
+    )
+    val interchangeableCameraWithNumericMount = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":1,"sensorFormat":"aps_c"}""",
+      message = "DecodingFailure at .mount: Got value '1' with wrong type, expecting string"
+    )
+    val interchangeableCameraWithBooleanSensorFormat = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e","sensorFormat":false}""",
+      message = "DecodingFailure at .sensorFormat: Got value 'false' with wrong type, expecting string"
+    )
+    val interchangeableCameraWithUnknownSensorFormat = InvalidGear(
+      body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e","sensorFormat":"bad"}""",
+      message = "DecodingFailure at .sensorFormat: Choose aps_c or full_frame"
+    )
     val invalidCameras = common ++ invalidFixedFields ++ Vector(
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"unknown"}""",
-        message = "DecodingFailure at : Choose fixed_lens or interchangeable_lens"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":1}""",
-        message = "DecodingFailure at .kind: Got value '1' with wrong type, expecting string"
-      ),
+      unknownCameraKind,
+      numericCameraKind,
       InvalidGear(body = """{"code":"code","name":"","kind":"fixed_lens"}""", message = "DecodingFailure at .name: !(Should be empty)"),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"fixed_lens","mount":null}""",
-        message = "DecodingFailure at : Fixed-lens cameras must omit mount and sensorFormat"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"fixed_lens","sensorFormat":"aps_c"}""",
-        message = "DecodingFailure at : Fixed-lens cameras must omit mount and sensorFormat"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens"}""",
-        message = "DecodingFailure at .mount: Missing required field"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","sensorFormat":"aps_c"}""",
-        message = "DecodingFailure at .mount: Missing required field"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":null,"sensorFormat":"aps_c"}""",
-        message = "DecodingFailure at .mount: Got value 'null' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e"}""",
-        message = "DecodingFailure at .sensorFormat: Missing required field"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e","sensorFormat":null}""",
-        message = "DecodingFailure at .sensorFormat: Got value 'null' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"bad","sensorFormat":"aps_c"}""",
-        message = "DecodingFailure at .mount: Choose sony_e or nikon_z"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":1,"sensorFormat":"aps_c"}""",
-        message = "DecodingFailure at .mount: Got value '1' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e","sensorFormat":false}""",
-        message = "DecodingFailure at .sensorFormat: Got value 'false' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","kind":"interchangeable_lens","mount":"sony_e","sensorFormat":"bad"}""",
-        message = "DecodingFailure at .sensorFormat: Choose aps_c or full_frame"
-      )
+      fixedCameraWithNullMount,
+      fixedCameraWithSensorFormat,
+      interchangeableCameraWithoutMount,
+      cameraWithSensorFormatButNoMount,
+      interchangeableCameraWithNullMount,
+      interchangeableCameraWithoutSensorFormat,
+      interchangeableCameraWithNullSensorFormat,
+      interchangeableCameraWithUnknownMount,
+      interchangeableCameraWithNumericMount,
+      interchangeableCameraWithBooleanSensorFormat,
+      interchangeableCameraWithUnknownSensorFormat
+    )
+    val lensWithEmptyName = InvalidGear(
+      body = """{"code":"code","name":"","mount":"sony_e","coverage":"aps_c"}""",
+      message = "DecodingFailure at .name: !(Should be empty)"
+    )
+    val lensWithNullMount = InvalidGear(
+      body = """{"code":"code","name":"Name","mount":null,"coverage":"aps_c"}""",
+      message = "DecodingFailure at .mount: Got value 'null' with wrong type, expecting string"
+    )
+    val lensWithUnknownMount = InvalidGear(
+      body = """{"code":"code","name":"Name","mount":"bad","coverage":"aps_c"}""",
+      message = "DecodingFailure at .mount: Choose sony_e or nikon_z"
+    )
+    val lensWithNumericCoverage = InvalidGear(
+      body = """{"code":"code","name":"Name","mount":"sony_e","coverage":1}""",
+      message = "DecodingFailure at .coverage: Got value '1' with wrong type, expecting string"
+    )
+    val lensWithUnknownCoverage = InvalidGear(
+      body = """{"code":"code","name":"Name","mount":"sony_e","coverage":"bad"}""",
+      message = "DecodingFailure at .coverage: Choose aps_c or full_frame"
     )
     val invalidLenses = common ++ invalidLensFields ++ Vector(
-      InvalidGear(
-        body = """{"code":"code","name":"","mount":"sony_e","coverage":"aps_c"}""",
-        message = "DecodingFailure at .name: !(Should be empty)"
-      ),
+      lensWithEmptyName,
       InvalidGear(body = """{"code":"code","name":"Name","mount":"sony_e"}""", message = "DecodingFailure at .coverage: Missing required field"),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","mount":null,"coverage":"aps_c"}""",
-        message = "DecodingFailure at .mount: Got value 'null' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","mount":"bad","coverage":"aps_c"}""",
-        message = "DecodingFailure at .mount: Choose sony_e or nikon_z"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","mount":"sony_e","coverage":1}""",
-        message = "DecodingFailure at .coverage: Got value '1' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = """{"code":"code","name":"Name","mount":"sony_e","coverage":"bad"}""",
-        message = "DecodingFailure at .coverage: Choose aps_c or full_frame"
-      )
+      lensWithNullMount,
+      lensWithUnknownMount,
+      lensWithNumericCoverage,
+      lensWithUnknownCoverage
     )
     val refs   = Refs()
     val server = buildGearApi(refs)
@@ -331,14 +359,14 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     val refs     = Refs()
     val server   = buildGearApi(refs, catalogResult = CatalogResult.Failed)
     val ids      = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A")
-    val requests = Vector(Method.PUT, Method.DELETE).flatMap(method =>
-      ids.flatMap(id =>
+    val requests = Vector(Method.PUT, Method.DELETE).flatMap { method =>
+      ids.flatMap { id =>
         Vector(
           MissingTarget(method = method, path = s"/api/cameras/$id", resource = "camera"),
           MissingTarget(method = method, path = s"/api/lenses/$id", resource = "lens")
         )
-      )
-    )
+      }
+    }
     val readMissingTargets = requests.traverse_ { case MissingTarget(method, path, resource) =>
       val expected = encodeErrorResponse(Status.NotFound, code = s"${resource}_not_found")
 
@@ -370,45 +398,47 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class DeletionScenario(cameraResult: CameraDeleteResult, lensResult: LensDeleteResult, status: Status, code: String)
 
   private def buildInvalidFields(input: Json, field: String, emptyMessage: String) =
+    val nullField = InvalidGear(
+      body = input.mapObject(_.add(key = field, value = Json.Null)).noSpaces,
+      message = s"DecodingFailure at .$field: Got value 'null' with wrong type, expecting string"
+    )
+    val numericField = InvalidGear(
+      body = input.mapObject(_.add(key = field, value = Json.fromInt(value = 1))).noSpaces,
+      message = s"DecodingFailure at .$field: Got value '1' with wrong type, expecting string"
+    )
     Vector(
       InvalidGear(body = input.mapObject(_.remove(key = field)).noSpaces, message = s"DecodingFailure at .$field: Missing required field"),
-      InvalidGear(
-        body = input.mapObject(_.add(key = field, value = Json.Null)).noSpaces,
-        message = s"DecodingFailure at .$field: Got value 'null' with wrong type, expecting string"
-      ),
-      InvalidGear(
-        body = input.mapObject(_.add(key = field, value = Json.fromInt(value = 1))).noSpaces,
-        message = s"DecodingFailure at .$field: Got value '1' with wrong type, expecting string"
-      ),
+      nullField,
+      numericField,
       InvalidGear(body = input.mapObject(_.add(key = field, value = Json.fromString(value = ""))).noSpaces, message = emptyMessage)
     )
 
   final private case class Refs():
     val calls: Ref[IO, Vector[Call]] = Ref.unsafe(a = Vector.empty[Call])
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildGearApi(
       refs: Refs,
       catalogResult: CatalogResult = CatalogResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
-      cameraCreate: CameraCreateResult = CameraCreateResult.Created(camera),
-      cameraUpdate: CameraUpdateResult = CameraUpdateResult.Updated,
-      cameraDelete: CameraDeleteResult = CameraDeleteResult.Deleted,
-      lensCreate: LensCreateResult = LensCreateResult.Created(lens),
-      lensUpdate: LensUpdateResult = LensUpdateResult.Updated,
-      lensDelete: LensDeleteResult = LensDeleteResult.Deleted
+      cameraCreateResult: CameraCreateResult = CameraCreateResult.Created(camera),
+      cameraUpdateResult: CameraUpdateResult = CameraUpdateResult.Updated,
+      cameraDeleteResult: CameraDeleteResult = CameraDeleteResult.Deleted,
+      lensCreateResult: LensCreateResult = LensCreateResult.Created(lens),
+      lensUpdateResult: LensUpdateResult = LensUpdateResult.Updated,
+      lensDeleteResult: LensDeleteResult = LensDeleteResult.Deleted
   ) =
     val manager = new GearManager[IO]:
       override def readCatalog: IO[CatalogResult] = refs.calls.update(_ :+ Call.Read).as(catalogResult)
       override def createCamera(code: CameraExifCode, name: CameraName, kind: CameraKind): IO[CameraCreateResult] =
-        refs.calls.update(_ :+ Call.CreateCamera(code, name, kind)).as(cameraCreate)
-      override def updateCamera(value: Camera): IO[CameraUpdateResult] = refs.calls.update(_ :+ Call.UpdateCamera(value)).as(cameraUpdate)
-      override def deleteCamera(id: CameraId): IO[CameraDeleteResult]  = refs.calls.update(_ :+ Call.DeleteCamera(id)).as(cameraDelete)
+        refs.calls.update(_ :+ Call.CreateCamera(code, name, kind)).as(cameraCreateResult)
+      override def updateCamera(value: Camera): IO[CameraUpdateResult] = refs.calls.update(_ :+ Call.UpdateCamera(value)).as(cameraUpdateResult)
+      override def deleteCamera(id: CameraId): IO[CameraDeleteResult]  = refs.calls.update(_ :+ Call.DeleteCamera(id)).as(cameraDeleteResult)
       override def createLens(code: LensExifCode, name: LensName, mount: LensMount, coverage: SensorFormat): IO[LensCreateResult] =
-        refs.calls.update(_ :+ Call.CreateLens(code, name, mount, coverage)).as(lensCreate)
-      override def updateLens(value: Lens): IO[LensUpdateResult] = refs.calls.update(_ :+ Call.UpdateLens(value)).as(lensUpdate)
-      override def deleteLens(id: LensId): IO[LensDeleteResult]  = refs.calls.update(_ :+ Call.DeleteLens(id)).as(lensDelete)
+        refs.calls.update(_ :+ Call.CreateLens(code, name, mount, coverage)).as(lensCreateResult)
+      override def updateLens(value: Lens): IO[LensUpdateResult] = refs.calls.update(_ :+ Call.UpdateLens(value)).as(lensUpdateResult)
+      override def deleteLens(id: LensId): IO[LensDeleteResult]  = refs.calls.update(_ :+ Call.DeleteLens(id)).as(lensDeleteResult)
+      override def checkSelection(entries: Vector[CameraSelection]): IO[GearManager.SelectionResult] =
+        new AssertionError("Unexpected selection check").raiseError[IO, GearManager.SelectionResult]
     PublicRoutes(GearApi.make(manager)).orNotFound
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def send(server: HttpApp[IO], method: Method, path: String, body: String) =
     val request = Request[IO](method, Uri.unsafeFromString(s = path)).withEntity(b = body).putHeaders(`Content-Type`(MediaType.application.json))
@@ -439,11 +469,12 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
           "mount"        -> Json.fromString(value = encodeMount(mount)),
           "sensorFormat" -> Json.fromString(value = encodeSensor(sensor))
         )
-    Json.obj((Vector(
+    val identityFields = Vector(
       "id"   -> Json.fromString(value = value.id.value.toString),
       "code" -> Json.fromString(value = value.code),
       "name" -> Json.fromString(value = value.friendlyName)
-    ) ++ optics)*)
+    )
+    Json.obj((identityFields ++ optics)*)
 
   private def encodeLens(value: Lens) =
     Json.obj(

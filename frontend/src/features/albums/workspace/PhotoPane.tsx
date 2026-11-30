@@ -33,42 +33,48 @@ export function PhotoPane(props: {
   );
   const layout = createMemo(() => derivePhotoRows(selection().photos, contentWidth()));
   const geometry = createMemo(
-    () => new Map(layout().rows.flatMap((row) => row.items.map((item) => [`${item.photo.chapterId}/${item.photo.photo.id}`, item] as const))),
+    () =>
+      new Map(
+        layout().rows.flatMap((row) =>
+          row.photoTiles.map((photoTile) => [`${photoTile.photo.chapterId}/${photoTile.photo.photo.id}`, photoTile] as const),
+        ),
+      ),
   );
   const keys = createMemo(() => [...geometry().keys()]);
   const noChapters = () => props.chapters.length === 0;
-  const inventoryNeedsRetry = (id: string) => props.liveStatus !== "live" || props.inventoryErrors[id] !== undefined;
+  const inventoryNeedsRetry = (chapterId: string) => props.liveStatus !== "live" || props.inventoryErrors[chapterId] !== undefined;
   const refreshing = createMemo(() =>
     props.chapters.some(({ id }) => {
-      const request = props.scheduling[id];
-      if (request === "pending") return true;
+      const scheduling = props.scheduling[id];
+      if (scheduling === "pending") return true;
       if (inventoryNeedsRetry(id)) return false;
-      if (request === "queued" || request === "coalesced") return true;
-      const state = props.inventories[id]?.processing.state;
-      return state === "queued" || state === "running";
+      if (scheduling === "queued" || scheduling === "coalesced") return true;
+      const processing = props.inventories[id]?.processing.state;
+      return processing === "queued" || processing === "running";
     }),
   );
   const refreshReason = () => (noChapters() ? "Add a chapter to refresh photos." : refreshing() ? "Processing photos…" : undefined);
+  const gripLabel = () => (collapsed() ? "Expand photo pane" : "Collapse photo pane");
   let group: HTMLDivElement;
   let thumbnails: HTMLDivElement;
   let grip: HTMLButtonElement;
   let drag: { start: number; width: number } | undefined;
   let dragged = false;
 
-  function measure() {
+  function measurePaneLayout() {
     const available = group.getBoundingClientRect().width;
     if (available > 0) setAvailableWidth(available);
     const content = thumbnails.getBoundingClientRect().width;
     if (content > 0) setContentWidth(content);
   }
   onMount(() => {
-    measure();
+    measurePaneLayout();
     let frame: number | undefined;
     const observer = new ResizeObserver(() => {
       if (frame !== undefined) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        measure();
+        measurePaneLayout();
       });
     });
     observer.observe(group);
@@ -86,7 +92,7 @@ export function PhotoPane(props: {
     setResizing(true);
     setCollapsed(false);
     setChosenWidth(limitPhotoWidth(drag.width + event.clientX - drag.start, availableWidth()));
-    measure();
+    measurePaneLayout();
   }
   function endResize() {
     drag = undefined;
@@ -159,24 +165,24 @@ export function PhotoPane(props: {
             <For each={keys()}>
               {(key) => (
                 <Show when={geometry().get(key)}>
-                  {(item) => {
+                  {(photoTile) => {
                     let image!: HTMLImageElement;
                     return (
                       <button
                         type="button"
-                        aria-label={`Choose ${item().photo.photo.filename}`}
+                        aria-label={`Choose ${photoTile().photo.photo.filename}`}
                         draggable={props.unavailable === undefined ? "true" : "false"}
                         disabled={props.unavailable !== undefined}
                         aria-describedby={props.unavailable === undefined ? undefined : "photo-placement-unavailable"}
                         onClick={() => {
                           setDragError(false);
-                          props.onChoosePhoto?.(item().photo.photo.id);
+                          props.onChoosePhoto?.(photoTile().photo.photo.id);
                         }}
                         onDragStart={(event) => {
                           setDragError(
                             !startPhotoDrag(
                               event,
-                              { kind: "photo", photoId: item().photo.photo.id },
+                              { kind: "photo", photoId: photoTile().photo.photo.id },
                               {
                                 image,
                                 frame: event.currentTarget,
@@ -186,24 +192,24 @@ export function PhotoPane(props: {
                           );
                         }}
                         style={{
-                          width: `${String(item().width)}px`,
-                          height: `${String(item().height)}px`,
-                          left: `${String(item().left)}px`,
-                          top: `${String(item().top)}px`,
+                          width: `${String(photoTile().width)}px`,
+                          height: `${String(photoTile().height)}px`,
+                          left: `${String(photoTile().left)}px`,
+                          top: `${String(photoTile().top)}px`,
                         }}
                       >
                         <img
                           ref={(element) => {
                             image = element;
                           }}
-                          src={item().photo.photo.thumbnail.url}
-                          alt={item().photo.photo.filename}
+                          src={photoTile().photo.photo.thumbnail.url}
+                          alt={photoTile().photo.photo.filename}
                           loading="lazy"
                           decoding="async"
                           draggable={false}
-                          style={{ width: `${String(item().width)}px`, height: `${String(item().height)}px` }}
-                          width={item().photo.photo.thumbnail.width}
-                          height={item().photo.photo.thumbnail.height}
+                          style={{ width: `${String(photoTile().width)}px`, height: `${String(photoTile().height)}px` }}
+                          width={photoTile().photo.photo.thumbnail.width}
+                          height={photoTile().photo.photo.thumbnail.height}
                         />
                       </button>
                     );
@@ -234,7 +240,8 @@ export function PhotoPane(props: {
           }}
           type="button"
           class="photo-grip"
-          aria-label={collapsed() ? "Expand photo pane" : "Collapse photo pane"}
+          aria-label={gripLabel()}
+          title={gripLabel()}
           aria-expanded={!collapsed()}
           aria-controls="photo-controls"
           aria-describedby="photo-grip-help"
@@ -262,7 +269,7 @@ export function PhotoPane(props: {
             event.preventDefault();
             setCollapsed(false);
             setChosenWidth(limitPhotoWidth(width() + (event.key === "ArrowRight" ? 16 : -16), availableWidth()));
-            measure();
+            measurePaneLayout();
           }}
         >
           <svg viewBox="0 0 12 20" aria-hidden="true">

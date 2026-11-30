@@ -1,14 +1,14 @@
 import type * as Dagger from "@dagger.io/dagger";
 import { argument, func, object } from "@dagger.io/dagger";
 import { GHCR_REPOSITORY, GHCR_USER, WORKSPACE_IGNORE } from "./buildEnv";
-import { runtimeImage } from "./hooks/image";
-import { assertReleaseVersion, releaseVersion } from "./version";
+import { buildRuntimeImage } from "./hooks/image";
+import { assertReleaseVersion, formatReleaseVersion } from "./version";
 import { checkBackend } from "./hooks/backend";
 import { checkFrontend } from "./hooks/frontend";
 import { checkLocalSetup, checkPipeline } from "./hooks/pipeline";
 import * as Git from "./hooks/git";
 import * as Selection from "./selection";
-import { cacheSnapshot, restoreCache } from "./hooks/cache";
+import { snapshotCache, restoreCache } from "./hooks/cache";
 
 /** Affected-component CI for the photography repository. */
 @object()
@@ -22,7 +22,7 @@ export class Photography {
   ): Promise<Dagger.Directory> {
     await restoreCache(state);
     await this.verify(source, base, all);
-    return cacheSnapshot();
+    return snapshotCache();
   }
 
   /** Maps changed paths relative to `base` (default: the merge-base with origin/main). */
@@ -52,21 +52,23 @@ export class Photography {
           Selection.parseChangedPaths(await Git.readChangedPaths(source, base)),
         );
     const components = Selection.listSelectedComponents(selection);
-    const done: string[] = [];
+    const checkedComponents: string[] = [];
     if (components.includes("backend")) {
       await this.backendCheck(source);
-      done.push("backend");
+      checkedComponents.push("backend");
     }
     if (components.includes("frontend")) {
       await this.frontendCheck(source);
-      done.push("frontend");
+      checkedComponents.push("frontend");
     }
     if (components.includes("pipeline")) {
       await this.pipelineCheck(source);
-      await checkLocalSetup(source).stdout();
-      done.push("pipeline");
+      await this.localSetupCheck(source);
+      checkedComponents.push("pipeline");
     }
-    return done.length === 0 ? "verify: nothing affected" : `verify: ${done.join(", ")} ok`;
+    return checkedComponents.length === 0
+      ? "verify: nothing affected"
+      : `verify: ${checkedComponents.join(", ")} ok`;
   }
 
   @func()
@@ -91,11 +93,18 @@ export class Photography {
   }
 
   @func()
+  localSetupCheck(
+    @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE }) source: Dagger.Directory,
+  ): Promise<string> {
+    return checkLocalSetup(source).stdout();
+  }
+
+  @func()
   async build(
     @argument({ defaultPath: "/", ignore: WORKSPACE_IGNORE }) source: Dagger.Directory,
     version = "dev",
   ): Promise<Dagger.Container> {
-    return runtimeImage(source, {
+    return buildRuntimeImage(source, {
       version,
       revision: (await Git.readHeadSha(source)).trim(),
       created: new Date().toISOString(),
@@ -104,7 +113,7 @@ export class Photography {
 
   @func({ cache: "never" })
   releaseVersion(): string {
-    return releaseVersion(new Date());
+    return formatReleaseVersion(new Date());
   }
 
   @func({ cache: "never" })

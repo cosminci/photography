@@ -2,15 +2,17 @@ import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, untra
 import { AcknowledgedWriteError, AlbumRequestError, type AlbumClient } from "../model/Album";
 import type { Chapter, ChapterDetails, Country } from "../model/Workspace";
 import type { ChapterSave } from "../model/Photo";
-import { sameGear, validateGear, type CameraSelection, type GearCatalog, type GearClient } from "../model/Gear";
+import { isSameGear, validateGear, type CameraSelection, type GearCatalog, type GearClient } from "../model/Gear";
 import { describeFailure } from "../model/Presentation";
 import { CountryPicker } from "./CountryPicker";
-import { chapterDetails, displayCalendarDay, matchesChapterDetails, readCalendarDay, suggestFolder, validateChapter } from "./ChapterDetails";
+import { extractChapterDetails, displayCalendarDay, matchesChapterDetails, readCalendarDay, suggestFolder, validateChapter } from "./ChapterDetails";
 import { createContentSave, type ContentSave } from "./ContentSave";
 import { ChapterGearFields } from "./ChapterGearFields";
 import { GearCatalogDialog } from "./GearCatalogDialog";
 import type { ChapterBookState } from "./ChapterCompensation";
 import "./gear.css";
+
+const defaultChapterCountryCode = "RO";
 
 export function ChapterDialog(props: {
   save: (details: ChapterDetails) => Promise<ChapterSave>;
@@ -19,8 +21,8 @@ export function ChapterDialog(props: {
   countries: readonly Country[];
   homeAvailable: boolean;
   chapter: Pick<Chapter, "kind" | "name" | "countries" | "start" | "end" | "sourceFolder"> | undefined;
-  resources: { client: Pick<AlbumClient, "chapters"> & GearClient; albumId: string; maybeChapterId: string | undefined };
-  onSaved: (result: ChapterSave) => void;
+  resources: { client: Pick<AlbumClient, "readChapters"> & GearClient; albumId: string; maybeChapterId: string | undefined };
+  onSaved: (chapterSave: ChapterSave) => void;
   onReconciled: (chapterId: string) => void;
   onBookSaved?: ((before: ChapterBookState, after: ChapterBookState) => void) | undefined;
   onHistoryBoundary?: () => void;
@@ -30,9 +32,9 @@ export function ChapterDialog(props: {
   returnFocus: () => void;
 }) {
   const existing = untrack(() => props.chapter);
-  let originalDetails = existing === undefined ? undefined : chapterDetails(existing);
+  let originalDetails = existing === undefined ? undefined : extractChapterDetails(existing);
   let savedDetails: ChapterDetails | undefined;
-  let sourceBoundary = false;
+  let sourceFolderChanged = false;
   const firstYear = existing?.start.slice(0, 4) ?? String(untrack(() => props.year));
   const lastYear = existing?.end.slice(0, 4) ?? String(untrack(() => props.year));
   const homeAvailable = untrack(() => props.homeAvailable);
@@ -42,7 +44,9 @@ export function ChapterDialog(props: {
   const [kind, setKind] = createSignal<"vacation" | "home" | "">(existing?.kind ?? (homeAvailable ? "" : "vacation"));
   const [name, setName] = createSignal(existing?.name ?? "");
   const [countries, setCountries] = createSignal<readonly string[]>(
-    untrack(() => existing?.countries ?? props.countries.filter((country) => country.code === "RO").map((country) => country.id)),
+    untrack(
+      () => existing?.countries ?? props.countries.filter((country) => country.code === defaultChapterCountryCode).map((country) => country.id),
+    ),
   );
   const [start, setStart] = createSignal(displayCalendarDay(existing?.start ?? `${firstYear}-01-01`).slice(0, 5));
   const [end, setEnd] = createSignal(displayCalendarDay(existing?.end ?? `${lastYear}-01-01`).slice(0, 5));
@@ -63,26 +67,26 @@ export function ChapterDialog(props: {
   const gear = createContentSave<{ chapterId: string; cameras: readonly CameraSelection[] }, readonly CameraSelection[]>({
     maybeAuthority,
     save: async (draft) => {
-      await resources.client.saveChapterGear(resources.albumId, draft.chapterId, draft.cameras);
+      await resources.client.saveChapterGear({ albumId: resources.albumId, chapterId: draft.chapterId, cameras: draft.cameras });
       return undefined;
     },
     read: async (draft) => {
       const revision = maybeAuthority?.();
-      const saved = await resources.client.chapterGear(resources.albumId, draft.chapterId, controller.signal);
+      const saved = await resources.client.readChapterGear({ albumId: resources.albumId, chapterId: draft.chapterId }, controller.signal);
       if (bookRevision !== revision) {
-        const chapters = await resources.client.chapters(resources.albumId, controller.signal);
+        const chapters = await resources.client.readChapters(resources.albumId, controller.signal);
         if (revision !== maybeAuthority?.()) return saved;
-        const chapter = chapters.find((item) => item.id === draft.chapterId);
+        const chapter = chapters.find((candidateChapter) => candidateChapter.id === draft.chapterId);
         if (chapter === undefined) throw new AlbumRequestError(404, "The saved chapter could not be found.");
-        originalDetails = chapterDetails(chapter);
+        originalDetails = extractChapterDetails(chapter);
         savedDetails = originalDetails;
-        sourceBoundary = false;
+        sourceFolderChanged = false;
         bookRevision = revision;
       }
-      if (gear.recovery() !== "acknowledged" && !sameGear(saved, draft.cameras)) setOriginalGear(saved);
+      if (gear.recovery() !== "acknowledged" && !isSameGear(saved, draft.cameras)) setOriginalGear(saved);
       return saved;
     },
-    equal: (saved, draft) => sameGear(saved, draft.cameras),
+    matchesSaved: (saved, draft) => isSameGear(saved, draft.cameras),
     onCompleted: (draft) => {
       recordBook(draft.cameras);
     },
@@ -98,23 +102,23 @@ export function ChapterDialog(props: {
       return saved.id;
     },
     read: async (details) => {
-      const chapters = await resources.client.chapters(resources.albumId, controller.signal);
+      const chapters = await resources.client.readChapters(resources.albumId, controller.signal);
       const id = receipt()?.id ?? resources.maybeChapterId;
       const chapter =
         id === undefined
-          ? chapters.find((item) => item.kind === details.kind && item.sourceFolder === details.sourceFolder)
-          : chapters.find((item) => item.id === id);
+          ? chapters.find((candidateChapter) => candidateChapter.kind === details.kind && candidateChapter.sourceFolder === details.sourceFolder)
+          : chapters.find((candidateChapter) => candidateChapter.id === id);
       if (chapter === undefined && metadata.recovery() === "acknowledged") throw new AlbumRequestError(404, "The saved chapter could not be found.");
       const matches = chapter !== undefined && matchesChapterDetails(chapter, details);
-      if (chapter !== undefined && metadata.recovery() !== "acknowledged" && !matches) originalDetails = chapterDetails(chapter);
+      if (chapter !== undefined && metadata.recovery() !== "acknowledged" && !matches) originalDetails = extractChapterDetails(chapter);
       return chapter !== undefined && (metadata.recovery() === "acknowledged" || matches) ? chapter.id : undefined;
     },
-    equal: (chapterId) => chapterId !== undefined,
+    matchesSaved: (chapterId) => chapterId !== undefined,
     onCompleted: (details) => {
       bookRevision = maybeAuthority?.();
       savedDetails = details;
-      sourceBoundary = originalDetails?.sourceFolder !== details.sourceFolder;
-      if (sourceBoundary) props.onHistoryBoundary?.();
+      sourceFolderChanged = originalDetails?.sourceFolder !== details.sourceFolder;
+      if (sourceFolderChanged) props.onHistoryBoundary?.();
       else recordBook(originalGear());
     },
     onSaved: (chapterId) => {
@@ -154,10 +158,10 @@ export function ChapterDialog(props: {
     setError(undefined);
     try {
       const [savedCatalog, cameras] = await Promise.all([
-        resources.client.gearCatalog(controller.signal),
+        resources.client.readGearCatalog(controller.signal),
         resources.maybeChapterId === undefined
           ? Promise.resolve([])
-          : resources.client.chapterGear(resources.albumId, resources.maybeChapterId, controller.signal),
+          : resources.client.readChapterGear({ albumId: resources.albumId, chapterId: resources.maybeChapterId }, controller.signal),
       ]);
       if (active) {
         setCatalog(savedCatalog);
@@ -177,7 +181,7 @@ export function ChapterDialog(props: {
   }
   function recordBook(cameras: readonly CameraSelection[] | undefined) {
     const savedGear = originalGear();
-    if (!sourceBoundary && originalDetails !== undefined && savedDetails !== undefined && savedGear !== undefined && cameras !== undefined)
+    if (!sourceFolderChanged && originalDetails !== undefined && savedDetails !== undefined && savedGear !== undefined && cameras !== undefined)
       props.onBookSaved?.({ details: originalDetails, gear: savedGear }, { details: savedDetails, gear: cameras });
   }
   function close() {
@@ -226,7 +230,7 @@ export function ChapterDialog(props: {
     if (resources.maybeChapterId !== undefined && gear.draft() === undefined) gear.begin({ chapterId: resources.maybeChapterId, cameras });
     if (confirmed() === undefined) {
       if (metadata.draft() === undefined) metadata.begin(details);
-      else metadata.change(details);
+      else metadata.changeDraft(details);
       await metadata.commit(true);
     }
     if (revision !== maybeAuthority?.()) {
@@ -242,10 +246,10 @@ export function ChapterDialog(props: {
     const original = originalGear();
     /* v8 ignore next */
     if (chapterId === undefined || cameras === undefined || original === undefined) throw new Error("Chapter gear has not been acquired.");
-    if (sameGear(original, cameras)) closeSaved(chapterId);
+    if (isSameGear(original, cameras)) closeSaved(chapterId);
     else {
       if (gear.draft() === undefined) gear.begin({ chapterId, cameras });
-      else gear.change({ chapterId, cameras });
+      else gear.changeDraft({ chapterId, cameras });
       await gear.commit(reviewed);
     }
   }
@@ -262,7 +266,7 @@ export function ChapterDialog(props: {
     event.preventDefault();
     event.currentTarget.showPicker();
   }
-  function handleCalendarKey(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+  function openCalendarByKey(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
     if (event.key === "Enter" || event.key === " ") openCalendar(event);
   }
   return (
@@ -305,8 +309,8 @@ export function ChapterDialog(props: {
               disabled={metadataBusy()}
               aria-describedby="chapter-feedback"
               onChange={(event) => {
-                const value = event.currentTarget.value;
-                setKind(value === "home" ? "home" : value === "vacation" ? "vacation" : "");
+                const selectedKind = event.currentTarget.value;
+                setKind(selectedKind === "home" ? "home" : selectedKind === "vacation" ? "vacation" : "");
               }}
             >
               <option value="">Choose a type</option>
@@ -362,7 +366,7 @@ export function ChapterDialog(props: {
                       disabled={metadataBusy()}
                       aria-describedby="chapter-feedback"
                       onClick={openCalendar}
-                      onKeyDown={handleCalendarKey}
+                      onKeyDown={openCalendarByKey}
                       onInput={(event) => {
                         if (event.currentTarget.validity.rangeUnderflow || event.currentTarget.validity.rangeOverflow) {
                           setError(`Choose dates within ${firstYear}.`);
@@ -403,7 +407,7 @@ export function ChapterDialog(props: {
                       disabled={metadataBusy()}
                       aria-describedby="chapter-feedback"
                       onClick={openCalendar}
-                      onKeyDown={handleCalendarKey}
+                      onKeyDown={openCalendarByKey}
                       onInput={(event) => {
                         if (event.currentTarget.validity.rangeUnderflow || event.currentTarget.validity.rangeOverflow) {
                           setError(`Choose dates within ${lastYear}.`);

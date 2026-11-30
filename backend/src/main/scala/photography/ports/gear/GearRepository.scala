@@ -2,16 +2,18 @@ package photography.ports.gear
 
 import photography.domain.gear.*
 
-trait GearRepository[F[_]]:
+trait GearRepository[F[_]] extends GearRepository.CatalogRead[F]:
   def createCamera(camera: Camera): F[GearRepository.CameraCreateResult]
   def updateCamera(camera: Camera): F[GearRepository.CameraUpdateResult]
   def deleteCamera(id: CameraId): F[GearRepository.CameraDeleteResult]
   def createLens(lens: Lens): F[GearRepository.LensCreateResult]
   def updateLens(lens: Lens): F[GearRepository.LensUpdateResult]
   def deleteLens(id: LensId): F[GearRepository.LensDeleteResult]
-  def readCatalog: F[GearRepository.CatalogReadResult]
 
 object GearRepository:
+  trait CatalogRead[F[_]]:
+    def readCatalog: F[CatalogReadResult]
+
   enum CameraCreateResult:
     case Created, Conflict, Failed, Uncertain
 

@@ -7,7 +7,7 @@ trait PhotoRepository[Db[_]]:
   def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): Db[PhotoRepository.SaveCaptionResult]
   def listChapter(chapter: ChapterId): Db[PhotoRepository.ListResult]
   def save(photo: Photo): Db[PhotoRepository.WriteResult]
-  def remove(photo: PhotoId): Db[PhotoRepository.WriteResult]
+  def remove(photo: PhotoId): Db[PhotoRepository.RemoveResult]
   def recordWrite(intent: PhotoWriteIntent): Db[PhotoRepository.RecordWriteResult]
   def completeWrite(id: PhotoWriteIntentId): Db[PhotoRepository.CompleteWriteResult]
   def listUnfinishedWrites: Db[PhotoRepository.ListUnfinishedWritesResult]
@@ -15,12 +15,10 @@ trait PhotoRepository[Db[_]]:
 object PhotoRepository:
   enum FindResult:
     case Found(photo: Photo)
-    case NotFound
-    case Failed(cause: Throwable)
+    case NotFound, Failed
 
   enum SaveCaptionResult:
-    case Saved, PhotoNotFound, Uncertain
-    case Failed(cause: Throwable)
+    case Saved, PhotoNotFound, Failed, Uncertain
 
   enum ListResult:
     case Listed(photos: Vector[Photo])
@@ -29,11 +27,14 @@ object PhotoRepository:
   enum WriteResult:
     case Applied, Failed
 
+  enum RemoveResult:
+    case Removed, NotFound, Failed
+
   enum RecordWriteResult:
     case Recorded, Failed
 
   enum CompleteWriteResult:
-    case Completed, Failed
+    case Completed, AlreadyCompleted, Failed
 
   enum ListUnfinishedWritesResult:
     case Listed(intents: Vector[PhotoWriteIntent])

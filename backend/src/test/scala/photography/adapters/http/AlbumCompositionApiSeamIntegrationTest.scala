@@ -20,17 +20,19 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   private val opening        = Member(SpreadId(new UUID(0L, 3L)), maybeChapter = none[ChapterId])
   private val chapterOpening = Member(SpreadId(new UUID(0L, 4L)), maybeChapter = chapter.some)
   private val path           = s"/api/albums/${album.value}/composition"
+  private val contractPath   = "/api/albums/{id}/composition"
 
   test("should expose ordered membership without acquiring spread geometry"):
-    val calls    = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
-    val members  = NonEmptyList.of(opening, chapterOpening)
-    val expected = Json.obj("spreads" -> Json.arr(
+    val calls        = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
+    val members      = NonEmptyList.of(opening, chapterOpening)
+    val savedSpreads = Json.arr(
       Json.obj("id" -> Json.fromString(opening.id.value.toString), "chapter"        -> Json.Null),
       Json.obj("id" -> Json.fromString(chapterOpening.id.value.toString), "chapter" -> Json.fromString(chapter.value.toString))
-    ))
+    )
+    val expected = Json.obj("spreads" -> savedSpreads)
 
     for
-      response  <- read(buildRepository(calls, CompositionResult.Found(members).pure[IO]), path)
+      response  <- readComposition(buildRepository(calls, CompositionResult.Found(members).pure[IO]), path)
       body      <- response.as[Json]
       requested <- calls.get
     yield
@@ -44,9 +46,9 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
     val absent = buildRepository(calls, CompositionResult.AlbumNotFound.pure[IO])
 
     for
-      missing     <- read(absent, path)
+      missing     <- readComposition(absent, path)
       missingBody <- missing.as[Json]
-      invalid     <- read(absent, "/api/albums/1-1-1-1-1/composition")
+      invalid     <- readComposition(absent, "/api/albums/1-1-1-1-1/composition")
       invalidBody <- invalid.as[Json]
       requested   <- calls.get
     yield
@@ -62,7 +64,7 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
     val repository = buildRepository(calls, CompositionResult.Failed(Failure.Unavailable).pure[IO])
 
     for
-      response <- read(repository, path)
+      response <- readComposition(repository, path)
       body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.InternalServerError)
@@ -70,10 +72,11 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildRepository(calls: Ref[IO, Vector[AlbumId]], result: IO[CompositionResult]): AlbumCompositionRepository.MembershipRead[IO] =
     new AlbumCompositionRepository.MembershipRead[IO]:
-      override def composition(id: AlbumId): IO[CompositionResult] =
+      override def readComposition(id: AlbumId): IO[CompositionResult] =
         calls.update(_ :+ id) >> result
-      override def opening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
+      override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         new AssertionError("Unexpected targeted opening read").raiseError[IO, AlbumCompositionRepository.OpeningResult]
 
-  private def read(repository: AlbumCompositionRepository.MembershipRead[IO], path: String) =
-    PublicRoutes(AlbumCompositionApi.make(repository)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
+  private def readComposition(repository: AlbumCompositionRepository.MembershipRead[IO], requestPath: String) =
+    PublicRoutes(AlbumCompositionApi.make(repository)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(requestPath)))
+      .flatTap(response => OpenApiContract.checkFiniteResponse(contractPath, Method.GET, response))

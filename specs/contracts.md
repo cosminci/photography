@@ -9,7 +9,7 @@
 | Photo updates | SSE: `GET /api/albums/{id}/photo-events` | [OpenAPI](http-api.openapi.json#/paths/~1api~1albums~1{id}~1photo-events/get) |
 | Thumbnails | HTTP / JPEG: `GET`, `HEAD /thumbnails/{location}/{version}.jpg` | [OpenAPI](http-api.openapi.json#/paths/~1thumbnails~1{location}~1{version}.jpg) |
 | Browser app | HTTP: `GET`, `HEAD /`, navigation routes and `/assets/...` | Navigation returns app HTML. Missing API routes, media and assets return HTTP errors. |
-| Readiness | HTTP / JSON: `GET /health` | `200 {"status":"ok"}`; [probe limits](operational.md#readiness-logs-and-metrics) |
+| Readiness | HTTP / JSON: `GET /health` | [OpenAPI](http-api.openapi.json#/paths/~1health/get); [probe limits](operational.md#readiness-logs-and-metrics) |
 | InDesign handoff | JSON: `GET /api/albums/{id}/indesign-export` | [JSON Schema](../backend/src/main/resources/indesign-book.schema.json) |
 
 ## Consumed boundaries

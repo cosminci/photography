@@ -1,5 +1,5 @@
 import { Show, createSignal, createUniqueId, onMount } from "solid-js";
-import type { WorkspaceEditingSession } from "./EditorSession";
+import { describeSessionFailure, type WorkspaceEditingSession } from "./EditorSession";
 
 export function BrowserAlias(props: { session: Pick<WorkspaceEditingSession, "alias" | "rename"> }) {
   const [editing, setEditing] = createSignal(false);
@@ -25,7 +25,7 @@ export function BrowserAlias(props: { session: Pick<WorkspaceEditingSession, "al
       await props.session.rename(draft().trim());
       close();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save your name.");
+      setError(failure instanceof Error ? describeSessionFailure(failure) : "Could not save your name.");
     } finally {
       setPending(false);
     }

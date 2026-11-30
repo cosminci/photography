@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { render, screen, waitFor } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import type { ComponentProps } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { AlbumDashboard } from "../../../src/features/albums/dashboard/AlbumDashboard";
@@ -32,7 +33,77 @@ describe("AlbumDashboard", () => {
   const secondPage: AlbumPage = { ...firstPage, albums: [{ ...album, id: "last", title: "Last album" }], page: 2 };
   const empty: AlbumPage = { albums: [], page: 1, pageSize: 6, totalAlbums: 0, totalPages: 0 };
 
-  it("should retain the current albums while paging and allow returning to the previous page", async () => {
+  it("should retain the current albums while the next page loads", async () => {
+    const user = userEvent.setup();
+    await renderPaging();
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByRole("link", { name: "Journey" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("should allow returning to the previous page", async () => {
+    const user = userEvent.setup();
+    const { list, client, finish } = await renderPaging();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    finish(secondPage);
+    await screen.findByRole("link", { name: "Last album" });
+
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+
+    await screen.findByRole("link", { name: "Journey" });
+    expect(list.mock.calls).toEqual([[1], [2], [1]]);
+    expect(vi.mocked(AlbumCard).mock.lastCall?.[0].client).toBe(client);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  });
+
+  it("should show loading while the catalog is read", () => {
+    render(() => <AlbumDashboard client={buildAlbumClient({ list: vi.fn().mockReturnValue(new Promise(() => undefined)) })} />);
+
+    expect(screen.getByRole("status", { name: "Loading albums" })).toBeVisible();
+  });
+
+  it("should retry a failed catalog read without confusing it with an empty catalog", async () => {
+    const user = userEvent.setup();
+    const list = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce(empty);
+    render(() => <AlbumDashboard client={buildAlbumClient({ list })} />);
+    await screen.findByRole("alert");
+
+    await user.click(screen.getByRole("button", { name: "Retry albums" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Add album" })]);
+    expect(screen.queryByRole("navigation", { name: "Album pages" })).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { startingPage: 1, pages: [firstPage], calls: [[1], [1]] },
+    { startingPage: 2, pages: [firstPage, secondPage], calls: [[1], [2], [1]] },
+  ])("should launch creation from page $startingPage and reload the first page once saved", async ({ pages, calls }) => {
+    const { user, list, client } = await renderOnPage(pages);
+    await user.click(screen.getByRole("button", { name: "Add album" }));
+
+    await user.click(screen.getByRole("button", { name: "Saved" }));
+
+    await screen.findByRole("link", { name: "Journey" });
+    expect(screen.getByRole("dialog", { name: "create" })).toBeVisible();
+    expect(vi.mocked(AlbumDialog).mock.lastCall?.[0].client).toBe(client);
+    expect(list.mock.calls).toEqual(calls);
+  });
+
+  it("should restore the Add action when creation closes", async () => {
+    const { user } = await renderOnPage([firstPage]);
+    await user.click(screen.getByRole("button", { name: "Add album" }));
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add album" })).toHaveFocus();
+  });
+
+  async function renderPaging() {
     let finish!: (page: AlbumPage) => void;
     const pending = new Promise<AlbumPage>((resolve) => {
       finish = resolve;
@@ -41,55 +112,20 @@ describe("AlbumDashboard", () => {
     const client = buildAlbumClient({ list });
     render(() => <AlbumDashboard client={client} />);
     await screen.findByRole("link", { name: "Journey" });
+    return { list, client, finish };
+  }
 
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-
-    expect(screen.getByRole("link", { name: "Journey" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-    finish(secondPage);
-    await screen.findByRole("link", { name: "Last album" });
-    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
-    await screen.findByRole("link", { name: "Journey" });
-    expect(list.mock.calls).toEqual([[1], [2], [1]]);
-    expect(vi.mocked(AlbumCard).mock.lastCall?.[0].client).toBe(client);
-    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
-  });
-
-  it("should show loading and retry a failed catalog read without confusing it with an empty catalog", async () => {
-    const list = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce(empty);
-    render(() => <AlbumDashboard client={buildAlbumClient({ list })} />);
-    expect(screen.getByRole("status", { name: "Loading albums" })).toBeVisible();
-    await screen.findByRole("alert");
-
-    fireEvent.click(screen.getByRole("button", { name: "Retry albums" }));
-
-    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Add album" })]);
-    expect(screen.queryByRole("navigation", { name: "Album pages" })).not.toBeInTheDocument();
-    expect(list).toHaveBeenCalledTimes(2);
-  });
-
-  it.each([1, 2])("should launch creation from page %s, reload the first page and restore the Add action on close", async (startingPage) => {
-    const list = vi.fn().mockResolvedValueOnce(firstPage);
-    if (startingPage === 2) list.mockResolvedValueOnce(secondPage);
-    list.mockResolvedValueOnce(firstPage);
+  async function renderOnPage(pages: readonly AlbumPage[]) {
+    const user = userEvent.setup();
+    const list = vi.fn();
+    for (const page of [...pages, firstPage]) list.mockResolvedValueOnce(page);
     const client = buildAlbumClient({ list });
     render(() => <AlbumDashboard client={client} />);
-    await screen.findByRole("link", { name: "Journey" });
-    if (startingPage === 2) {
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
-      await screen.findByRole("link", { name: "Last album" });
+    for (const page of pages.slice(1)) {
+      await user.click(await screen.findByRole("button", { name: "Next" }));
+      await screen.findByRole("link", { name: page.albums[0]?.title ?? "" });
     }
-
-    fireEvent.click(screen.getByRole("button", { name: "Add album" }));
-    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
-
-    await screen.findByRole("link", { name: "Journey" });
-    expect(screen.getByRole("dialog", { name: "create" })).toBeVisible();
-    expect(vi.mocked(AlbumDialog).mock.lastCall?.[0].client).toBe(client);
-    expect(list.mock.calls).toEqual(startingPage === 2 ? [[1], [2], [1]] : [[1], [1]]);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add album" })).toHaveFocus();
-  });
+    await screen.findByRole("link", { name: pages.at(-1)?.albums[0]?.title ?? "" });
+    return { user, list, client };
+  }
 });

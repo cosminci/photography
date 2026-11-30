@@ -3,7 +3,7 @@ ThisBuild / scalafixResolvers += coursierapi.MavenRepository.of(
 )
 scalafixDependencies += "com.cosminci" % "scalafix-custom-rules_2.13" % "0.9.0"
 
-Compile / scalafixConfig := Some(baseDirectory.value / ".scalafix-codecs.conf")
+Compile / scalafixConfig := Some(baseDirectory.value / ".scalafix-main.conf")
 Test / scalafixConfig    := Some(baseDirectory.value / ".scalafix-test.conf")
 
 lazy val compileSemanticdbJar = taskKey[File]("Package production SemanticDB for Test Scalafix")

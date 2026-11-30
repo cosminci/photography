@@ -1,4 +1,5 @@
 import { batch, createSignal, onCleanup, untrack } from "solid-js";
+import { HttpRequestError } from "../../shared/HttpRequestError";
 import { suggestBrowserAlias } from "./BrowserIdentity";
 
 export interface EditingTarget {
@@ -42,7 +43,7 @@ export type TargetSelection = TargetState | { readonly revision: string; readonl
 export interface EditorSessionTransport {
   readonly register: (editorId: string, alias: string, maybeSessionId: string | undefined, maybeSignal?: AbortSignal) => Promise<RegisteredSession>;
   readonly subscribe: (sessionId: string, tabId: string, receive: (event: SessionEvent) => void, signal: AbortSignal) => Promise<void>;
-  readonly heartbeat: (connection: EditorConnection, maybeSignal?: AbortSignal) => Promise<RegisteredSession>;
+  readonly sendHeartbeat: (connection: EditorConnection, maybeSignal?: AbortSignal) => Promise<RegisteredSession>;
   readonly readTarget: (connection: EditorConnection, maybeSignal?: AbortSignal) => Promise<TargetState>;
   readonly select: (connection: EditorConnection, revision: string, target: EditingTarget) => Promise<TargetSelection>;
   readonly renew: (connection: EditorConnection, grantId: string) => Promise<TargetGrant>;
@@ -60,6 +61,12 @@ export class EditorSessionError extends Error {
   }
 }
 
+export class EditorTransportError extends Error {
+  constructor(readonly reason: "invalid_response" | "oversized_event" | "truncated_event" | "unknown_event" | "unbind_failed") {
+    super(reason);
+  }
+}
+
 interface RememberedEditor {
   readonly editorId: string;
   readonly alias: string;
@@ -71,7 +78,7 @@ const storageKey = "photography.editor";
 export function createEditorSession(
   transport: EditorSessionTransport,
   storage: Pick<Storage, "getItem" | "setItem">,
-  identity: () => string,
+  createTabId: () => string,
   editorId: string,
   reloading: boolean,
 ) {
@@ -190,7 +197,7 @@ export function createEditorSession(
       const currentConnection = { sessionId: event.sessionId, tabId: event.tabId, generation: event.generation };
       maybeBinding = currentConnection;
       const observedAt = Date.now();
-      await transport.heartbeat(currentConnection, signal);
+      await transport.sendHeartbeat(currentConnection, signal);
       if (!active() || current !== attempt) return;
       const saved = await transport.readTarget(currentConnection, signal);
       if (!active() || current !== attempt) return;
@@ -284,7 +291,7 @@ export function createEditorSession(
     return active() && connection() !== undefined;
   }
 
-  function headers(): Record<string, string> {
+  function requireAuthorityHeaders(): Record<string, string> {
     const maybeConnection = connection();
     if (!active() || maybeConnection === undefined || Date.now() >= sessionDeadline) {
       forgetAuthority("The session is unconfirmed or expired. Reconnect before editing.");
@@ -301,11 +308,11 @@ export function createEditorSession(
     };
   }
 
-  function targetReason(target: EditingTarget) {
+  function explainTargetBlock(target: EditingTarget) {
     if (!available()) return targetMessage();
     if (targetPending()) return "Confirming editing ownership. Please wait.";
     const maybeSaved = grant();
-    if (maybeSaved !== undefined && sameTarget(maybeSaved.target, target)) return undefined;
+    if (maybeSaved !== undefined && isSameTarget(maybeSaved.target, target)) return undefined;
     return targetMessage() ?? "This spread is view only.";
   }
 
@@ -314,7 +321,7 @@ export function createEditorSession(
     if (!active() || maybeConnection === undefined) return false;
     setTargetPending(true);
     const maybeOwner = maybeOtherOwner();
-    if (target === null || (maybeOwner !== undefined && !sameTarget(maybeOwner.target, target))) setOtherOwner(undefined);
+    if (target === null || (maybeOwner !== undefined && !isSameTarget(maybeOwner.target, target))) setOtherOwner(undefined);
     const maybePreviousTarget = maybeLastTarget;
     maybeLastTarget = target;
     try {
@@ -331,8 +338,8 @@ export function createEditorSession(
           revision = released.revision;
         }
         publishGrant(null, observedAt);
-      } else if (state.grant === null || !sameTarget(state.grant.target, target)) {
-        if (!explicit && maybePreviousTarget !== undefined && maybePreviousTarget !== null && sameTarget(maybePreviousTarget, target)) {
+      } else if (state.grant === null || !isSameTarget(state.grant.target, target)) {
+        if (!explicit && maybePreviousTarget !== undefined && maybePreviousTarget !== null && isSameTarget(maybePreviousTarget, target)) {
           setTargetMessage(maybePreviousMessage ?? "View only.");
           return false;
         }
@@ -364,16 +371,16 @@ export function createEditorSession(
     return transition;
   }
 
-  async function heartbeat() {
+  async function renewEditingLeases() {
     const maybeConnection = connection();
     if (maybeConnection === undefined || maybeConnection === maybeHeartbeatConnection || targetPending()) return;
     maybeHeartbeatConnection = maybeConnection;
     const maybeSaved = grant();
     let renewingTarget = false;
     try {
-      headers();
+      requireAuthorityHeaders();
       const observedAt = Date.now();
-      const session = await transport.heartbeat(maybeConnection);
+      const session = await transport.sendHeartbeat(maybeConnection);
       if (!active() || maybeConnection !== connection()) return;
       sessionDeadline = observedAt + session.leaseSeconds * 1000;
       scheduleExpiry();
@@ -401,10 +408,10 @@ export function createEditorSession(
     setConnecting(false);
   }
 
-  const offline = () => {
+  const interruptOnOffline = () => {
     interrupt("The backend is unreachable. Unsaved drafts are retained. Reconnect before editing.");
   };
-  const pagehide = () => {
+  const releaseOnPageHide = () => {
     const maybeConnection = maybeBinding;
     maybeBinding = undefined;
     interrupt("The page connection was closed. Reconnect before editing; unsaved drafts are retained.");
@@ -414,7 +421,7 @@ export function createEditorSession(
       });
   };
   const timer = window.setInterval(() => {
-    void heartbeat();
+    void renewEditingLeases();
   }, 10_000);
   function scheduleExpiry() {
     clearTimeout(maybeExpiry);
@@ -428,10 +435,10 @@ export function createEditorSession(
       Math.max(0, deadline - Date.now()),
     );
   }
-  window.addEventListener("offline", offline);
-  window.addEventListener("pagehide", pagehide);
+  window.addEventListener("offline", interruptOnOffline);
+  window.addEventListener("pagehide", releaseOnPageHide);
   onCleanup(() => {
-    pagehide();
+    releaseOnPageHide();
     requests.abort();
     setActive(false);
     attempt++;
@@ -439,11 +446,11 @@ export function createEditorSession(
     window.clearInterval(timer);
     clearTimeout(maybeExpiry);
     clearTimeout(maybeReloadRetry);
-    window.removeEventListener("offline", offline);
-    window.removeEventListener("pagehide", pagehide);
+    window.removeEventListener("offline", interruptOnOffline);
+    window.removeEventListener("pagehide", releaseOnPageHide);
   });
   try {
-    tabId = identity();
+    tabId = createTabId();
     untrack(() => {
       void reconnect();
     });
@@ -462,17 +469,17 @@ export function createEditorSession(
     authority,
     lossRevision,
     ownershipRevision,
-    owner: (target: EditingTarget) => {
+    findTargetOwnerAlias: (target: EditingTarget) => {
       const maybeOwner = maybeOtherOwner();
-      return maybeOwner !== undefined && sameTarget(maybeOwner.target, target) ? maybeOwner.alias : undefined;
+      return maybeOwner !== undefined && isSameTarget(maybeOwner.target, target) ? maybeOwner.alias : undefined;
     },
-    headers,
-    targetReason,
+    requireAuthorityHeaders,
+    explainTargetBlock,
     rename,
     reconnect,
     select,
     interrupt,
-    requestSignal: () => requests.signal,
+    requestsAbortSignal: () => requests.signal,
   };
 }
 
@@ -482,20 +489,37 @@ export type WorkspaceEditingSession = Pick<
   | "available"
   | "authority"
   | "lossRevision"
-  | "targetReason"
+  | "explainTargetBlock"
   | "targetPending"
   | "select"
   | "reconnect"
   | "alias"
-  | "owner"
+  | "findTargetOwnerAlias"
   | "ownershipRevision"
   | "rename"
 >;
 
-export function sameTarget(left: EditingTarget, right: EditingTarget): boolean {
+export function isSameTarget(left: EditingTarget, right: EditingTarget): boolean {
   return left.kind === right.kind && left.id === right.id;
 }
 
-function describeSessionFailure(failure: unknown) {
+export function describeSessionFailure(failure: unknown) {
+  if (failure instanceof HttpRequestError && failure.code !== undefined) {
+    return `Browser ownership could not be confirmed (${failure.code}).`;
+  }
+  if (failure instanceof EditorTransportError) {
+    switch (failure.reason) {
+      case "invalid_response":
+        return "The browser tab connection could not be opened.";
+      case "oversized_event":
+        return "The tab connection sent an oversized event.";
+      case "truncated_event":
+        return "The tab connection ended during an event.";
+      case "unknown_event":
+        return "The browser tab connection sent an unknown event.";
+      case "unbind_failed":
+        return "The previous tab connection could not be released.";
+    }
+  }
   return failure instanceof Error ? failure.message : "The backend session could not be confirmed.";
 }

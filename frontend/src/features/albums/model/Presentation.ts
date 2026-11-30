@@ -12,7 +12,26 @@ export function validateYear(value: string): string | undefined {
 }
 
 export function describeFailure(error: unknown): string {
-  return error instanceof AlbumRequestError ? error.message : "The request could not be completed. Please try again.";
+  const fallback = "The request could not be completed. Please try again.";
+  if (!(error instanceof AlbumRequestError)) return fallback;
+  switch (error.code) {
+    case "editor_unavailable":
+      return "Reconnect this browser before saving. Your draft is retained.";
+    case "spread_not_found":
+      return "This spread could not be found. Reload the workspace and try again.";
+    case "composition_changed":
+      return "This chapter's composition changed. Reload saved workspace before choosing the action again.";
+    case "catalog_conflict":
+      return "This catalog entry conflicts with an existing entry.";
+    case "invalidates_selection":
+      return "This change would invalidate saved chapter gear.";
+    case "camera_used":
+      return "This camera is used by a chapter and cannot be deleted.";
+    case "lens_used":
+      return "This lens is used by a chapter and cannot be deleted.";
+    default:
+      return error.detail ?? fallback;
+  }
 }
 
 export function isMissingAlbum(error: unknown): boolean {

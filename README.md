@@ -1,18 +1,18 @@
 # Photography
 
-Album Layout Studio organizes chapter photo collections into persisted books and produces validated InDesign print handoffs.
+Album Layout Studio puts chapter photo collections into saved books and makes validated InDesign print handoffs.
 
 ## Engineering context
 
-| Read when | Document |
+| Topic | Document |
 | --- | --- |
-| Understanding book ownership and editing/processing lifecycles | [Service design](specs/design.md) |
-| Integrating API, print or infrastructure boundaries | [Service contracts](specs/contracts.md) |
-| Choosing test boundaries and suite ownership | [Service testing](specs/testing.md) |
-| Starting, diagnosing or recovering the service | [Service operations](specs/operational.md) |
-| Publishing or installing on Unraid | [NAS runbook](unraid/README.md) |
-| Changing or running Dagger | [Dagger context](ci/specs/design.md), [contracts](ci/specs/contracts.md), [testing](ci/specs/testing.md), [operations](ci/specs/operational.md) |
-| Contributing | [Setup and validation](CONTRIBUTING.md), [engineering principles](DESIGN-PRINCIPLES.md) |
-| Working as a coding agent | [Agent entrypoints](AGENTS.md) |
+| Book ownership and editing/processing lifecycles | [Service design](specs/design.md) |
+| API, print or infrastructure integration boundaries | [Service contracts](specs/contracts.md) |
+| Test boundaries and suite ownership | [Service testing](specs/testing.md) |
+| Service startup, problems and recovery | [Service operations](specs/operational.md) |
+| Publication or installation on Unraid | [NAS runbook](unraid/README.md) |
+| Dagger changes or use | [Dagger context](ci/specs/design.md), [contracts](ci/specs/contracts.md), [testing](ci/specs/testing.md), [operations](ci/specs/operational.md) |
+| Contribution | [Setup, engineering guidance and validation](CONTRIBUTING.md) |
+| Coding-agent work | [Agent entrypoints](AGENTS.md) |
 
 [License: MIT](LICENSE).

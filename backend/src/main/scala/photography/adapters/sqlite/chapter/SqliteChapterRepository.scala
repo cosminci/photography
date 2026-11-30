@@ -46,11 +46,11 @@ object SqliteChapterRepository:
       albumExists(album).attempt.flatMap:
         case Right(false) => SaveDescriptionResult.AlbumNotFound.pure[ConnectionIO]
         case Right(true)  =>
-          writeDescription(album, chapter, text = text).map:
-            case Right(1)    => SaveDescriptionResult.Saved
-            case Right(_)    => SaveDescriptionResult.ChapterNotFound
-            case Left(cause) => SaveDescriptionResult.Failed(cause)
-        case Left(cause) => SaveDescriptionResult.Failed(cause).pure[ConnectionIO]
+          writeDescription(album, chapter, text = text).flatMap:
+            case Right(1)    => SaveDescriptionResult.Saved.pure[ConnectionIO]
+            case Right(_)    => SaveDescriptionResult.ChapterNotFound.pure[ConnectionIO]
+            case Left(cause) => Logger[ConnectionIO].error(cause)("Chapter description write failed").as(SaveDescriptionResult.Failed)
+        case Left(cause) => Logger[ConnectionIO].error(cause)("Chapter description target acquisition failed").as(SaveDescriptionResult.Failed)
 
     override def findSource(chapter: ChapterId): ConnectionIO[SourceResult] =
       sql"SELECT album_id, source_folder FROM chapter WHERE id = ${chapter.value}".query[(UUID, String)].option.flatMap:
@@ -111,7 +111,9 @@ object SqliteChapterRepository:
     private def loadGear(chapter: ChapterId) =
       sql"SELECT camera_id, use_kind FROM chapter_camera WHERE chapter_id = ${chapter.value} ORDER BY rowid"
         .query[(UUID, String)].to[Vector].flatMap: cameras =>
-          cameras.traverse { case (camera, kind) => loadCameraUse(chapter, camera = camera, kind = kind) }
+          cameras.traverse { case (camera, kind) => loadCameraUse(chapter, camera = camera, kind = kind) }.flatMap { entries =>
+            GearSelection.from(entries).leftMap(reason => new IllegalArgumentException(s"Invalid saved chapter gear: $reason")).liftTo[ConnectionIO]
+          }
 
     private def loadCameraUse(chapter: ChapterId, camera: UUID, kind: String) =
       val lenses = sql"SELECT lens_id FROM chapter_camera_lens WHERE chapter_id = ${chapter.value} AND camera_id = $camera ORDER BY rowid"
@@ -124,7 +126,7 @@ object SqliteChapterRepository:
 
     private def replaceSelection(chapter: ChapterId, selection: GearSelection) =
       val remove = sql"DELETE FROM chapter_camera WHERE chapter_id = ${chapter.value}".update.run
-      withSavepoint("chapter_gear")(remove >> selection.traverse_(entry => insertSelection(chapter, entry)))
+      withSavepoint("chapter_gear")(remove >> selection.entries.traverse_(entry => insertSelection(chapter, entry)))
 
     private def insertSelection(chapter: ChapterId, entry: CameraSelection) =
       val (kind, lenses) = entry.use match
@@ -174,8 +176,9 @@ object SqliteChapterRepository:
     private def insertChapter(album: AlbumId, chapter: NewChapter) =
       val start  = chapter.period.firstDay.atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
       val end    = chapter.period.firstDay.plusDays(chapter.period.days).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
-      val insert = sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
-        VALUES (${chapter.id.value}, ${album.value}, ${chapter.name: String}, ${chapter.description},
+      val kind   = encodeChapterKind(chapter.label)
+      val insert = sql"""INSERT INTO chapter (id, album_id, kind, name, description, start_ms, end_ms, position, source_folder)
+        VALUES (${chapter.id.value}, ${album.value}, $kind, ${chapter.label.displayName: String}, ${chapter.description},
                 $start, $end, (SELECT coalesce(max(position), -1) + 1 FROM chapter WHERE album_id = ${album.value}),
                 ${chapter.sourceFolder: String})"""
       persistRow(insert)
@@ -183,9 +186,12 @@ object SqliteChapterRepository:
     private def updateMetadata(command: Update) =
       val start  = command.period.firstDay.atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
       val end    = command.period.firstDay.plusDays(command.period.days).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
-      val update = sql"""UPDATE chapter SET name = ${command.name: String}, start_ms = $start, end_ms = $end,
-        source_folder = ${command.sourceFolder: String} WHERE id = ${command.chapter.value} AND album_id = ${command.album.value}"""
+      val kind   = encodeChapterKind(command.label)
+      val update = sql"""UPDATE chapter SET name = ${command.label.displayName: String}, start_ms = $start, end_ms = $end,
+        source_folder = ${command.sourceFolder: String} WHERE id = ${command.chapter.value} AND album_id = ${command.album.value} AND kind = $kind"""
       persistRow(update)
+
+    private def encodeChapterKind(label: ChapterLabel) = if label.isHome then "home" else "vacation"
 
     private def persistOrder(album: AlbumId, order: NonEmptyList[ChapterId]) =
       val supplied       = order.toList.map(_.value)

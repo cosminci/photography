@@ -1,21 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChapterDialog } from "../../../src/features/albums/workspace/ChapterDialog";
-import { CountryPicker } from "../../../src/features/albums/workspace/CountryPicker";
-import { ChapterGearFields } from "../../../src/features/albums/workspace/ChapterGearFields";
-import { GearCatalogDialog } from "../../../src/features/albums/workspace/GearCatalogDialog";
 import type { ContentSave, createContentSave } from "../../../src/features/albums/workspace/ContentSave";
 import type { ChapterDetails } from "../../../src/features/albums/model/Workspace";
 import type { CameraSelection } from "../../../src/features/albums/model/Gear";
 import { AlbumRequestError } from "../../../src/features/albums/model/Album";
 import { buildAlbumClient } from "./AlbumClientStub";
 
-const saveFactory = vi.hoisted(() => vi.fn());
-vi.mock("../../../src/features/albums/workspace/ContentSave", () => ({ createContentSave: saveFactory }));
-vi.mock("../../../src/features/albums/workspace/CountryPicker", () => ({ CountryPicker: vi.fn(() => null) }));
-vi.mock("../../../src/features/albums/workspace/ChapterGearFields", () => ({ ChapterGearFields: vi.fn(() => null) }));
-vi.mock("../../../src/features/albums/workspace/GearCatalogDialog", () => ({ GearCatalogDialog: vi.fn(() => null) }));
+const createSaveSession = vi.hoisted(() => vi.fn());
+vi.mock("../../../src/features/albums/workspace/ContentSave", () => ({ createContentSave: createSaveSession }));
 
 type Props = Parameters<typeof ChapterDialog>[0];
 interface GearDraft {
@@ -58,10 +53,7 @@ describe("ChapterDialog", () => {
     });
   });
   beforeEach(() => {
-    saveFactory.mockReset();
-    vi.mocked(CountryPicker).mockClear();
-    vi.mocked(ChapterGearFields).mockClear();
-    vi.mocked(GearCatalogDialog).mockClear();
+    createSaveSession.mockReset().mockImplementation(() => buildSaveState<unknown>().state);
   });
   afterEach(cleanup);
   afterAll(() => {
@@ -71,303 +63,729 @@ describe("ChapterDialog", () => {
     else Object.defineProperty(HTMLDialogElement.prototype, "close", nativeClose);
   });
 
-  it("should forward saved resources and child selections and submit complete metadata before changed gear", async () => {
-    const pending = deferred<undefined>();
-    const authority = () => 7;
-    const built = build({ props: { maybeAuthority: authority } });
-    built.metadata.state.commit.mockReturnValue(pending.promise);
-    await ready();
-    const picker = required(vi.mocked(CountryPicker).mock.lastCall?.[0]);
-    const fields = required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]);
+  it("should offer saved countries and cameras when gear is ready", async () => {
+    buildChapterDialogFixture();
 
-    expect(picker.countries).toEqual(countries);
-    expect(picker.selected).toEqual(details.countries);
-    expect(picker.disabled).toBe(false);
-    expect(fields.catalog).toEqual(catalog);
-    expect(fields.selected).toEqual([]);
-    expect(fields.disabled).toBe(false);
-    picker.onChange(["jp"]);
-    fields.onChange(selection);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
-    expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith(details);
-    expect(built.metadata.state.commit).toHaveBeenCalledExactlyOnceWith(true);
-    expect(built.gear.state.begin).toHaveBeenCalledExactlyOnceWith({ chapterId: chapter.id, cameras: selection });
-    expect(built.gear.state.commit).not.toHaveBeenCalled();
+    await waitUntilSaveEnabled();
 
-    const savedId = await built.metadata.options().save(details);
-    built.metadata.options().onCompleted?.(details, savedId);
-    built.metadata.options().onSaved(savedId, details);
-    pending.resolve(undefined);
-    await waitFor(() => {
-      expect(built.gear.state.commit).toHaveBeenCalledExactlyOnceWith(true);
-    });
-    await built.gear.options().save({ chapterId: chapter.id, cameras: selection });
-    built.gear.options().onCompleted?.({ chapterId: chapter.id, cameras: selection }, selection);
-    built.gear.options().onSaved(selection, { chapterId: chapter.id, cameras: selection });
-
-    expect(built.props.save).toHaveBeenCalledExactlyOnceWith(details);
-    expect(built.client.saveChapterGear).toHaveBeenCalledExactlyOnceWith("album", chapter.id, selection);
-    expect(built.props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
-    expect(built.props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
-    expect(built.metadata.options().maybeAuthority).toBe(authority);
-    expect(built.gear.options().maybeAuthority).toBe(authority);
-    expect(built.gear.options().equal(selection, { chapterId: chapter.id, cameras: selection })).toBe(true);
-    expect(built.gear.options().equal([], { chapterId: chapter.id, cameras: selection })).toBe(false);
+    expect(screen.getByRole("button", { name: "Remove Japan" })).toBeEnabled();
+    expect(screen.getByRole("combobox", { name: "Search countries" })).toBeEnabled();
+    const addCamera = screen.getByRole("combobox", { name: "Add camera" });
+    expect(addCamera).toBeEnabled();
+    expect(within(addCamera).getByRole("option", { name: "Camera" })).toHaveProperty("selected", false);
   });
 
-  it.each([false, true])("should not start remaining gear after the editor is disposed with changedGear=%s", async (changedGear) => {
-    const pending = deferred<undefined>();
-    const built = build();
-    built.metadata.state.commit.mockReturnValue(pending.promise);
-    await ready();
-    if (changedGear) required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onChange(selection);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
-    const savedId = await built.metadata.options().save(details);
-    built.metadata.options().onSaved(savedId, details);
+  it("should submit complete metadata before changed gear", async () => {
+    const { user, metadata, gear } = await renderPendingMetadata();
+    await chooseCamera(user, camera.id);
 
-    built.view.unmount();
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    expect(metadata.state.begin).toHaveBeenCalledExactlyOnceWith(details);
+    expect(metadata.state.commit).toHaveBeenCalledExactlyOnceWith(true);
+    expect(gear.state.begin).toHaveBeenCalledExactlyOnceWith({ chapterId: chapter.id, cameras: selection });
+    expect(gear.state.commit).not.toHaveBeenCalled();
+  });
+
+  it("should commit changed gear once metadata is confirmed", async () => {
+    const { user, metadata, gear, pending } = await renderPendingMetadata();
+    await chooseCamera(user, camera.id);
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    metadata.options().onSaved(chapter.id, details);
+    pending.resolve(undefined);
+
+    await waitFor(() => {
+      expect(gear.state.commit).toHaveBeenCalledExactlyOnceWith(true);
+    });
+  });
+
+  it("should save metadata and gear through their owners and publish the saved chapter", async () => {
+    const { user, metadata, gear, pending, props, client } = await renderPendingMetadata();
+    await chooseCamera(user, camera.id);
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    const savedId = await metadata.options().save(details);
+    metadata.options().onCompleted?.(details, savedId);
+    metadata.options().onSaved(savedId, details);
+    pending.resolve(undefined);
+    await waitFor(() => {
+      expect(gear.state.commit).toHaveBeenCalledOnce();
+    });
+    await gear.options().save({ chapterId: chapter.id, cameras: selection });
+    gear.options().onCompleted?.({ chapterId: chapter.id, cameras: selection }, selection);
+    gear.options().onSaved(selection, { chapterId: chapter.id, cameras: selection });
+
+    expect(props.save).toHaveBeenCalledExactlyOnceWith(details);
+    expect(client.saveChapterGear).toHaveBeenCalledExactlyOnceWith({ albumId: "album", chapterId: chapter.id, cameras: selection });
+    expect(props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
+    expect(props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
+  });
+
+  it("should share the editor authority with both saves", async () => {
+    const readTestAuthority = () => 7;
+
+    const { metadata, gear } = await renderPendingMetadata({ maybeAuthority: readTestAuthority });
+
+    expect(metadata.options().maybeAuthority).toBe(readTestAuthority);
+    expect(gear.options().maybeAuthority).toBe(readTestAuthority);
+  });
+
+  it.each([
+    { saved: selection, matches: true },
+    { saved: [], matches: false },
+  ])("should match saved gear $saved as $matches", async ({ saved, matches }) => {
+    const { gear } = await renderPendingMetadata();
+
+    const matched = gear.options().matchesSaved(saved, { chapterId: chapter.id, cameras: selection });
+
+    expect(matched).toBe(matches);
+  });
+
+  it.each([
+    { gearDraft: "unchanged", arrangeGear: () => Promise.resolve() },
+    { gearDraft: "changed", arrangeGear: (user: ReturnType<typeof userEvent.setup>) => chooseCamera(user, camera.id) },
+  ])("should not start remaining gear with the $gearDraft draft after the editor is disposed", async ({ arrangeGear }) => {
+    const { user, metadata, gear, pending, props, client, view } = await renderPendingMetadata();
+    await arrangeGear(user);
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+    const savedId = await metadata.options().save(details);
+    metadata.options().onSaved(savedId, details);
+
+    view.unmount();
     pending.resolve(undefined);
     await pending.promise;
     await Promise.resolve();
 
-    expect(built.props.save).toHaveBeenCalledExactlyOnceWith(details);
-    expect(built.gear.state.commit).not.toHaveBeenCalled();
-    expect(built.client.saveChapterGear).not.toHaveBeenCalled();
-    expect(built.props.onSaved).not.toHaveBeenCalled();
+    expect(props.save).toHaveBeenCalledExactlyOnceWith(details);
+    expect(gear.state.commit).not.toHaveBeenCalled();
+    expect(client.saveChapterGear).not.toHaveBeenCalled();
+    expect(props.onSaved).not.toHaveBeenCalled();
   });
 
   it("should block the remaining gear phase when authority changes during metadata confirmation", async () => {
-    const pending = deferred<undefined>();
     const [authority, setAuthority] = createSignal(1);
-    const built = build({ props: { maybeAuthority: authority } });
-    built.metadata.state.commit.mockReturnValue(pending.promise);
-    await ready();
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
-    built.metadata.options().onSaved(chapter.id, details);
+    const { user, metadata, gear, pending, props } = await renderPendingMetadata({ maybeAuthority: authority });
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+    metadata.options().onSaved(chapter.id, details);
 
     setAuthority(2);
     pending.resolve(undefined);
-    await screen.findByText(
-      "Chapter details are saved; gear remains unresolved. Editing access changed. Review the retained chapter before saving its remaining gear.",
-    );
 
-    expect(built.gear.state.commit).not.toHaveBeenCalled();
-    expect(built.props.onSaved).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "Chapter details are saved; gear remains unresolved. Editing access changed. Review the retained chapter before saving its remaining gear.",
+      ),
+    ).toBeInTheDocument();
+    expect(gear.state.commit).not.toHaveBeenCalled();
+    expect(props.onSaved).not.toHaveBeenCalled();
   });
 
-  it("should keep unresolved metadata and gear read-only and route reconciliation to their respective save owners", async () => {
-    const built = build();
-    await ready();
-    built.metadata.setRecovery("uncertain");
-    built.metadata.setUnavailable("Read saved content before continuing.");
+  it("should keep unresolved metadata read-only", async () => {
+    await renderUnresolvedMetadata();
 
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save chapter" })).toBeDisabled();
-    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
-    expect(built.props.onClose).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Read saved chapter" }));
-    expect(built.metadata.state.reconcile).toHaveBeenCalledOnce();
-    expect(built.gear.state.reconcile).not.toHaveBeenCalled();
-    built.metadata.setRecovery(undefined);
-    built.metadata.setUnavailable(undefined);
-    built.gear.setRecovery("acknowledged");
-    built.gear.setUnavailable("Read saved content before continuing.");
-    fireEvent.click(screen.getByRole("button", { name: "Read saved chapter" }));
-    expect(built.gear.state.reconcile).toHaveBeenCalledOnce();
-    expect(built.props.onSaved).not.toHaveBeenCalled();
   });
 
-  it.each(["existing", "created"] as const)("should acquire the saved $kind chapter identity without repeating metadata writes", async (kind) => {
-    const built = build({
+  it("should ignore native cancellation while metadata is unresolved", async () => {
+    const { props } = await renderUnresolvedMetadata();
+
+    dispatchNativeCancel();
+
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("should route unresolved metadata reconciliation to the metadata save", async () => {
+    const { user, metadata, gear } = await renderUnresolvedMetadata();
+
+    await user.click(screen.getByRole("button", { name: "Read saved chapter" }));
+
+    expect(metadata.state.reconcile).toHaveBeenCalledOnce();
+    expect(gear.state.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("should route unresolved gear reconciliation to the gear save", async () => {
+    const user = userEvent.setup();
+    const { metadata, gear, props } = buildChapterDialogFixture();
+    await waitUntilSaveEnabled();
+    gear.setRecovery("acknowledged");
+    gear.setUnavailable("Read saved content before continuing.");
+
+    await user.click(screen.getByRole("button", { name: "Read saved chapter" }));
+
+    expect(gear.state.reconcile).toHaveBeenCalledOnce();
+    expect(metadata.state.reconcile).not.toHaveBeenCalled();
+    expect(props.onSaved).not.toHaveBeenCalled();
+  });
+
+  const identities = [
+    { kind: "existing", chapter, maybeChapterId: chapter.id, action: "Save chapter" },
+    { kind: "created", chapter: undefined, maybeChapterId: undefined, action: "Add chapter" },
+  ];
+
+  it.each(identities)("should acquire the saved $kind chapter identity", async (identity) => {
+    const { metadata } = await renderIdentity(identity);
+
+    const savedId = await metadata.options().read(details);
+
+    expect(savedId).toBe(chapter.id);
+  });
+
+  it.each([
+    { saved: chapter.id, matches: true },
+    { saved: undefined, matches: false },
+  ])("should match the saved chapter identity $saved as $matches", async ({ saved, matches }) => {
+    const { metadata } = await renderIdentity(requireDefined(identities[0]));
+
+    const matched = metadata.options().matchesSaved(saved, details);
+
+    expect(matched).toBe(matches);
+  });
+
+  it.each(identities)("should report a confirmed $kind chapter on close without repeating metadata writes", async (identity) => {
+    const { user, metadata, props } = await renderIdentity(identity);
+    metadata.options().onSaved(chapter.id, details);
+
+    await user.click(within(screen.getByRole("form", { name: "Chapter details" })).getByRole("button", { name: "Close" }));
+
+    expect(props.onReconciled).toHaveBeenCalledExactlyOnceWith(chapter.id);
+    expect(props.save).not.toHaveBeenCalled();
+  });
+
+  it("should preserve an acknowledged identity and report its absence instead of guessing another chapter", async () => {
+    const built = buildChapterDialogFixture({ client: { readChapters: vi.fn().mockResolvedValue([]) } });
+    await waitUntilSaveEnabled();
+    built.metadata.setRecovery("acknowledged");
+
+    const read = built.metadata.options().read(details);
+
+    await expect(read).rejects.toEqual(new AlbumRequestError(404, "The saved chapter could not be found."));
+    expect(built.props.save).not.toHaveBeenCalled();
+  });
+
+  const observed = { ...chapter, name: "Saved by another editor" };
+
+  it("should not confirm uncertain metadata that differs from the saved chapter", async () => {
+    const { metadata } = await renderObservedChapter();
+
+    const savedId = await metadata.options().read(details);
+
+    expect(savedId).toBeUndefined();
+  });
+
+  it("should record a later correction against the observed saved details", async () => {
+    const { metadata, props } = await renderObservedChapter();
+    await metadata.options().read(details);
+
+    metadata.options().onCompleted?.(details, chapter.id);
+
+    expect(props.onBookSaved).toHaveBeenCalledExactlyOnceWith({ details: { ...details, name: observed.name }, gear: [] }, { details, gear: [] });
+  });
+
+  it("should confirm an acknowledged identity regardless of saved details", async () => {
+    const { metadata, props } = await renderObservedChapter();
+    metadata.setRecovery("acknowledged");
+
+    const savedId = await metadata.options().read(details);
+
+    expect(savedId).toBe(chapter.id);
+    expect(props.save).not.toHaveBeenCalled();
+  });
+
+  const body = {
+    id: "body",
+    code: "body",
+    name: "Body",
+    kind: "interchangeable_lens" as const,
+    mount: "sony_e" as const,
+    sensorFormat: "aps_c" as const,
+  };
+  const lens = { id: "lens", code: "lens", name: "Lens", mount: "sony_e" as const, coverage: "aps_c" as const };
+
+  it("should validate selected gear before metadata", async () => {
+    const { user, metadata } = await renderInterchangeable();
+    await chooseCamera(user, body.id);
+
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one lens");
+    expect(metadata.state.commit).not.toHaveBeenCalled();
+  });
+
+  it("should explain a rejected gear phase after saved metadata", async () => {
+    const { gear } = await rejectGearPhase();
+
+    gear.setError("Gear rejected.");
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Chapter details are saved; gear remains unresolved. Gear rejected.");
+  });
+
+  it("should close a rejected gear phase without another metadata write", async () => {
+    const { user, gear, props, metadata } = await rejectGearPhase();
+    gear.setError("Gear rejected.");
+
+    await user.click(within(screen.getByRole("form", { name: "Chapter details" })).getByRole("button", { name: "Close" }));
+
+    expect(props.save).toHaveBeenCalledExactlyOnceWith(details);
+    expect(props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
+    expect(metadata.state.commit).toHaveBeenCalledOnce();
+  });
+
+  it("should record an unchanged source as a book edit", async () => {
+    const { metadata, props } = buildChapterDialogFixture();
+    await waitUntilSaveEnabled();
+    const edited = { ...details, name: "Osaka" };
+
+    metadata.options().onCompleted?.(edited, chapter.id);
+
+    expect(props.onBookSaved).toHaveBeenCalledExactlyOnceWith({ details, gear: [] }, { details: edited, gear: [] });
+  });
+
+  it("should record a changed source as a history boundary", async () => {
+    const { metadata, gear, props } = buildChapterDialogFixture();
+    await waitUntilSaveEnabled();
+
+    metadata.options().onCompleted?.({ ...details, sourceFolder: "/photos/Osaka" }, chapter.id);
+    gear.options().onCompleted?.({ chapterId: chapter.id, cameras: selection }, selection);
+
+    expect(props.onHistoryBoundary).toHaveBeenCalledExactlyOnceWith();
+    expect(props.onBookSaved).not.toHaveBeenCalled();
+  });
+
+  it("should refuse to save before saved gear loads", async () => {
+    const { metadata } = await renderFailedGearAcquisition();
+
+    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Load saved chapter gear before saving.");
+    expect(metadata.state.commit).not.toHaveBeenCalled();
+  });
+
+  it("should retain the metadata draft while retrying gear acquisition", async () => {
+    const { user } = await renderFailedGearAcquisition();
+
+    await user.click(screen.getByRole("button", { name: "Retry gear" }));
+
+    await waitUntilSaveEnabled();
+    expect(screen.getByRole("textbox", { name: "Location / name" })).toHaveValue("Retained location");
+  });
+
+  it("should read the catalog when management opens", async () => {
+    const { client } = await openCatalogManagement();
+
+    expect(screen.getByRole("dialog", { name: "Gear catalog" })).toBeInTheDocument();
+    expect(client.readGearCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it("should refresh gear choices with managed catalog changes", async () => {
+    const readGearCatalog = vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue({ cameras: [], lenses: [] });
+
+    await openCatalogManagement({ readGearCatalog });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("combobox", { name: "Add camera" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("should return focus to the catalog opener", async () => {
+    const { user, opener } = await openCatalogManagement();
+
+    await user.click(within(screen.getByRole("dialog", { name: "Gear catalog" })).getByRole("button", { name: "Close" }));
+
+    expect(opener).toHaveFocus();
+  });
+
+  it("should close the chapter editor on Cancel", async () => {
+    const user = userEvent.setup();
+    const { props } = buildChapterDialogFixture();
+    await waitUntilSaveEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("should not save while initial gear is loading", () => {
+    const { metadata } = renderPendingGearAcquisition();
+
+    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+
+    expect(metadata.state.commit).not.toHaveBeenCalled();
+  });
+
+  it("should abort pending initial gear acquisition on disposal", () => {
+    const { view, signal } = renderPendingGearAcquisition();
+
+    view.unmount();
+
+    expect(signal.aborted).toBe(true);
+  });
+
+  it.each([
+    {
+      outcome: "resolve",
+      settle: (pending: ReturnType<typeof createDeferred<typeof catalog>>) => {
+        pending.resolve(catalog);
+      },
+    },
+    {
+      outcome: "reject",
+      settle: (pending: ReturnType<typeof createDeferred<typeof catalog>>) => {
+        pending.reject(new Error("Offline after closing"));
+      },
+    },
+  ])("should ignore a late $outcome of initial gear acquisition", async ({ settle }) => {
+    const { view, pending, props } = renderPendingGearAcquisition();
+    view.unmount();
+
+    settle(pending);
+    await pending.promise.catch(() => undefined);
+
+    expect(view.container).toBeEmptyDOMElement();
+    expect(props.onSaved).not.toHaveBeenCalled();
+  });
+
+  it("should present saved dates as day and month", async () => {
+    const { first, last } = await renderYearCrossing();
+
+    expect(first).toHaveValue("31/12");
+    expect(last).toHaveValue("01/01");
+  });
+
+  it("should accept a typed day and month", async () => {
+    const { user, last } = await renderYearCrossing();
+
+    await user.clear(last);
+    await user.type(last, "02/01");
+
+    expect(last).toHaveValue("02/01");
+  });
+
+  it.each([
+    { calendar: "Choose first day from calendar", day: "First day", value: "2026-01-01", message: "Choose dates within 2025.", kept: "31/12" },
+    { calendar: "Choose last day from calendar", day: "Last day", value: "2025-12-31", message: "Choose dates within 2026.", kept: "01/01" },
+  ])("should reject $value outside the fixed year from $calendar", async ({ calendar, day, value, message, kept }) => {
+    await renderYearCrossing();
+
+    fireEvent.input(screen.getByLabelText(calendar), { target: { value } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("textbox", { name: day })).toHaveValue(kept);
+  });
+
+  it("should open the native calendar by click, Enter and Space only", async () => {
+    const { user, firstCalendar } = await renderYearCrossing();
+    const showCalendarPicker = vi.fn();
+    Object.defineProperty(firstCalendar, "showPicker", { configurable: true, value: showCalendarPicker });
+
+    await user.click(firstCalendar);
+    await user.keyboard("{Enter}[Space]{ArrowDown}");
+
+    expect(showCalendarPicker).toHaveBeenCalledTimes(3);
+  });
+
+  it("should leave calendars to the browser without a native picker", async () => {
+    const { user, lastCalendar, last } = await renderYearCrossing();
+
+    await user.click(lastCalendar);
+
+    expect(last).toHaveValue("01/01");
+  });
+
+  it("should reject cleared calendar dates", async () => {
+    const { user, first, last, firstCalendar, lastCalendar, metadata } = await renderYearCrossing();
+    fireEvent.input(firstCalendar, { target: { value: "" } });
+    fireEvent.input(lastCalendar, { target: { value: "" } });
+
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    expect(first).toHaveValue("");
+    expect(last).toHaveValue("");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter valid calendar dates.");
+    expect(metadata.state.commit).not.toHaveBeenCalled();
+  });
+
+  it("should mirror a calendar choice into the day field", async () => {
+    const { first, firstCalendar } = await renderYearCrossing();
+
+    fireEvent.input(firstCalendar, { target: { value: "2025-12-29" } });
+
+    expect(first).toHaveValue("29/12");
+  });
+
+  it("should submit typed and calendar dates within their saved years", async () => {
+    const { user, first, last, lastCalendar, metadata } = await renderYearCrossing();
+    await user.clear(first);
+    await user.type(first, "30/12");
+    fireEvent.input(lastCalendar, { target: { value: "2026-01-02" } });
+
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    expect(last).toHaveValue("02/01");
+    expect(metadata.state.begin).toHaveBeenCalledExactlyOnceWith({ ...details, start: "2025-12-30", end: "2026-01-02" });
+  });
+
+  const home = { kind: "home" as const, countries: ["jp"], sourceFolder: "/photos/MyHome" };
+
+  it("should require an explicit chapter type for a new chapter without reading chapter gear", async () => {
+    const { user, client } = await renderCreation();
+
+    await user.click(screen.getByRole("button", { name: "Add chapter" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose a chapter type.");
+    expect(client.readChapterGear).not.toHaveBeenCalled();
+  });
+
+  it("should apply creation country defaults to a new vacation", async () => {
+    const { user, kind } = await renderCreation();
+
+    await user.selectOptions(kind, "vacation");
+
+    expect(screen.getByRole("button", { name: "Remove Romania" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Location / name" })).toBeInTheDocument();
+  });
+
+  it("should submit Home metadata without vacation fields", async () => {
+    const { user, kind, metadata } = await renderCreation();
+    await describeHome(user, kind);
+
+    await user.click(screen.getByRole("button", { name: "Add chapter" }));
+
+    expect(metadata.state.begin).toHaveBeenCalledExactlyOnceWith(home);
+  });
+
+  it("should change an existing metadata draft on resubmission", async () => {
+    const { user, kind, metadata } = await renderCreation();
+    await describeHome(user, kind);
+    metadata.setDraft({ original: home, edited: home });
+
+    await user.click(screen.getByRole("button", { name: "Add chapter" }));
+
+    expect(metadata.state.changeDraft).toHaveBeenCalledExactlyOnceWith(home);
+    expect(metadata.state.begin).not.toHaveBeenCalled();
+  });
+
+  it("should ignore submission while saving is unavailable", async () => {
+    const { user, kind, metadata } = await renderCreation();
+    await describeHome(user, kind);
+    metadata.setUnavailable("Saving content. Please wait.");
+
+    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+
+    expect(metadata.state.commit).not.toHaveBeenCalled();
+  });
+
+  const gearDraft = { chapterId: chapter.id, cameras: selection };
+
+  it("should reacquire book metadata for a new access generation", async () => {
+    const { gear, client } = await renderAuthorityChange();
+
+    const saved = await gear.options().read(gearDraft);
+
+    expect(saved).toEqual([]);
+    expect(client.readChapters).toHaveBeenCalledTimes(1);
+    expect(client.readChapterGear).toHaveBeenCalledWith({ albumId: "album", chapterId: chapter.id }, expect.any(AbortSignal));
+  });
+
+  it("should record gear against reacquired book metadata", async () => {
+    const { gear, props } = await renderAuthorityChange();
+    await gear.options().read(gearDraft);
+
+    gear.options().onCompleted?.(gearDraft, selection);
+
+    expect(props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
+  });
+
+  it("should fence a superseded metadata read", async () => {
+    const { gear, client, setAuthority } = await renderAuthorityChange();
+    const metadata = createDeferred<readonly (typeof chapter)[]>();
+    vi.mocked(client.readChapters).mockReturnValueOnce(metadata.promise);
+    const read = gear.options().read(gearDraft);
+    await waitFor(() => {
+      expect(client.readChapters).toHaveBeenCalledTimes(1);
+    });
+
+    setAuthority(3);
+    metadata.resolve([chapter]);
+
+    expect(await read).toEqual([]);
+  });
+
+  it("should reject a gear read when the chapter no longer exists", async () => {
+    const { gear, client } = await renderAuthorityChange();
+    vi.mocked(client.readChapters).mockResolvedValue([]);
+
+    const read = gear.options().read(gearDraft);
+
+    await expect(read).rejects.toBeInstanceOf(AlbumRequestError);
+  });
+
+  it("should not reacquire metadata within one access generation", async () => {
+    const { gear, client } = await renderAuthorityChange();
+    await gear.options().read(gearDraft);
+
+    const saved = await gear.options().read({ chapterId: chapter.id, cameras: [] });
+
+    expect(saved).toEqual([]);
+    expect(client.readChapters).toHaveBeenCalledTimes(1);
+  });
+
+  it("should resume remaining gear only after confirmed metadata readback", async () => {
+    const { user, metadata, gear, readback } = await renderUncertainMetadataWithChangedGear();
+    await user.click(screen.getByRole("button", { name: "Read saved chapter" }));
+
+    metadata.options().onSaved(chapter.id, details);
+    metadata.setRecovery(undefined);
+    readback.resolve(undefined);
+
+    await waitFor(() => {
+      expect(gear.state.commit).toHaveBeenCalledWith(false);
+    });
+    expect(gear.state.begin).toHaveBeenCalledExactlyOnceWith({ chapterId: chapter.id, cameras: selection });
+  });
+
+  it("should route later gear reconciliation to the gear save", async () => {
+    const { user, gear, props } = await resumeRemainingGear();
+    gear.setRecovery("acknowledged");
+
+    await user.click(screen.getByRole("button", { name: "Read saved chapter" }));
+
+    expect(gear.state.reconcile).toHaveBeenCalledOnce();
+    expect(props.save).not.toHaveBeenCalled();
+  });
+
+  it("should change the retained gear draft without another metadata write", async () => {
+    const { user, gear, metadata } = await resumeRemainingGear();
+    gear.setDraft({ original: { chapterId: chapter.id, cameras: [] }, edited: { chapterId: chapter.id, cameras: selection } });
+
+    await user.click(screen.getByRole("button", { name: "Save gear" }));
+
+    await waitFor(() => {
+      expect(gear.state.changeDraft).toHaveBeenCalledWith({ chapterId: chapter.id, cameras: selection });
+    });
+    expect(metadata.state.commit).not.toHaveBeenCalled();
+  });
+
+  it("should finish as reconciled once gear matches the saved selection", async () => {
+    const { user, gear, props } = await resumeRemainingGear();
+    gear.setDraft({ original: { chapterId: chapter.id, cameras: [] }, edited: { chapterId: chapter.id, cameras: selection } });
+    await user.click(screen.getByRole("button", { name: "Remove Camera from chapter" }));
+
+    await user.click(screen.getByRole("button", { name: "Save gear" }));
+
+    await waitFor(() => {
+      expect(props.onReconciled).toHaveBeenCalledExactlyOnceWith(chapter.id);
+    });
+  });
+
+  function chooseCamera(user: ReturnType<typeof userEvent.setup>, id: string) {
+    return user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), id);
+  }
+
+  function dispatchNativeCancel() {
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  }
+
+  async function renderPendingMetadata(props: Partial<Props> = {}) {
+    const pending = createDeferred<undefined>();
+    const built = buildChapterDialogFixture({ props });
+    built.metadata.state.commit.mockReturnValue(pending.promise);
+    await waitUntilSaveEnabled();
+    return { ...built, pending, user: userEvent.setup() };
+  }
+
+  async function renderUnresolvedMetadata() {
+    const built = buildChapterDialogFixture();
+    await waitUntilSaveEnabled();
+    built.metadata.setRecovery("uncertain");
+    built.metadata.setUnavailable("Read saved content before continuing.");
+    return { ...built, user: userEvent.setup() };
+  }
+
+  async function renderIdentity(identity: (typeof identities)[number]) {
+    const built = buildChapterDialogFixture({
       props: {
-        chapter: kind === "created" ? undefined : chapter,
+        chapter: identity.chapter,
         resources: {
           albumId: "album",
-          maybeChapterId: kind === "created" ? undefined : chapter.id,
+          maybeChapterId: identity.maybeChapterId,
           client: buildAlbumClient({
-            gearCatalog: vi.fn().mockResolvedValue(catalog),
-            chapterGear: vi.fn().mockResolvedValue([]),
-            chapters: vi.fn().mockResolvedValue([chapter]),
+            readGearCatalog: vi.fn().mockResolvedValue(catalog),
+            readChapterGear: vi.fn().mockResolvedValue([]),
+            readChapters: vi.fn().mockResolvedValue([chapter]),
           }),
         },
       },
     });
-    await ready(kind === "created" ? "Add chapter" : "Save chapter");
-    const options = built.metadata.options();
+    await waitUntilSaveEnabled(identity.action);
+    return { ...built, user: userEvent.setup() };
+  }
 
-    expect(await options.read(details)).toBe(chapter.id);
-    expect(options.equal(chapter.id, details)).toBe(true);
-    expect(options.equal(undefined, details)).toBe(false);
-    options.onSaved(chapter.id, details);
-    fireEvent.click(within(screen.getByRole("form", { name: "Chapter details" })).getByRole("button", { name: "Close" }));
+  async function renderObservedChapter() {
+    const built = buildChapterDialogFixture({ client: { readChapters: vi.fn().mockResolvedValue([observed]) } });
+    await waitUntilSaveEnabled();
+    return built;
+  }
 
-    expect(built.props.onReconciled).toHaveBeenCalledExactlyOnceWith(chapter.id);
-    expect(built.props.save).not.toHaveBeenCalled();
-  });
+  async function renderInterchangeable() {
+    const built = buildChapterDialogFixture({ client: { readGearCatalog: vi.fn().mockResolvedValue({ cameras: [body], lenses: [lens] }) } });
+    await waitUntilSaveEnabled();
+    return { ...built, user: userEvent.setup() };
+  }
 
-  it("should preserve an acknowledged identity and report its absence instead of guessing another chapter", async () => {
-    const built = build({ client: { chapters: vi.fn().mockResolvedValue([]) } });
-    await ready();
-    built.metadata.setRecovery("acknowledged");
-
-    await expect(built.metadata.options().read(details)).rejects.toEqual(new AlbumRequestError(404, "The saved chapter could not be found."));
-    expect(built.props.save).not.toHaveBeenCalled();
-  });
-
-  it("should compare uncertain metadata against the saved chapter and use its observed details when recording a later correction", async () => {
-    const observed = { ...chapter, name: "Saved by another editor" };
-    const built = build({ client: { chapters: vi.fn().mockResolvedValue([observed]) } });
-    await ready();
-
-    expect(await built.metadata.options().read(details)).toBeUndefined();
-    built.metadata.options().onCompleted?.(details, chapter.id);
-
-    expect(built.props.onBookSaved).toHaveBeenCalledExactlyOnceWith(
-      { details: { ...details, name: observed.name }, gear: [] },
-      { details, gear: [] },
-    );
-    built.metadata.setRecovery("acknowledged");
-    expect(await built.metadata.options().read(details)).toBe(chapter.id);
-    expect(built.props.save).not.toHaveBeenCalled();
-  });
-
-  it("should validate selected gear before metadata and allow closing a rejected gear phase without another metadata write", async () => {
-    const body = {
-      id: "body",
-      code: "body",
-      name: "Body",
-      kind: "interchangeable_lens" as const,
-      mount: "sony_e" as const,
-      sensorFormat: "aps_c" as const,
-    };
-    const lens = { id: "lens", code: "lens", name: "Lens", mount: "sony_e" as const, coverage: "aps_c" as const };
-    const built = build({ client: { gearCatalog: vi.fn().mockResolvedValue({ cameras: [body], lenses: [lens] }) } });
-    await ready();
-    const fields = required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]);
-
-    fields.onChange([{ cameraId: body.id, lensIds: [] }]);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one lens");
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    fields.onChange([{ cameraId: body.id, lensIds: [lens.id] }]);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
+  async function rejectGearPhase() {
+    const built = await renderInterchangeable();
+    await chooseCamera(built.user, body.id);
+    await built.user.selectOptions(screen.getByRole("combobox", { name: "Add lens for Body" }), lens.id);
+    await built.user.click(screen.getByRole("button", { name: "Save chapter" }));
     const savedId = await built.metadata.options().save(details);
     built.metadata.options().onSaved(savedId, details);
-    built.gear.setError("Gear rejected.");
-    expect(screen.getByRole("alert")).toHaveTextContent("Chapter details are saved; gear remains unresolved. Gear rejected.");
-    fireEvent.click(within(screen.getByRole("form", { name: "Chapter details" })).getByRole("button", { name: "Close" }));
+    return built;
+  }
 
-    expect(built.props.save).toHaveBeenCalledExactlyOnceWith(details);
-    expect(built.props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
-    expect(built.metadata.state.commit).toHaveBeenCalledOnce();
-  });
-
-  it("should record an unchanged source as a book edit and a changed source as a history boundary", async () => {
-    const built = build();
-    await ready();
-    const edited = { ...details, name: "Osaka" };
-    const relocated = { ...details, sourceFolder: "/photos/Osaka" };
-
-    built.metadata.options().onCompleted?.(edited, chapter.id);
-    expect(built.props.onBookSaved).toHaveBeenCalledExactlyOnceWith({ details, gear: [] }, { details: edited, gear: [] });
-    built.metadata.options().onCompleted?.(relocated, chapter.id);
-    built.gear.options().onCompleted?.({ chapterId: chapter.id, cameras: selection }, selection);
-    expect(built.props.onHistoryBoundary).toHaveBeenCalledExactlyOnceWith();
-    expect(built.props.onBookSaved).toHaveBeenCalledOnce();
-  });
-
-  it("should retain a failed gear acquisition and metadata draft until retry and forward catalog management", async () => {
-    const gearCatalog = vi.fn().mockRejectedValueOnce(new Error("Catalog offline")).mockResolvedValue(catalog);
-    const built = build({ client: { gearCatalog } });
+  async function renderFailedGearAcquisition() {
+    const readGearCatalog = vi.fn().mockRejectedValueOnce(new Error("Catalog offline")).mockResolvedValue(catalog);
+    const built = buildChapterDialogFixture({ client: { readGearCatalog } });
     await screen.findByRole("alert");
-    fireEvent.input(screen.getByRole("textbox", { name: "Location / name" }), { target: { value: "Retained location" } });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    const user = userEvent.setup();
+    await user.clear(screen.getByRole("textbox", { name: "Location / name" }));
+    await user.type(screen.getByRole("textbox", { name: "Location / name" }), "Retained location");
+    return { ...built, user };
+  }
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Load saved chapter gear before saving.");
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry gear" }));
-    await ready();
-    expect(screen.getByRole("textbox", { name: "Location / name" })).toHaveValue("Retained location");
-    const opener = screen.getByRole<HTMLButtonElement>("button", { name: "Save chapter" });
-    required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onManage(opener);
-    const managed = required(vi.mocked(GearCatalogDialog).mock.lastCall?.[0]);
-    expect(managed.client).toBe(built.client);
-    managed.onChanged({ cameras: [], lenses: [] });
-    expect(required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).catalog).toEqual({ cameras: [], lenses: [] });
-    managed.onClose();
-    managed.returnFocus();
-    expect(opener).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(built.props.onClose).toHaveBeenCalledOnce();
-  });
+  async function openCatalogManagement(client: Partial<Props["resources"]["client"]> = {}) {
+    const built = buildChapterDialogFixture({ client });
+    await waitUntilSaveEnabled();
+    const user = userEvent.setup();
+    const opener = screen.getByRole("button", { name: "Manage catalog" });
+    await user.click(opener);
+    return { ...built, user, opener };
+  }
 
-  it.each(["resolve", "reject"] as const)("should abort pending initial gear acquisition and ignore its late $outcome", async (outcome) => {
-    const pending = deferred<typeof catalog>();
-    const gearCatalog = vi.fn<Props["resources"]["client"]["gearCatalog"]>().mockReturnValue(pending.promise);
-    const built = build({ client: { gearCatalog } });
-    const signal = required(gearCatalog.mock.lastCall?.[0]);
+  function renderPendingGearAcquisition() {
+    const pending = createDeferred<typeof catalog>();
+    const readGearCatalog = vi.fn<Props["resources"]["client"]["readGearCatalog"]>().mockReturnValue(pending.promise);
+    const built = buildChapterDialogFixture({ client: { readGearCatalog } });
+    return { ...built, pending, signal: requireDefined(readGearCatalog.mock.lastCall?.[0]) };
+  }
 
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    built.view.unmount();
-    expect(signal.aborted).toBe(true);
-    if (outcome === "resolve") {
-      pending.resolve(catalog);
-      await pending.promise;
-    } else {
-      pending.reject(new Error("Offline after closing"));
-      await expect(pending.promise).rejects.toThrow("Offline after closing");
-    }
-    expect(ChapterGearFields).not.toHaveBeenCalled();
-    expect(built.props.onSaved).not.toHaveBeenCalled();
-  });
+  async function renderYearCrossing() {
+    const built = buildChapterDialogFixture({ props: { chapter: { ...chapter, start: "2025-12-31", end: "2026-01-01" } } });
+    await waitUntilSaveEnabled();
+    return {
+      ...built,
+      user: userEvent.setup(),
+      first: screen.getByRole("textbox", { name: "First day" }),
+      last: screen.getByRole("textbox", { name: "Last day" }),
+      firstCalendar: screen.getByLabelText("Choose first day from calendar"),
+      lastCalendar: screen.getByLabelText("Choose last day from calendar"),
+    };
+  }
 
-  it("should edit day/month through typing and native calendars without changing saved years", async () => {
-    const picker = vi.fn();
-    const saved = { ...chapter, start: "2025-12-31", end: "2026-01-01" };
-    const built = build({ props: { chapter: saved } });
-    await ready();
-    const first = screen.getByRole("textbox", { name: "First day" });
-    const last = screen.getByRole("textbox", { name: "Last day" });
-    const firstCalendar = screen.getByLabelText("Choose first day from calendar");
-    const lastCalendar = screen.getByLabelText("Choose last day from calendar");
-    Object.defineProperty(firstCalendar, "showPicker", { configurable: true, value: picker });
-
-    expect(first).toHaveValue("31/12");
-    expect(last).toHaveValue("01/01");
-    fireEvent.input(last, { target: { value: "02/01" } });
-    expect(last).toHaveValue("02/01");
-    fireEvent.input(firstCalendar, { target: { value: "2026-01-01" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose dates within 2025.");
-    expect(first).toHaveValue("31/12");
-    fireEvent.input(lastCalendar, { target: { value: "2025-12-31" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose dates within 2026.");
-    expect(last).toHaveValue("02/01");
-    fireEvent.click(firstCalendar);
-    fireEvent.keyDown(firstCalendar, { key: "Enter" });
-    fireEvent.keyDown(firstCalendar, { key: " " });
-    fireEvent.keyDown(firstCalendar, { key: "ArrowDown" });
-    fireEvent.click(lastCalendar);
-    fireEvent.input(firstCalendar, { target: { value: "" } });
-    fireEvent.input(lastCalendar, { target: { value: "" } });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    expect(first).toHaveValue("");
-    expect(last).toHaveValue("");
-    expect(screen.getByRole("alert")).toHaveTextContent("Enter valid calendar dates.");
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    fireEvent.input(firstCalendar, { target: { value: "2025-12-29" } });
-    expect(first).toHaveValue("29/12");
-    fireEvent.input(first, { target: { value: "30/12" } });
-    fireEvent.input(lastCalendar, { target: { value: "2026-01-02" } });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-
-    expect(picker).toHaveBeenCalledTimes(3);
-    expect(last).toHaveValue("02/01");
-    expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith({ ...details, start: "2025-12-30", end: "2026-01-02" });
-  });
-  it("should acquire creation defaults, require an explicit type and submit Home metadata without vacation fields", async () => {
-    const client = buildAlbumClient({ gearCatalog: vi.fn().mockResolvedValue(catalog), chapters: vi.fn().mockResolvedValue([]) });
-    const built = build({
+  async function renderCreation() {
+    const client = buildAlbumClient({ readGearCatalog: vi.fn().mockResolvedValue(catalog), readChapters: vi.fn().mockResolvedValue([]) });
+    const built = buildChapterDialogFixture({
       props: {
         chapter: undefined,
         homeAvailable: true,
@@ -375,114 +793,70 @@ describe("ChapterDialog", () => {
         resources: { client, albumId: "album", maybeChapterId: undefined },
       },
     });
-    await ready("Add chapter");
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose a chapter type.");
-    const kind = screen.getByRole("combobox", { name: "Chapter type" });
-    fireEvent.change(kind, { target: { value: "vacation" } });
-    const picker = required(vi.mocked(CountryPicker).mock.lastCall?.[0]);
-    expect(picker.selected).toEqual(["ro"]);
-    expect(screen.getByRole("textbox", { name: "Location / name" })).toBeInTheDocument();
-    fireEvent.change(kind, { target: { value: "" } });
-    fireEvent.change(kind, { target: { value: "home" } });
-    picker.onChange(["jp"]);
-    fireEvent.input(screen.getByRole("textbox", { name: "Photo folder" }), { target: { value: "/photos/MyHome" } });
-    const home = { kind: "home" as const, countries: ["jp"], sourceFolder: "/photos/MyHome" };
+    await waitUntilSaveEnabled("Add chapter");
+    return { ...built, client, user: userEvent.setup(), kind: screen.getByRole("combobox", { name: "Chapter type" }) };
+  }
 
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith(home);
-    built.metadata.setDraft({ original: home, value: home });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    expect(built.metadata.state.change).toHaveBeenCalledExactlyOnceWith(home);
-    built.metadata.setUnavailable("Saving content. Please wait.");
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    expect(built.metadata.state.commit).toHaveBeenCalledTimes(2);
-    expect(client.chapterGear).not.toHaveBeenCalled();
-  });
+  async function describeHome(user: ReturnType<typeof userEvent.setup>, kind: HTMLElement) {
+    await user.selectOptions(kind, "vacation");
+    await user.selectOptions(kind, "");
+    await user.selectOptions(kind, "home");
+    await user.click(screen.getByRole("button", { name: "Remove Romania" }));
+    await user.click(screen.getByRole("combobox", { name: "Search countries" }));
+    await user.click(screen.getByRole("option", { name: /Japan/ }));
+    await user.clear(screen.getByRole("textbox", { name: "Photo folder" }));
+    await user.type(screen.getByRole("textbox", { name: "Photo folder" }), "/photos/MyHome");
+  }
 
-  it("should reacquire book metadata on a new access generation and fence a superseded read before rebasing gear", async () => {
+  async function renderAuthorityChange() {
     const [authority, setAuthority] = createSignal(1);
-    const built = build({ props: { maybeAuthority: authority } });
-    await ready();
-    const draft = { chapterId: chapter.id, cameras: selection };
+    const built = buildChapterDialogFixture({ props: { maybeAuthority: authority } });
+    await waitUntilSaveEnabled();
     setAuthority(2);
+    return { ...built, setAuthority };
+  }
 
-    expect(await built.gear.options().read(draft)).toEqual([]);
-    built.gear.options().onCompleted?.(draft, selection);
-    expect(built.props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
-    const metadata = deferred<readonly (typeof chapter)[]>();
-    vi.mocked(built.client.chapters).mockReturnValueOnce(metadata.promise);
-    setAuthority(3);
-    const read = built.gear.options().read(draft);
-    await waitFor(() => {
-      expect(built.client.chapters).toHaveBeenCalledTimes(2);
-    });
-    setAuthority(4);
-    metadata.resolve([chapter]);
-    expect(await read).toEqual([]);
-    vi.mocked(built.client.chapters).mockResolvedValue([]);
-    await expect(built.gear.options().read(draft)).rejects.toBeInstanceOf(AlbumRequestError);
-    vi.mocked(built.client.chapters).mockResolvedValue([chapter]);
-    expect(await built.gear.options().read(draft)).toEqual([]);
-    const metadataReads = vi.mocked(built.client.chapters).mock.calls.length;
-    expect(await built.gear.options().read({ chapterId: chapter.id, cameras: [] })).toEqual([]);
-    expect(built.client.chapters).toHaveBeenCalledTimes(metadataReads);
-    expect(built.client.chapterGear).toHaveBeenCalledWith("album", chapter.id, expect.any(AbortSignal));
-  });
-
-  it("should resume remaining gear only after independently confirmed metadata readback and retain subsequent gear reconciliation", async () => {
-    const readback = deferred<undefined>();
-    const built = build();
-    await ready();
-    required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onChange(selection);
+  async function renderUncertainMetadataWithChangedGear() {
+    const readback = createDeferred<undefined>();
+    const built = buildChapterDialogFixture();
+    await waitUntilSaveEnabled();
+    const user = userEvent.setup();
+    await chooseCamera(user, camera.id);
     built.metadata.setRecovery("uncertain");
     built.metadata.state.reconcile.mockReturnValue(readback.promise);
+    return { ...built, readback, user };
+  }
 
-    fireEvent.click(screen.getByRole("button", { name: "Read saved chapter" }));
+  async function resumeRemainingGear() {
+    const built = await renderUncertainMetadataWithChangedGear();
+    await built.user.click(screen.getByRole("button", { name: "Read saved chapter" }));
     built.metadata.options().onSaved(chapter.id, details);
     built.metadata.setRecovery(undefined);
-    readback.resolve(undefined);
+    built.readback.resolve(undefined);
     await waitFor(() => {
-      expect(built.gear.state.commit).toHaveBeenCalledWith(false);
+      expect(built.gear.state.commit).toHaveBeenCalledOnce();
     });
-
-    expect(built.gear.state.begin).toHaveBeenCalledExactlyOnceWith({ chapterId: chapter.id, cameras: selection });
-    built.gear.setRecovery("acknowledged");
-    fireEvent.click(screen.getByRole("button", { name: "Read saved chapter" }));
-    expect(built.gear.state.reconcile).toHaveBeenCalledOnce();
-    expect(built.props.save).not.toHaveBeenCalled();
-    built.gear.setRecovery(undefined);
-    built.gear.setDraft({ original: { chapterId: chapter.id, cameras: [] }, value: { chapterId: chapter.id, cameras: selection } });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    await waitFor(() => {
-      expect(built.gear.state.change).toHaveBeenCalledWith({ chapterId: chapter.id, cameras: selection });
-    });
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onChange([]);
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
-    await waitFor(() => {
-      expect(built.props.onReconciled).toHaveBeenCalledExactlyOnceWith(chapter.id);
-    });
-  });
+    return built;
+  }
 });
 
-function build(overrides: { props?: Partial<Props>; client?: Partial<Props["resources"]["client"]> } = {}) {
-  const metadata = saveState<ChapterDetails>();
-  const gear = saveState<GearDraft>();
+function buildChapterDialogFixture(overrides: { props?: Partial<Props>; client?: Partial<Props["resources"]["client"]> } = {}) {
+  const metadata = buildSaveState<ChapterDetails>();
+  const gear = buildSaveState<GearDraft>();
   let metadataOptions: MetadataOptions | undefined;
   let gearOptions: GearOptions | undefined;
-  saveFactory.mockImplementationOnce((options: GearOptions) => {
+  createSaveSession.mockImplementationOnce((options: GearOptions) => {
     gearOptions = options;
     return gear.state;
   });
-  saveFactory.mockImplementationOnce((options: MetadataOptions) => {
+  createSaveSession.mockImplementationOnce((options: MetadataOptions) => {
     metadataOptions = options;
     return metadata.state;
   });
   const client = buildAlbumClient({
-    gearCatalog: vi.fn().mockResolvedValue(catalog),
-    chapterGear: vi.fn().mockResolvedValue([]),
-    chapters: vi.fn().mockResolvedValue([chapter]),
+    readGearCatalog: vi.fn().mockResolvedValue(catalog),
+    readChapterGear: vi.fn().mockResolvedValue([]),
+    readChapters: vi.fn().mockResolvedValue([chapter]),
     saveChapterGear: vi.fn().mockResolvedValue(undefined),
     ...overrides.client,
   });
@@ -508,13 +882,13 @@ function build(overrides: { props?: Partial<Props>; client?: Partial<Props["reso
     props,
     client: props.resources.client,
     view,
-    metadata: { ...metadata, options: () => required(metadataOptions) },
-    gear: { ...gear, options: () => required(gearOptions) },
+    metadata: { ...metadata, options: () => requireDefined(metadataOptions) },
+    gear: { ...gear, options: () => requireDefined(gearOptions) },
   };
 }
 
-function saveState<T>() {
-  const [draft, setDraft] = createSignal<{ original: T; value: T }>();
+function buildSaveState<T>() {
+  const [draft, setDraft] = createSignal<{ original: T; edited: T }>();
   const [pending, setPending] = createSignal(false);
   const [recovery, setRecovery] = createSignal<"acknowledged" | "uncertain">();
   const [error, setError] = createSignal<string>();
@@ -526,7 +900,7 @@ function saveState<T>() {
     error,
     unavailable,
     begin: vi.fn<(value: T) => void>(),
-    change: vi.fn<(value: T) => void>(),
+    changeDraft: vi.fn<(value: T) => void>(),
     cancel: vi.fn(),
     commit: vi.fn<(reviewed?: boolean) => Promise<void>>().mockResolvedValue(undefined),
     reconcile: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
@@ -534,16 +908,16 @@ function saveState<T>() {
   return { state, setDraft, setPending, setRecovery, setError, setUnavailable };
 }
 
-async function ready(name = "Save chapter") {
+async function waitUntilSaveEnabled(name = "Save chapter") {
   await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
 }
 
-function required<T>(value: T | undefined): T {
+function requireDefined<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Expected arranged chapter collaborator");
   return value;
 }
 
-function deferred<T>() {
+function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (cause: Error) => void;
   const promise = new Promise<T>((complete, fail) => {

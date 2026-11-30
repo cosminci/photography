@@ -11,15 +11,15 @@ export function AlbumOpen(props: {
   client: Pick<
     AlbumClient,
     | "open"
-    | "chapters"
-    | "composition"
-    | "countries"
-    | "photoSource"
+    | "readChapters"
+    | "readComposition"
+    | "readCountries"
+    | "readPhotoSource"
     | "createChapter"
     | "updateChapter"
-    | "chapterPhotos"
+    | "readChapterPhotos"
     | "refreshPhotos"
-    | "templates"
+    | "readTemplates"
     | "addSpread"
     | "replaceChapterComposition"
     | "changeSpreadTemplate"
@@ -96,7 +96,7 @@ export function AlbumOpen(props: {
                 workspace={workspace()}
                 client={props.client}
                 onRefresh={live.reload}
-                onSaved={live.saved}
+                onSaved={live.applyChapterSave}
                 workspaceError={live.error()}
                 workspaceLoading={live.loading()}
                 photoErrors={live.inventoryErrors()}

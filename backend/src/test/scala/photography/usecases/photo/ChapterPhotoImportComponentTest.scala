@@ -10,7 +10,7 @@ import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.capabilities.Transaction
+import photography.capabilities.{Transaction, MutationLock}
 import photography.domain.album.*
 import photography.usecases.photo.ChapterPhotoImport.{ExecutionOutcome, Scheduling, Status}
 import java.util.UUID
@@ -36,56 +36,56 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       val pending = entered.complete(()).void >> release.get.as(firstResult)
       val replies = Ref.unsafe[IO, Vector[IO[PhotoManager.RefreshResult]]](Vector(pending, finished.pure[IO]))
       val refresh = replies.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unarranged reconciliation"))).flatten
-      val program = buildImport(refs, refresh)(using mutex).use { imports =>
+      val program = buildImport(refs, refresh)(using MutationLock.fromMutex(mutex)).use { imports =>
         for
           first     <- imports.prepare(album, chapter, source)
           _         <- imports.launch(first)
           _         <- entered.get
           second    <- imports.prepare(album, secondChapter, secondSource)
           _         <- imports.launch(second)
-          queued    <- imports.status(secondChapter)
+          queued    <- imports.readStatus(secondChapter)
           _         <- IO(assertEquals(queued.status, Status.Queued))
           suspended <- imports.prepare(album, suspendedChapter, secondSource)
           _         <- imports.launch(suspended)
           _         <- imports.suspend(suspendedChapter)
           _         <- observe.get
-          firstDone <- imports.status(chapter)
-          nextDone  <- imports.status(secondChapter)
-          retained  <- imports.status(suspendedChapter)
+          firstDone <- imports.readStatus(chapter)
+          nextDone  <- imports.readStatus(secondChapter)
+          retained  <- imports.readStatus(suspendedChapter)
         yield
           assertEquals(firstDone, ExecutionOutcome(Status.Finished(firstResult), Vector.empty))
           assertEquals(nextDone, ExecutionOutcome(Status.Finished(finished), Vector.empty))
           assertEquals(retained, ExecutionOutcome(Status.Uncertain, Vector.empty))
       }
       for
-        control <- TestControl.execute(program)
-        _       <- control.tick
-        before  <- refs.refreshes.get
-        _       <- release.complete(())
-        _       <- control.tick
-        _       <- observe.complete(())
-        _       <- control.tick
-        after   <- refs.refreshes.get
-        result  <- control.results
+        control     <- TestControl.execute(program)
+        _           <- control.tick
+        before      <- refs.refreshes.get
+        _           <- release.complete(())
+        _           <- control.tick
+        _           <- observe.complete(())
+        _           <- control.tick
+        after       <- refs.refreshes.get
+        maybeResult <- control.results
       yield
         assertEquals(before, Vector((chapter, source)))
         assertEquals(after, Vector((chapter, source), (secondChapter, secondSource)))
-        assertEquals(result, Outcome.succeeded[Id, Throwable, Unit](()).some)
+        assertEquals(maybeResult, Outcome.succeeded[Id, Throwable, Unit](()).some)
     }
 
   test("should coalesce active requests, ignore duplicate launches and allow a fresh pass after completion"):
     val refs = Refs()
     (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap { case (mutex, entered, release) =>
       val refresh = entered.complete(()).void >> release.get.as(finished)
-      buildImport(refs, refresh)(using mutex).use { imports =>
+      buildImport(refs, refresh)(using MutationLock.fromMutex(mutex)).use { imports =>
         for
           initial   <- imports.prepare(album, chapter, source)
-          queued    <- imports.status(chapter)
+          queued    <- imports.readStatus(chapter)
           launched  <- imports.launch(initial)
           _         <- entered.get
           overlap   <- imports.prepare(album, chapter, source)
           duplicate <- imports.launch(overlap)
-          running   <- imports.status(chapter)
+          running   <- imports.readStatus(chapter)
           _         <- release.complete(())
           _         <- awaitFinished(imports, chapter)
           retry     <- imports.prepare(album, chapter, source)
@@ -112,9 +112,10 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
           val write = guarded.run(Kleisli.liftF[IO, Unit, Unit](published.update(_ :+ source))).attempt >>
             guarded.resolve(Kleisli.liftF[IO, Unit, Unit](IO.unit)).as(finished)
           buildManager(refs, IO.uncancelable(_ => entered.complete(()).void >> release.get >> write))
-        given Mutex[IO] = mutex
-        val resource = ChapterPhotoImport.make(manager, buildRecovery(refs, PhotoWriteRecovery.RecoveryResult.Recovered), buildEvents(refs, IO.unit))
-        val program  = resource.use { imports =>
+        val mutationLock = MutationLock.fromMutex(mutex)
+        val resource     =
+          ChapterPhotoImport.make(manager, buildRecovery(refs, PhotoWriteRecovery.RecoveryResult.Recovered), buildEvents(refs, IO.unit), mutationLock)
+        val program = resource.use { imports =>
           for
             old           <- imports.prepare(album, chapter, source)
             _             <- imports.launch(old)
@@ -135,25 +136,25 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             assertEquals(refreshes, Vector.fill(2)((chapter, source)))
         }
         for
-          control <- TestControl.execute(program)
-          _       <- control.tick
-          _       <- release.complete(())
-          _       <- control.tick
-          result  <- control.results
-        yield assertEquals(result, Outcome.succeeded[Id, Throwable, Unit](()).some)
+          control     <- TestControl.execute(program)
+          _           <- control.tick
+          _           <- release.complete(())
+          _           <- control.tick
+          maybeResult <- control.results
+        yield assertEquals(maybeResult, Outcome.succeeded[Id, Throwable, Unit](()).some)
     }
 
   test("should suspend uncertain source work without allowing its queued request to launch"):
     Mutex[IO].flatMap { mutex =>
       val refs    = Refs()
       val refresh = finished.pure[IO]
-      buildImport(refs, refresh)(using mutex).use { imports =>
+      buildImport(refs, refresh)(using MutationLock.fromMutex(mutex)).use { imports =>
         for
-          idle       <- imports.status(chapter)
+          idle       <- imports.readStatus(chapter)
           request    <- imports.prepare(album, chapter, source)
           _          <- imports.suspend(chapter)
           scheduling <- imports.launch(request)
-          status     <- imports.status(chapter)
+          status     <- imports.readStatus(chapter)
           calls      <- refs.refreshes.get
         yield
           assertEquals(idle, ExecutionOutcome(Status.Idle, Vector.empty))
@@ -171,9 +172,14 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
         val refresh      = finished.pure[IO]
         val notification = error.raiseError[IO, Unit]
         val manager      = (_: Transaction[Db, IO]) => buildManager(refs, refresh)
-        given Mutex[IO]  = mutex
+        val mutationLock = MutationLock.fromMutex(mutex)
         val resource     =
-          ChapterPhotoImport.make(manager, buildRecovery(refs, PhotoWriteRecovery.RecoveryResult.Recovered), buildEvents(refs, notification))
+          ChapterPhotoImport.make(
+            manager,
+            buildRecovery(refs, PhotoWriteRecovery.RecoveryResult.Recovered),
+            buildEvents(refs, notification),
+            mutationLock
+          )
         val acquireClosed = resource.allocated.flatMap { case (imports, close) => close.as(imports) }
         resource.use { live =>
           for
@@ -181,7 +187,7 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             request <- imports.prepare(album, chapter, source)
             result  <- imports.launch(request)
             _       <- if scenario === "delivery" then awaitFinished(imports, chapter) else IO.unit
-            status  <- imports.status(chapter)
+            status  <- imports.readStatus(chapter)
           yield
             assertEquals(result, if scenario === "launch" then Scheduling.Failed else Scheduling.Queued)
             assertEquals(status.status, if scenario === "launch" then Status.LaunchFailed else Status.Finished(finished))
@@ -201,18 +207,21 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       Mutex[IO].flatMap { mutex =>
         val refs    = Refs()
         val refresh = finished.pure[IO]
-        buildImport(refs, refresh, recovery)(using mutex).use { imports =>
-          for
-            _ <- imports.retire(album, Vector(intent))
-            _ <- (IO.cede >> refs.retirements.get).iterateUntil(_.nonEmpty)
-            _ <- recovery match
+        buildImport(refs, refresh, recovery)(using MutationLock.fromMutex(mutex)).use { imports =>
+          def awaitRetirementIssuesOnFailure =
+            recovery match
               case PhotoWriteRecovery.RecoveryResult.Recovered => IO.unit
               case PhotoWriteRecovery.RecoveryResult.Failed(_) =>
-                (IO.cede >> imports.status(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
+                (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
+
+          for
+            _       <- imports.retire(album, Vector(intent))
+            _       <- (IO.cede >> refs.retirements.get).iterateUntil(_.nonEmpty)
+            _       <- awaitRetirementIssuesOnFailure
             request <- imports.prepare(album, chapter, source)
             _       <- imports.launch(request)
             _       <- awaitFinished(imports, chapter)
-            status  <- imports.status(chapter)
+            status  <- imports.readStatus(chapter)
             calls   <- refs.retirements.get
           yield
             val issues = recovery match
@@ -224,27 +233,31 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       }
     }
 
-  private def awaitFinished(imports: ChapterPhotoImport[IO], chapter: ChapterId) = (IO.cede >> imports.status(chapter)).iterateUntil(_.status match
-    case _: Status.Finished => true
-    case _                  => false).void
+  private def awaitFinished(
+      imports: ChapterPhotoImport[IO],
+      chapter: ChapterId
+  ) = (IO.cede >> imports.readStatus(chapter)).iterateUntil {
+    _.status match
+      case _: Status.Finished => true
+      case _                  => false
+  }.void
 
   final private case class Refs():
     val refreshes     = Ref.unsafe[IO, Vector[(ChapterId, PhotoSource)]](Vector.empty)
     val retirements   = Ref.unsafe[IO, Vector[PhotoWriteIntent]](Vector.empty)
     val invalidations = Ref.unsafe[IO, Vector[(AlbumId, ChapterId)]](Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildImport(
       refs: Refs,
       response: IO[PhotoManager.RefreshResult],
       recovery: PhotoWriteRecovery.RecoveryResult = PhotoWriteRecovery.RecoveryResult.Recovered
-  )(using Mutex[IO]) =
+  )(using mutationLock: MutationLock[IO]) =
     ChapterPhotoImport.make(
       (_: Transaction[Db, IO]) => buildManager(refs, response),
       buildRecovery(refs, recovery),
-      buildEvents(refs, IO.unit)
+      buildEvents(refs, IO.unit),
+      mutationLock
     )
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildManager(
       refs: Refs,

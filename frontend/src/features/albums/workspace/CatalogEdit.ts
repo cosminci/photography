@@ -21,8 +21,8 @@ export function buildCatalogCommand(edit: CatalogEdit, deleting: boolean): Catal
   const common = { code, name: edit.name };
   if (edit.kind === "camera" && edit.cameraKind === "fixed_lens")
     return { kind: "camera", operation: "save", maybeId: edit.maybeId, details: { ...common, kind: "fixed_lens" } };
-  const mount = gearMounts.find((item) => item.id === edit.mount);
-  const format = sensorFormats.find((item) => item.id === edit.format);
+  const mount = gearMounts.find((candidateMount) => candidateMount.id === edit.mount);
+  const format = sensorFormats.find((candidateFormat) => candidateFormat.id === edit.format);
   if (mount === undefined || format === undefined) return "Choose a mount and sensor format or lens coverage.";
   return edit.kind === "camera"
     ? {
@@ -34,14 +34,19 @@ export function buildCatalogCommand(edit: CatalogEdit, deleting: boolean): Catal
     : { kind: "lens", operation: "save", maybeId: edit.maybeId, details: { ...common, mount: mount.id, coverage: format.id } };
 }
 
-export function matchesCatalogCommand(entry: Camera | Lens | undefined, command: CatalogCommand): boolean {
-  if (command.operation === "delete") return entry === undefined;
-  if (entry === undefined) return false;
-  if (entry.code !== command.details.code || entry.name !== command.details.name) return false;
-  if (command.kind === "lens") return !("kind" in entry) && entry.mount === command.details.mount && entry.coverage === command.details.coverage;
-  if (!("kind" in entry)) return false;
-  if (command.details.kind === "fixed_lens") return entry.kind === "fixed_lens";
-  return entry.kind === "interchangeable_lens" && entry.mount === command.details.mount && entry.sensorFormat === command.details.sensorFormat;
+export function matchesCatalogCommand(catalogGear: Camera | Lens | undefined, command: CatalogCommand): boolean {
+  if (command.operation === "delete") return catalogGear === undefined;
+  if (catalogGear === undefined) return false;
+  if (catalogGear.code !== command.details.code || catalogGear.name !== command.details.name) return false;
+  if (command.kind === "lens")
+    return !("kind" in catalogGear) && catalogGear.mount === command.details.mount && catalogGear.coverage === command.details.coverage;
+  if (!("kind" in catalogGear)) return false;
+  if (command.details.kind === "fixed_lens") return catalogGear.kind === "fixed_lens";
+  return (
+    catalogGear.kind === "interchangeable_lens" &&
+    catalogGear.mount === command.details.mount &&
+    catalogGear.sensorFormat === command.details.sensorFormat
+  );
 }
 
 export function buildCameraEdit(camera: Camera): CatalogEdit {

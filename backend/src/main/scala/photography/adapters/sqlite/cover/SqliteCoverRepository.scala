@@ -1,5 +1,6 @@
 package photography.adapters.sqlite.cover
 
+import cats.Show
 import cats.data.NonEmptyVector
 import cats.syntax.all.*
 import org.typelevel.doobie.{ConnectionIO, Read}
@@ -17,7 +18,11 @@ object SqliteCoverRepository:
   def make: CoverRepository[ConnectionIO] = new LiveSqliteCoverRepository
 
   final private class LiveSqliteCoverRepository extends CoverRepository[ConnectionIO]:
-    private given Read[CoverSpecification] = Read[(Int, Int, Int, Int)].emap(CoverSpecification.from.tupled)
+    final private case class SpecificationRow(pageLimit: Int, widthPixels: Int, heightPixels: Int, spinePixels: Int)
+
+    private given Read[CoverSpecification] = Read[SpecificationRow].emap { row =>
+      CoverSpecification.from(row.pageLimit, width = row.widthPixels, height = row.heightPixels, spine = row.spinePixels).left.map(_.description)
+    }(using Show.fromToString)
 
     override def read(album: AlbumId): ConnectionIO[ReadResult] =
       sql"SELECT spine_owner FROM cover WHERE album_id = ${album.value}".query[String].option.flatMap:
@@ -47,7 +52,7 @@ object SqliteCoverRepository:
         if changed === 0 then SetSpineOwnerResult.NotFound else SetSpineOwnerResult.Updated
 
     private def loadSizing(album: AlbumId) =
-      val count   = SqliteAlbumQueries.interiorSpreadCount(album).query[InteriorSpreadCount].unique
+      val count   = SqliteAlbumQueries.selectInteriorSpreadCount(album).query[InteriorSpreadCount].unique
       val catalog = sql"SELECT page_limit, width_pixels, height_pixels, spine_pixels FROM cover_specification".query[CoverSpecification].to[Vector]
       for
         spreads        <- count
@@ -55,13 +60,23 @@ object SqliteCoverRepository:
         nonempty <- NonEmptyVector.fromVector(specifications).toRight(new IllegalStateException("Missing cover specifications")).liftTo[ConnectionIO]
       yield (spreads, nonempty)
 
+    final private case class PlacementRow(
+        id: UUID,
+        slot: UUID,
+        photo: UUID,
+        shiftX: InDesignPoints,
+        shiftY: InDesignPoints,
+        mirrored: Boolean,
+        zoom: Zoom
+    )
+
     private def loadPlacements(album: AlbumId) =
       sql"""SELECT p.id, p.cover_slot_id, p.photo_id, p.shift_x, p.shift_y, p.mirrored, p.zoom
             FROM placement p JOIN cover_slot s ON s.id = p.cover_slot_id WHERE s.album_id = ${album.value}
-            ORDER BY p.id""".query[(UUID, UUID, UUID, InDesignPoints, InDesignPoints, Boolean, Zoom)].to[Vector].map:
-        _.map { case (id, slot, photo, x, y, mirrored, zoom) =>
-          val transform = PhotoTransform(Shift(x = x, y = y), mirrored = mirrored, zoom = zoom)
-          CoverPlacement(CoverPlacementId(id), CoverSlotId(slot), PhotoId(photo), transform)
+            ORDER BY p.id""".query[PlacementRow].to[Vector].map:
+        _.map { row =>
+          val transform = PhotoTransform(Shift(x = row.shiftX, y = row.shiftY), mirrored = row.mirrored, zoom = row.zoom)
+          CoverPlacement(CoverPlacementId(row.id), CoverSlotId(row.slot), PhotoId(row.photo), transform)
         }
 
     private def insertPlacement(album: AlbumId, placement: CoverPlacement) =
@@ -76,9 +91,7 @@ object SqliteCoverRepository:
       val maybeOwner = spine match
         case "front" => SpineOwner.Front.some
         case "back"  => SpineOwner.Back.some
-        // $COVERAGE-OFF$
-        case _ => none[SpineOwner]
-        // $COVERAGE-ON$
+        case _       => none[SpineOwner]
       val maybeCover =
         for
           owner <- maybeOwner

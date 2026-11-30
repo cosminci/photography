@@ -8,17 +8,27 @@ Install the [contributor toolchain](../CONTRIBUTING.md#setup) and configure noni
 python3 scripts/local.py
 ```
 
-Every launch copies the newest verified Album Layout Studio checkpoint into a new local database and thumbnail directory. Local edits are discarded when the launcher stops. If it cannot restore a checkpoint, it does not start the app. It never writes to the NAS or uses the live database.
+Each launch copies the most recent verified Album Layout Studio checkpoint into a new local database and thumbnail directory. When the launcher stops, it discards the local edits.
 
-Set `PHOTOGRAPHY_NAS_HOST` to change the SSH destination, `PHOTOGRAPHY_NAS_BACKUPS` to change the NAS backup directory, or `PHOTOGRAPHY_PHOTO_ROOT` to change the original-photo mount. The defaults are `root@192.168.1.3`, `/mnt/user/cache-backup`, and `/Volumes/media/photos/Travel`. The launcher sets the SQLite and thumbnail paths to the restored copy.
+If the launcher cannot restore a checkpoint, it does not start the app. The launcher does not write to the NAS and does not use the live database.
 
-Wait for the launcher to report both ready URLs before opening the workspace. [The launcher](../scripts/local.py) owns default ports, its database location and readiness timeout; set `PHOTOGRAPHY_PORT` and `PHOTOGRAPHY_FRONTEND_PORT` before startup when another service occupies those ports.
+| Variable | Changes | Default |
+| --- | --- | --- |
+| `PHOTOGRAPHY_NAS_HOST` | SSH destination | `root@192.168.1.3` |
+| `PHOTOGRAPHY_NAS_BACKUPS` | NAS backup directory | `/mnt/user/cache-backup` |
+| `PHOTOGRAPHY_PHOTO_ROOT` | Original-photo mount | `/Volumes/media/photos/Travel` |
 
-Stop with Ctrl+C; the launcher stops its own process groups. For startup failure, inspect the reported prerequisite, port or backend error rather than stopping unrelated processes or deleting retained state.
+The launcher sets the SQLite and thumbnail paths to the restored copy.
+
+If a different service uses the backend or frontend port, set `PHOTOGRAPHY_PORT` or `PHOTOGRAPHY_FRONTEND_PORT` before startup. Before you open the workspace, wait until the launcher reports the two URLs as available.
+
+Press Ctrl+C to stop; the launcher stops its own process groups. For a startup failure, examine the reported prerequisite, port or backend error; do not stop other processes or delete kept state.
 
 ## Frontend configuration
 
-Browser-local history capacity is fixed at development-server startup or asset build time. Set `VITE_BOOK_HISTORY_LIMIT` to a positive safe integer to override it; deployment changes require rebuilding the assets.
+The default limit of browser-local history is 10 entries. To change it, set `VITE_BOOK_HISTORY_LIMIT` to a positive safe integer before you start the development server or build the assets.
+
+To change the limit in a deployment, build the assets again.
 
 ## Run on the NAS
 
@@ -43,17 +53,25 @@ flowchart TB
 
 The [Unraid template](../unraid/album-layout-studio.xml) owns concrete ports, host paths, mount modes and WUD labels; the [runtime Dockerfile](../containers/photography/Dockerfile) owns the process identity and image defaults. Follow the [operator runbook](../unraid/README.md) to publish, install or update.
 
-Keep the listener on a trusted network or behind an authenticated reverse proxy; the application does not provide user authentication.
+Keep the listener on a trusted network or behind an authenticated reverse proxy; the application does not have user authentication.
 
-[Application configuration](../backend/src/main/resources/application.conf) owns environment settings and defaults. Set `PHOTOGRAPHY_HOST`/`PHOTOGRAPHY_PORT` for the listener and `PHOTOGRAPHY_THUMBNAIL_QUALITY` for preview quality; invalid configuration stops startup.
+[Application configuration](../backend/src/main/resources/application.conf) owns environment variables and their default values. Set `PHOTOGRAPHY_HOST`/`PHOTOGRAPHY_PORT` for the listener and `PHOTOGRAPHY_THUMBNAIL_QUALITY` for preview quality; invalid configuration stops startup.
 
-Preserve [OpenAPI headers and cache policies](http-api.openapi.json) through proxies and disable SSE buffering. Keep event connections alive; transport keepalives do not renew editing leases.
+Keep [OpenAPI headers and cache policies](http-api.openapi.json) through proxies and disable SSE buffering. Keep event connections open; transport keepalives do not extend editing leases.
 
 ## Editing access and recovery
 
-For a blocked extra tab, close the active tab and allow automatic binding retry; after a browser crash, wait for access expiry. Do not clear remembered browser identity as a substitute for releasing the binding.
+If a tab is blocked because a different tab has the binding, close the active tab and let the automatic binding retry occur. After a browser crash, wait for access expiry.
 
-After backend restart or access loss, reconnect, reload saved state and review retained drafts before resubmitting. [Mutation authority](design.md#protected-mutation-admission) explains access lifetimes; [presentation recovery](design.md#presentation-at-the-backend-boundary) explains draft handling.
+Clearing the remembered browser identity does not release the binding; do not use it for that purpose.
+
+After a backend restart or access loss, do these steps:
+
+1. Reconnect.
+2. Read the saved state again.
+3. Examine the kept drafts before you send them again.
+
+[Mutation authority](design.md#protected-mutation-admission) gives access lifetimes; [presentation recovery](design.md#presentation-at-the-backend-boundary) gives the rules for drafts.
 
 ## Readiness, logs and metrics
 
@@ -67,30 +85,49 @@ flowchart LR
 
 [Write recovery](design.md#thumbnail-publication-and-recovery).
 
-Probe `GET /health` for HTTP readiness. This establishes startup completion and reachability, not continuous database or storage health.
+Send `GET /health` to check HTTP readiness. The response shows that startup is complete and that the service is reachable; it does not show continuous database or storage health.
 
-The backend writes startup and failure diagnostics through SLF4J to process output. Capture stdout/stderr with the local terminal or NAS supervisor; retain application errors alongside migration and database-pool diagnostics when investigating failures.
+Record backend startup and failure logs with the local terminal or NAS supervisor. When you examine failures, keep application errors with migration and database-pool logs.
 
-The photo refresh icon shows when chapter processing is queued or running. The backend logs import failures. No metrics exporter, dashboard or alert rules are configured; arrange host checks for process availability, health responses and free space on the data/thumbnail volumes.
+The photo refresh icon shows when chapter processing is queued or active. The backend logs import failures.
+
+No metrics exporter, dashboard or alert rules are configured. Set up host checks for process availability, health responses and free space on the data/thumbnail volumes.
 
 ## Recovery and maintenance
 
-1. Pause automatic replacement and stop the sole backend; confirm no process still uses its database.
-2. Back up both the data directory, including SQLite sidecars, and referenced thumbnails in one stopped-state checkpoint. Include image version/digest and deployment configuration; retain originals through their independent backup.
-3. Verify both directories are present before restarting or updating.
+To make a checkpoint, do these steps:
 
-For failed startup, preserve logs and the failed database/thumbnail pair before intervention. Migration, configuration and permission failures do not authorize deleting state or reseeding.
+1. Pause automatic replacement and stop the only backend. Make sure that no process continues to use its database.
+2. Back up the data directory, its SQLite sidecars and the thumbnails that the data refers to in one checkpoint. Include the image version or digest and deployment configuration.
+3. Before you start the backend again or update it, make sure that the two directories are in the checkpoint.
 
-To restore, keep the backend stopped and replacement paused, select a compatible image and matching checkpoint, restore both directories and verify runtime access. Start that version, check health, saved albums and thumbnail delivery, then reenable replacement.
+Keep the original photos in a different backup.
 
-An older image does not reverse migrations. Restoring an earlier checkpoint can lose later edits; obtain authorization for that loss and never combine it with journals that claim newer saved work.
+For a startup failure, keep the logs and the database/thumbnail pair from that failure before you change them. Migration, configuration and permission failures do not authorize you to delete state or seed again.
 
-Use Refresh to resume interrupted source enumeration after restart. For a scheduling failure after a chapter save, retry processing rather than recreating the saved chapter.
+A previous image version does not undo migrations. Restoring a previous checkpoint can cause the loss of the edits after it; get authorization for that loss.
 
-For checksum-incompatible disposable development databases, select a fresh database path or recreate only the explicitly identified disposable database. Retained spike data, NAS state and original photographs require their owner's authorization before replacement.
+Do not use a restored checkpoint with journals that show more recent saved work.
 
-Before first deployment, schema/data evolution can update the initial migrations with migrated repository-seam evidence. Once deployed, preserve applied migrations and add versioned changes with upgrade evidence; retained spike data is not disposable merely because production has not started.
+To restore, keep the backend stopped and automatic replacement paused, then do these steps:
+
+1. Select a compatible image and a checkpoint that is compatible with it.
+2. Restore the two directories from the checkpoint and make sure that the backend can access them.
+3. Start the selected image.
+4. Before you enable automatic replacement again, check readiness, saved albums and thumbnail delivery.
+
+After a restart, use Refresh to continue the source enumeration that stopped. For a scheduling failure after a chapter save, start processing again; do not make the saved chapter again.
+
+If a disposable development database is checksum-incompatible, select a new database path or make again only the disposable database that someone identified clearly.
+
+Before you replace kept spike data, NAS state or original photographs, get the authorization of their owner.
+
+Before the first deployment, schema/data changes can update the initial migrations with migrated repository-seam evidence.
+
+After deployment, keep the applied migrations and add versioned changes with upgrade evidence. Kept spike data is not disposable only because production has not started.
 
 ## Print handoff
 
-Export the saved book after editing stops. Open the empty Saal InDesign template, then run [place-spreads.jsx](../scripts/indesign/place-spreads.jsx) or [place-cover.jsx](../scripts/indesign/place-cover.jsx) against the same exported JSON; InDesign resolves local print resources.
+1. After editing stops, export the saved book.
+2. Open the empty Saal InDesign template.
+3. Run [place-spreads.jsx](../scripts/indesign/place-spreads.jsx) or [place-cover.jsx](../scripts/indesign/place-cover.jsx) with the same exported JSON. InDesign finds the local print resources.

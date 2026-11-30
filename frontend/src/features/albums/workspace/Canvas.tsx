@@ -7,7 +7,7 @@ import type { PhotoChoice } from "./PhotoDrag";
 import { albumAuthors, type Author } from "../model/Album";
 import type { CaptionEditing } from "./PhotoCaption";
 import { EditorialText } from "./EditorialText";
-import { visibleBox } from "../model/Layout";
+import { computeVisibleBox } from "../model/Layout";
 import { CoverSurface } from "./CoverSurface";
 
 export interface CanvasPhotos {
@@ -17,7 +17,7 @@ export interface CanvasPhotos {
   readonly onChoose: (choice: PhotoChoice | undefined) => void;
   readonly unavailable: string | undefined;
   readonly ownershipUnavailable?: string | undefined;
-  readonly reader: boolean;
+  readonly readerOpen: boolean;
   readonly captions?: CaptionEditing;
   readonly onEditText?: (opener: HTMLButtonElement) => void;
   readonly textUnavailable?: string | undefined;
@@ -49,7 +49,7 @@ export function SpreadCanvas(props: {
     <div class="canvas-frame">
       <div
         class="spread-canvas-stage"
-        role={props.editing !== undefined && !props.editing.reader ? "group" : "img"}
+        role={props.editing !== undefined && !props.editing.readerOpen ? "group" : "img"}
         aria-label={`${props.label} composition`}
       >
         <svg
@@ -80,10 +80,10 @@ export function SpreadCanvas(props: {
               <Show when={props.slots.find((slot) => slot.id === slotId)}>
                 {(slot) => (
                   <svg
-                    x={`${String(visibleBox(slot()).x)}%`}
-                    y={`${String(visibleBox(slot()).y)}%`}
-                    width={`${String(visibleBox(slot()).width)}%`}
-                    height={`${String(visibleBox(slot()).height)}%`}
+                    x={`${String(computeVisibleBox(slot()).x)}%`}
+                    y={`${String(computeVisibleBox(slot()).y)}%`}
+                    width={`${String(computeVisibleBox(slot()).width)}%`}
+                    height={`${String(computeVisibleBox(slot()).height)}%`}
                   >
                     <Show
                       when={slot().kind === "photo"}
@@ -93,7 +93,7 @@ export function SpreadCanvas(props: {
                             title={props.title}
                             text={props.text}
                             gear={props.gear}
-                            synopsis={props.synopsisCountries !== undefined}
+                            isSynopsis={props.synopsisCountries !== undefined}
                             textWidth={props.synopsisCountries === undefined ? undefined : (20 / slot().width) * 100}
                           />
                         </foreignObject>
@@ -110,19 +110,19 @@ export function SpreadCanvas(props: {
             {(flags) => (
               <For each={props.slots.filter((slot) => slot.kind === "text")}>
                 {(slot) => {
-                  const stripY = () => ((slot.y + slot.height) / 100) * spreadHeight - 116;
-                  const startX = () => ((slot.x + slot.width / 2) / 100) * spreadWidth - (flags().length * 46 - 4) / 2;
+                  const calculateFlagStripY = () => ((slot.y + slot.height) / 100) * spreadHeight - 116;
+                  const calculateFirstFlagX = () => ((slot.x + slot.width / 2) / 100) * spreadWidth - (flags().length * 46 - 4) / 2;
                   return (
                     <Show when={flags().length > 0}>
                       <g role="group" aria-label="Synopsis country flags">
-                        <rect x={`${String(slot.x + slot.width / 2 - 20)}%`} y={stripY()} width="40%" height="44" fill="white" />
+                        <rect x={`${String(slot.x + slot.width / 2 - 20)}%`} y={calculateFlagStripY()} width="40%" height="44" fill="white" />
                         <For each={flags()}>
                           {(country, index) => (
                             <Show when={!failedFlags().includes(country.name)}>
                               <image
                                 href={`/flags/${encodeURIComponent(country.code.toLowerCase())}.png`}
-                                x={startX() + index() * 46}
-                                y={stripY() + 8}
+                                x={calculateFirstFlagX() + index() * 46}
+                                y={calculateFlagStripY() + 8}
                                 width="42"
                                 height="28"
                                 preserveAspectRatio="xMidYMid meet"
@@ -141,7 +141,7 @@ export function SpreadCanvas(props: {
             )}
           </Show>
         </svg>
-        <Show when={props.editing !== undefined && !props.editing.reader && props.editing.onEditText !== undefined}>
+        <Show when={props.editing !== undefined && !props.editing.readerOpen && props.editing.onEditText !== undefined}>
           <For each={props.slots.filter((slot) => slot.kind === "text").map((slot) => slot.id)}>
             {(slotId) => (
               <Show when={props.slots.find((slot) => slot.id === slotId)}>
@@ -171,27 +171,27 @@ export function SpreadCanvas(props: {
               {(slotId, index) => (
                 <Show when={props.slots.find((slot) => slot.id === slotId)}>
                   {(slot) => {
-                    const frame = () => visibleBox(slot());
-                    const content = () => slot().presentation?.contentBox ?? slot();
+                    const computePhotoFrame = () => computeVisibleBox(slot());
+                    const resolvePhotoContentBox = () => slot().presentation?.contentBox ?? slot();
                     return (
                       <div
                         class="spread-photo-frame"
                         style={{
-                          left: `${String(frame().x)}%`,
-                          top: `${String(frame().y)}%`,
-                          width: `${String(frame().width)}%`,
-                          height: `${String(frame().height)}%`,
-                          "--caption-left": `${String((100 * (content().x - frame().x)) / frame().width)}%`,
-                          "--caption-right": `${String((100 * (frame().x + frame().width - content().x - content().width)) / frame().width)}%`,
-                          "--caption-top": `${String((100 * (content().y - frame().y)) / frame().height)}%`,
-                          "--caption-bottom": `${String((100 * (frame().y + frame().height - content().y - content().height)) / frame().height)}%`,
+                          left: `${String(computePhotoFrame().x)}%`,
+                          top: `${String(computePhotoFrame().y)}%`,
+                          width: `${String(computePhotoFrame().width)}%`,
+                          height: `${String(computePhotoFrame().height)}%`,
+                          "--caption-left": `${String((100 * (resolvePhotoContentBox().x - computePhotoFrame().x)) / computePhotoFrame().width)}%`,
+                          "--caption-right": `${String((100 * (computePhotoFrame().x + computePhotoFrame().width - resolvePhotoContentBox().x - resolvePhotoContentBox().width)) / computePhotoFrame().width)}%`,
+                          "--caption-top": `${String((100 * (resolvePhotoContentBox().y - computePhotoFrame().y)) / computePhotoFrame().height)}%`,
+                          "--caption-bottom": `${String((100 * (computePhotoFrame().y + computePhotoFrame().height - resolvePhotoContentBox().y - resolvePhotoContentBox().height)) / computePhotoFrame().height)}%`,
                         }}
                       >
                         <SlotPhoto
                           slotId={slotId}
                           label={`Photo slot ${String(index() + 1)}`}
-                          width={(spreadWidth * frame().width) / 100}
-                          height={(spreadHeight * frame().height) / 100}
+                          width={(spreadWidth * computePhotoFrame().width) / 100}
+                          height={(spreadHeight * computePhotoFrame().height) / 100}
                           editing={editing()}
                         />
                       </div>
@@ -211,19 +211,19 @@ export function SpreadCanvas(props: {
 }
 
 export function CoverCanvas(props: { title: string; year: number; authors: readonly Author[]; editing?: CanvasPhotos }) {
-  const composition = createMemo(() => {
-    const snapshot = props.editing?.session.snapshot();
-    return snapshot?.kind === "cover" ? snapshot : undefined;
+  const coverComposition = createMemo(() => {
+    const placementSnapshot = props.editing?.session.snapshot();
+    return placementSnapshot?.kind === "cover" ? placementSnapshot : undefined;
   });
   return (
     <div
       class="cover-canvas"
-      role={props.editing !== undefined && !props.editing.reader ? "group" : "img"}
+      role={props.editing !== undefined && !props.editing.readerOpen ? "group" : "img"}
       aria-label={`Cover: back on the left; front on the right. ${props.title}. ${getCoverCredits(props.authors)}`}
-      aria-busy={composition() === undefined}
-      style={{ "aspect-ratio": composition() === undefined ? coverAspectRatio : undefined }}
+      aria-busy={coverComposition() === undefined}
+      style={{ "aspect-ratio": coverComposition() === undefined ? coverAspectRatio : undefined }}
     >
-      <Show when={composition()}>
+      <Show when={coverComposition()}>
         {(cover) => (
           <CoverSurface
             geometry={cover().geometry}
@@ -282,29 +282,29 @@ export function CoverCanvas(props: { title: string; year: number; authors: reado
 }
 
 export function getCoverCredits(authors: readonly Author[]): string {
-  const ordered = albumAuthors.filter((author) => authors.includes(author));
-  const last = ordered.at(-1);
-  if (last === undefined) throw new Error("Cover attribution requires an author");
-  if (ordered.length === 1) return `by ${last}`;
-  return `by ${ordered.slice(0, -1).join(", ")} & ${last}`;
+  const orderedAuthors = albumAuthors.filter((author) => authors.includes(author));
+  const lastAuthor = orderedAuthors.at(-1);
+  if (lastAuthor === undefined) throw new Error("Cover attribution requires an author");
+  if (orderedAuthors.length === 1) return `by ${lastAuthor}`;
+  return `by ${orderedAuthors.slice(0, -1).join(", ")} & ${lastAuthor}`;
 }
 
 function SlotPhoto(props: { slotId: string; label: string; width: number; height: number; editing: CanvasPhotos }) {
-  const placement = () => props.editing.session.placements().find((row) => row.slotId === props.slotId);
+  const findSlotPlacement = () => props.editing.session.placements().find((row) => row.slotId === props.slotId);
   return (
     <PhotoSlot
       slotId={props.slotId}
       label={props.label}
       width={props.width}
       height={props.height}
-      placement={placement()}
-      photo={props.editing.photos.find((photo) => photo.id === placement()?.photoId)}
+      placement={findSlotPlacement()}
+      photo={props.editing.photos.find((photo) => photo.id === findSlotPlacement()?.photoId)}
       session={props.editing.session}
       choice={props.editing.choice}
       onChoose={props.editing.onChoose}
       unavailable={props.editing.unavailable}
       ownershipUnavailable={props.editing.ownershipUnavailable}
-      reader={props.editing.reader}
+      readerOpen={props.editing.readerOpen}
       captions={props.editing.captions}
       highlighted={props.editing.highlightedSlot === props.slotId}
     />

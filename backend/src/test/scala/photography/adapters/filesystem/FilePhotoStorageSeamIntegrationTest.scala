@@ -6,6 +6,9 @@ import io.github.iltotore.iron.*
 import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
 import munit.CatsEffectSuite
+import org.typelevel.log4cats.Logger
+import org.typelevel.log4cats.slf4j.Slf4jLogger
+import org.typelevel.log4cats.testing.TestingLogger
 import photography.ImageIOTestHelpers
 import photography.domain.album.*
 import photography.ports.photo.PhotoStorage.*
@@ -13,7 +16,7 @@ import java.awt.image.BufferedImage
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, DataInputStream}
 import java.nio.{ByteBuffer, ByteOrder}
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path, StandardCopyOption}
+import java.nio.file.{Files, NotDirectoryException, Path, StandardCopyOption}
 import java.nio.file.attribute.{FileTime, PosixFilePermission}
 import java.security.MessageDigest
 import java.time.LocalDateTime
@@ -25,6 +28,7 @@ import javax.imageio.spi.{IIORegistry, ImageReaderSpi}
 import scala.jdk.CollectionConverters.*
 
 final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
+  private given Logger[IO]     = Slf4jLogger.getLogger[IO]
   private lazy val undatedJpeg = buildJpeg(maybeDate = None, orientation = 1, maybeFraction = None)
   private val imageIO          = ResourceTestLocalFixture("image-io", ImageIOTestHelpers.acquire)
 
@@ -101,40 +105,42 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       }
 
       for
-        discovery  <- storage.discoverOriginals(buildSource(missing))
-        absent     <- storage.readOriginal(buildLocation(root, filename = "missing.jpg"))
+        discovery  <- captureFailure(FilePhotoStorage.make[IO].discoverOriginals(buildSource(missing)))
+        absent     <- captureFailure(FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "missing.jpg")))
         _          <- IO.blocking(Files.createDirectory(root.resolve("folder.jpg")))
-        directory  <- storage.readOriginal(buildLocation(root, filename = "folder.jpg"))
-        notFolder  <- storage.discoverOriginals(buildSource(root.resolve("folder.jpg/missing")))
+        directory  <- captureFailure(FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "folder.jpg")))
+        notFolder  <- captureFailure(FilePhotoStorage.make[IO].discoverOriginals(buildSource(root.resolve("folder.jpg/missing"))))
         _          <- IO.blocking(Files.writeString(root.resolve("not-a-directory.txt"), "not a source"))
-        fileSource <- storage.discoverOriginals(buildSource(root.resolve("not-a-directory.txt")))
-        wrongKind  <- storage.readOriginal(buildLocation(root, filename = "not-a-directory.txt"))
+        fileSource <- captureFailure(FilePhotoStorage.make[IO].discoverOriginals(buildSource(root.resolve("not-a-directory.txt"))))
+        wrongKind  <- captureFailure(FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "not-a-directory.txt")))
         _          <- IO.blocking(Files.write(root.resolve("invalid:name.jpg"), undatedJpeg))
-        incomplete <- storage.discoverOriginals(buildSource(root))
+        incomplete <- captureFailure(FilePhotoStorage.make[IO].discoverOriginals(buildSource(root)))
         _          <- rejectMalformed
       yield
-        assert(failureCause(discovery).getMessage.nonEmpty)
-        assert(failureCause(absent).getMessage.nonEmpty)
-        assert(failureCause(directory).getMessage.nonEmpty)
-        assert(failureCause(notFolder).getMessage.nonEmpty)
-        assert(failureCause(fileSource).getMessage.nonEmpty)
-        assert(failureCause(wrongKind).getMessage.nonEmpty)
-        assert(failureCause(incomplete).getMessage.nonEmpty)
+        assert(discovery.getMessage.nonEmpty)
+        assert(absent.getMessage.nonEmpty)
+        assertEquals(directory, FilePhotoStorage.NonRegularOriginal(root.resolve("folder.jpg")))
+        assert(notFolder.getMessage.nonEmpty)
+        fileSource match
+          case wrongDirectory: NotDirectoryException => assertEquals(wrongDirectory.getFile, root.resolve("not-a-directory.txt").toString)
+          case cause                                 => fail(s"Expected a source path failure, obtained $cause")
+        assertEquals(wrongKind, FilePhotoStorage.UnsupportedOriginal(root.resolve("not-a-directory.txt")))
+        assert(incomplete.getMessage.nonEmpty)
 
   test("should preserve EXIF display dimensions and valid fractional local time without timezone conversion"):
     buildDirectory.use: root =>
       val cases = Vector(
-        (1, "123", PhotoDimensions(width = 3, height = 2), 123000000),
-        (6, "123456789", PhotoDimensions(width = 2, height = 3), 123456789),
-        (8, "invalid", PhotoDimensions(width = 2, height = 3), 0)
+        (orientation = 1, fraction = "123", dimensions = PhotoDimensions(width = 3, height = 2), nanos = 123000000),
+        (orientation = 6, fraction = "123456789", dimensions = PhotoDimensions(width = 2, height = 3), nanos = 123456789),
+        (orientation = 8, fraction = "invalid", dimensions = PhotoDimensions(width = 2, height = 3), nanos = 0)
       )
 
-      cases.traverse_ { case (orientation, fraction, dimensions, nanos) =>
-        val bytes    = buildJpeg(maybeDate = "2024:02:29 23:59:58".some, orientation = orientation, maybeFraction = fraction.some)
+      cases.traverse_ { row =>
+        val bytes    = buildJpeg(maybeDate = "2024:02:29 23:59:58".some, orientation = row.orientation, maybeFraction = row.fraction.some)
         val content  = PhotoContent(bytes = bytes.toVector.refineUnsafe[MinLength[1]])
         val hash     = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).refineUnsafe[Not[Blank]]
-        val date     = LocalDateTime.of(2024, 2, 29, 23, 59, 58, nanos)
-        val expected = ReadResult.Read(content, PhotoMetadata(hash, maybeCapturedLocal = date.some, dimensions = dimensions))
+        val date     = LocalDateTime.of(2024, 2, 29, 23, 59, 58, row.nanos)
+        val expected = ReadResult.Read(content, PhotoMetadata(hash, maybeCapturedLocal = date.some, dimensions = row.dimensions))
 
         for
           _      <- IO.blocking(Files.write(root.resolve("dated.jpg"), bytes))
@@ -147,12 +153,12 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       val path                 = root.resolve("private.jpg")
       val storage              = FilePhotoStorage.make[IO]
       val noPermissions        = Set.empty[PosixFilePermission].asJava
-      val directoryPermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(root)))(permissions =>
+      val directoryPermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(root))) { permissions =>
         IO.blocking(Files.setPosixFilePermissions(root, permissions)).void
-      )
-      val filePermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(path)))(permissions =>
+      }
+      val filePermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(path))) { permissions =>
         IO.blocking(Files.setPosixFilePermissions(path, permissions)).void
-      )
+      }
 
       IO.blocking(Files.write(path, undatedJpeg)) >> filePermissions.use: _ =>
         directoryPermissions.use: _ =>
@@ -169,7 +175,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
               case _                  => false
             val wasComplete = discovery match
               case _: DiscoveryResult.Complete => true
-              case DiscoveryResult.Failed(_)   => false
+              case DiscoveryResult.Failed      => false
             assertEquals(wasRead, readable)
             assertEquals(wasComplete, listable)
 
@@ -182,7 +188,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       val metadata      = PhotoMetadata(hash, maybeCapturedLocal = None, dimensions = PhotoDimensions(width = 3, height = 2))
       val expected      = ReadResult.Read(content, metadata)
       val png           = new ByteArrayOutputStream()
-      require(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "png", png))
+      assert(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "png", png), "PNG fixture needs an ImageIO writer")
 
       for
         _       <- IO.blocking(Files.write(root.resolve("digitized.jpg"), digitizedDate))
@@ -231,53 +237,54 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
 
   test("should preserve decode failures when releasing the image reader also fails"):
     buildDirectory.use: root =>
-      val reached = new CountDownLatch(0)
-      val resume  = new CountDownLatch(0)
-      val read    = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
+      val reached     = new CountDownLatch(0)
+      val resumeLatch = new CountDownLatch(0)
+      val read        = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
 
       IO.blocking(Files.write(root.resolve("original.jpg"), undatedJpeg)) >>
-        Vector(false, true).traverse_ { failRead =>
-          buildPausedReader(reached, resume, failRead = failRead, failRelease = true)
-            .use(_ => read).map: actual =>
-              if failRead then assertEquals(actual, ReadResult.Undecodable)
-              else assertEquals(failureCause(actual).getClass.getName, "java.nio.BufferUnderflowException")
-        }
+        buildPausedReader(reached, resumeLatch, readFails = true, releaseFails = true).use(_ => read)
+          .map(actual => assertEquals(actual, ReadResult.Undecodable)) >>
+        buildPausedReader(reached, resumeLatch, readFails = false, releaseFails = true)
+          .use(_ => captureFailure(FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))))
+          .map(cause => assertEquals(cause.getClass.getName, "java.nio.BufferUnderflowException"))
 
   test("should reject a JPEG when its image provider cannot construct a reader"):
     buildDirectory.use: root =>
-      val reached = new CountDownLatch(0)
-      val resume  = new CountDownLatch(0)
-      val read    = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
+      val reached     = new CountDownLatch(0)
+      val resumeLatch = new CountDownLatch(0)
+      val read        = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
 
       IO.blocking(Files.write(root.resolve("original.jpg"), undatedJpeg)) >>
-        buildPausedReader(reached, resume, failConstruction = true).use(_ => read).map: actual =>
+        buildPausedReader(reached, resumeLatch, constructionFails = true).use(_ => read).map: actual =>
           assertEquals(actual, ReadResult.Undecodable)
 
   test("should retain a reader failure when its release reports the same exception"):
     buildDirectory.use: root =>
-      val reached = new CountDownLatch(0)
-      val resume  = new CountDownLatch(0)
-      val failure = new CompletionException(new IllegalStateException("shared reader and release failure"))
-      val channel = CompletableFuture.failedFuture[Unit](failure)
-      val read    = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
+      val reached     = new CountDownLatch(0)
+      val resumeLatch = new CountDownLatch(0)
+      val failure     = new CompletionException(new IllegalStateException("shared reader and release failure"))
+      val channel     = CompletableFuture.failedFuture[Unit](failure)
+      val read        = captureFailure(FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg")))
 
       IO.blocking(Files.write(root.resolve("original.jpg"), undatedJpeg)) >>
-        buildPausedReader(reached, resume, maybeSharedFailure = channel.some).use(_ => read).map: actual =>
-          assertEquals(failureCause(actual), failure)
+        buildPausedReader(reached, resumeLatch, maybeSharedFailure = channel.some).use(_ => read).map: actual =>
+          assertEquals(actual, failure)
           assertEquals(failure.getSuppressed.toVector, Vector.empty[Throwable])
 
-  private def failureCause(result: DiscoveryResult | ReadResult) = result match
-    case DiscoveryResult.Failed(cause) => cause
-    case ReadResult.Failed(cause)      => cause
-    case other                         => fail(s"Expected an access failure, got $other")
+  private def captureFailure(access: Logger[IO] ?=> IO[DiscoveryResult | ReadResult]) =
+    val logger = TestingLogger.impl[IO]()
+    (access(using logger), logger.logged).mapN: (result, logged) =>
+      (result, logged.flatMap(_.throwOpt)) match
+        case (DiscoveryResult.Failed | ReadResult.Failed, Vector(cause)) => cause
+        case other                                                       => fail(s"Expected one logged access failure, got $other")
 
   private def readDuringChange(read: IO[ReadResult], change: IO[Unit]) =
-    val reached = new CountDownLatch(1)
-    val resume  = new CountDownLatch(1)
-    buildPausedReader(reached, resume).use: _ =>
+    val reached     = new CountDownLatch(1)
+    val resumeLatch = new CountDownLatch(1)
+    buildPausedReader(reached, resumeLatch).use: _ =>
       read.start.bracket { fiber =>
-        IO.interruptible(reached.await()) >> change >> IO.blocking(resume.countDown()) >> fiber.joinWithNever
-      }(fiber => IO.blocking(resume.countDown()) >> fiber.cancel)
+        IO.interruptible(reached.await()) >> change >> IO.blocking(resumeLatch.countDown()) >> fiber.joinWithNever
+      }(fiber => IO.blocking(resumeLatch.countDown()) >> fiber.cancel)
 
   private def buildSource(root: Path) = root.toString.refineUnsafe[PhotoSourceConstraint]
 
@@ -286,7 +293,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildJpeg(maybeDate: Option[String], orientation: Int, maybeFraction: Option[String]) =
     val output = new ByteArrayOutputStream()
-    require(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "jpeg", output))
+    assert(ImageIO.write(new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB), "jpeg", output), "JPEG fixture needs an ImageIO writer")
     val bytes = output.toByteArray
     maybeDate.fold(bytes): date =>
       val exif     = ByteBuffer.allocate(104).order(ByteOrder.LITTLE_ENDIAN)
@@ -302,42 +309,48 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       val segment  = ByteBuffer.allocate(108).put(0xff.toByte).put(0xe1.toByte).putShort(106.toShort).put(exif.array()).array()
       bytes.take(2) ++ segment ++ bytes.drop(2)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildPausedReader(
       reached: CountDownLatch,
-      resume: CountDownLatch,
-      failRead: Boolean = false,
-      failRelease: Boolean = false,
-      failConstruction: Boolean = false,
+      resumeLatch: CountDownLatch,
+      readFails: Boolean = false,
+      releaseFails: Boolean = false,
+      constructionFails: Boolean = false,
       maybeSharedFailure: Option[CompletableFuture[Unit]] = None
   ) =
     ImageIOTestHelpers.register(classOf[ImageReaderSpi]) {
       val registry  = IIORegistry.getDefaultInstance
       val delegates = registry.getServiceProviders(classOf[ImageReaderSpi], true).asScala.toVector
       val jpeg      = delegates.find(_.getFormatNames.exists(_.equalsIgnoreCase("jpeg"))).getOrElse(fail("JDK JPEG provider missing"))
-      ImageIOTestHelpers.reader(classOf[PausedReader], description = "Synchronized real JPEG reader")(jpeg.canDecodeInput) { provider =>
-        if failConstruction then
+      ImageIOTestHelpers.buildReaderSpi(classOf[PausedReader], description = "Synchronized real JPEG reader")(jpeg.canDecodeInput) { provider =>
+        if constructionFails then
           val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
         val delegate = Option(jpeg.createReaderInstance()).getOrElse(fail("JDK JPEG reader missing"))
-        new PausedReader(provider, delegate, reached, resume, failRead = failRead, failRelease = failRelease, maybeSharedFailure = maybeSharedFailure)
+        new PausedReader(
+          provider,
+          delegate,
+          reached,
+          resumeLatch,
+          readFails = readFails,
+          releaseFails = releaseFails,
+          maybeSharedFailure = maybeSharedFailure
+        )
       }
     }
-  // scalafix:on DisableSyntax.defaultArgs
 
   final private class PausedReader(
       provider: ImageReaderSpi,
       delegate: ImageReader,
       reached: CountDownLatch,
-      resume: CountDownLatch,
-      failRead: Boolean,
-      failRelease: Boolean,
+      resumeLatch: CountDownLatch,
+      readFails: Boolean,
+      releaseFails: Boolean,
       maybeSharedFailure: Option[CompletableFuture[Unit]]
   ) extends ImageReader(provider):
     override def read(index: Int, parameters: ImageReadParam): BufferedImage =
       reached.countDown()
-      resume.await()
+      resumeLatch.await()
       maybeSharedFailure.foreach(_.join())
-      if failRead then
+      if readFails then
         val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
       delegate.setInput(getInput)
       delegate.read(index, parameters)
@@ -351,7 +364,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
     override def dispose(): Unit                           =
       delegate.dispose()
       maybeSharedFailure.foreach(_.join())
-      if failRelease then
+      if releaseFails then
         val _ = ByteBuffer.allocate(0).get()
 
   private def buildDirectory =

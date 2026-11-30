@@ -77,8 +77,11 @@ const spread = pipe(
     placements: array(spreadPlacement),
   }),
   check(({ slots, placements }) => {
-    const photoSlots = new Set(slots.filter((entry) => entry.kind === "photo").map((entry) => entry.id));
-    return new Set(slots.map((entry) => entry.id)).size === slots.length && placements.every((row) => photoSlots.has(row.slotId));
+    const photoSlots = new Set(slots.filter((layoutSlot) => layoutSlot.kind === "photo").map((layoutSlot) => layoutSlot.id));
+    return (
+      new Set(slots.map((layoutSlot) => layoutSlot.id)).size === slots.length &&
+      placements.every((photoPlacement) => photoSlots.has(photoPlacement.slotId))
+    );
   }),
 );
 
@@ -92,9 +95,9 @@ export function readPlacementSnapshot(value: unknown, context: PlacementContext)
     requireUniquePlacements(placements);
     return { kind: "spread", id, placements, layout: { kind, templateId, slots, bleed: { state: bleedState, available: bleedAvailable } } };
   }
-  const parsed = parse(cover, value);
-  requireUniquePlacements(parsed.placements);
-  return { kind: "cover", ...parsed };
+  const coverSnapshot = parse(cover, value);
+  requireUniquePlacements(coverSnapshot.placements);
+  return { kind: "cover", ...coverSnapshot };
 }
 
 function requireUniquePlacements(placements: readonly Placement[]) {

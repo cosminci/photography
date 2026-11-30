@@ -5,18 +5,18 @@ import { AlbumDialog } from "../dialog/AlbumDialog";
 import { AlbumCard } from "./AlbumCard";
 
 export function AlbumDashboard(props: { client: AlbumClient }) {
-  const [request, setRequest] = createSignal<{ page: number; direction: "forward" | "backward" | undefined }>({ page: 1, direction: undefined });
+  const [pageRequest, setRequest] = createSignal<{ page: number; direction: "forward" | "backward" | undefined }>({ page: 1, direction: undefined });
   const [albums, { refetch }] = createResource(
-    request,
+    pageRequest,
     async (selection, { value }): Promise<AlbumPage & { direction: "forward" | "backward" | undefined }> => {
-      const result = await props.client.list(selection.page);
-      return { ...result, direction: result.page === value?.page ? undefined : selection.direction };
+      const albumPage = await props.client.list(selection.page);
+      return { ...albumPage, direction: albumPage.page === value?.page ? undefined : selection.direction };
     },
   );
   const [adding, setAdding] = createSignal(false);
   let addButton: HTMLButtonElement;
 
-  function handleSavedAlbum() {
+  function showFirstPage() {
     setRequest({ page: 1, direction: undefined });
   }
 
@@ -130,7 +130,7 @@ export function AlbumDashboard(props: { client: AlbumClient }) {
           onClose={() => {
             setAdding(false);
           }}
-          onSaved={handleSavedAlbum}
+          onSaved={showFirstPage}
           returnFocus={() => {
             addButton.focus();
           }}

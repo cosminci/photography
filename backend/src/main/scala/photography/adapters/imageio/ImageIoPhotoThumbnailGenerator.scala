@@ -1,16 +1,16 @@
 package photography.adapters.imageio
 
-import cats.Eq
 import cats.effect.{Async, Resource}
 import cats.syntax.all.*
 import com.drew.imaging.jpeg.{JpegMetadataReader, JpegProcessingException}
 import com.drew.metadata.exif.{ExifDirectoryBase, ExifIFD0Directory}
 import io.github.iltotore.iron.*
 import com.twelvemonkeys.image.{ImageUtil, ResampleOp}
+import org.typelevel.log4cats.Logger
+import photography.adapters.ResourceRelease.preservePrimaryFailure
 import photography.domain.album.*
 import photography.ports.photo.PhotoThumbnailGenerator
 import photography.ports.photo.PhotoThumbnailGenerator.GenerationResult
-import photography.syntax.SyncSyntax.*
 import java.awt.image.BufferedImage
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException}
 import java.util.List as JavaList
@@ -20,28 +20,29 @@ import javax.imageio.stream.{MemoryCacheImageInputStream, MemoryCacheImageOutput
 import scala.jdk.CollectionConverters.*
 
 object ImageIoPhotoThumbnailGenerator:
-  def make[F[_]: Async](quality: ThumbnailQuality): PhotoThumbnailGenerator[F] = new LiveImageIoPhotoThumbnailGenerator(quality)
+  def make[F[_]: Async: Logger](quality: ThumbnailQuality): PhotoThumbnailGenerator[F] = new LiveImageIoPhotoThumbnailGenerator(quality)
 
-  final private class LiveImageIoPhotoThumbnailGenerator[F[_]: Async](override val quality: ThumbnailQuality)
+  final private class LiveImageIoPhotoThumbnailGenerator[F[_]: Async: Logger](override val quality: ThumbnailQuality)
       extends PhotoThumbnailGenerator[F]:
     override def generate(content: PhotoContent): F[GenerationResult] =
-      renderThumbnail(content).flatMap:
-        case Some(image) => (GenerationResult.Generated(image): GenerationResult).pure[F]
-        case None        => (GenerationResult.Failed(new IIOException("Encoded thumbnail exceeds its preset")): GenerationResult).pure[F]
-      .recover:
-        case error if isExpectedFailure(error) => GenerationResult.Failed(error)
+      renderThumbnail(content).map:
+        case Some(image) => GenerationResult.Generated(image)
+        case None        => GenerationResult.ExceedsPreset
+      .recoverWith:
+        case error if isExpectedFailure(error) =>
+          Logger[F].error(error)("JPEG thumbnail generation failed").as(GenerationResult.Failed)
 
     private def renderThumbnail(content: PhotoContent) =
       for
-        bytes          <- content.bytes.toArray.blocking[F]
-        orientation    <- readOrientation(bytes = bytes).blocking[F]
+        bytes          <- Async[F].blocking(content.bytes.toArray)
+        orientation    <- Async[F].blocking(readOrientation(bytes = bytes))
         decoded        <- decodeImage(bytes = bytes)
         maybeThumbnail <- fitThumbnail(decoded, orientation = orientation, longestEdge = quality.longestEdge)
       yield maybeThumbnail
 
     private def fitThumbnail(original: BufferedImage, orientation: Int, longestEdge: Int) =
       Async[F].tailRecM(longestEdge): edge =>
-        transformImage(original, orientation = orientation, longestEdge = edge).blocking[F].flatMap: image =>
+        Async[F].blocking(transformImage(original, orientation = orientation, longestEdge = edge)).flatMap: image =>
           encodeAtQuality(image).map:
             case None if edge > 1 => math.max(1, edge * 4 / 5).asLeft[Option[EncodedThumbnail]]
             case maybeThumbnail   => maybeThumbnail.asRight[Int]
@@ -59,18 +60,19 @@ object ImageIoPhotoThumbnailGenerator:
         .fold(1)(_.intValue)
 
     private def decodeImage(bytes: Array[Byte]) =
-      val input = Resource.makeCase(new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes)).blocking[F]):
-        case (stream, exit) => releaseAfterProcessing(stream.close().blocking[F], exit)
+      val input = Resource.makeCase(Async[F].blocking(new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes)))):
+        case (stream, exit) => preservePrimaryFailure(Async[F].blocking(stream.close()), exit)
       input.use: stream =>
-        val acquire = ImageIO.getImageReaders(stream).asScala.nextOption().flatMap(Option(_))
-          .toRight(new IIOException("JPEG decoder unavailable")).blocking[F].flatMap(_.liftTo[F])
-        Resource.makeCase(acquire) { case (reader, exit) => releaseAfterProcessing(reader.dispose().blocking[F], exit) }.use: reader =>
-          {
+        val acquireReader = Async[F].blocking {
+          ImageIO.getImageReaders(stream).asScala.nextOption().flatMap(Option(_)).toRight(new IIOException("JPEG decoder unavailable"))
+        }.flatMap(_.liftTo[F])
+        Resource.makeCase(acquireReader) { case (reader, exit) => preservePrimaryFailure(Async[F].blocking(reader.dispose()), exit) }.use: reader =>
+          Async[F].blocking {
             val warnings = new AtomicBoolean(false)
             reader.addIIOReadWarningListener((_, _) => warnings.set(true))
             reader.setInput(stream)
             Option(reader.read(0)).filter(_ => !warnings.get()).toRight(new IIOException("Invalid JPEG image"))
-          }.blocking[F].flatMap(_.liftTo[F])
+          }.flatMap(_.liftTo[F])
 
     private def transformImage(image: BufferedImage, orientation: Int, longestEdge: Int) =
       orientImage(resizeImage(image, longestEdge = longestEdge), orientation = orientation)
@@ -94,23 +96,24 @@ object ImageIoPhotoThumbnailGenerator:
         case _ => image
 
     private def encodeImage(image: BufferedImage, compression: Int) =
-      new ByteArrayOutputStream().blocking[F].flatMap: bytes =>
-        val output = Resource.makeCase(new MemoryCacheImageOutputStream(bytes).blocking[F]):
-          case (stream, exit) => releaseAfterProcessing(stream.close().blocking[F], exit)
+      Async[F].blocking(new ByteArrayOutputStream()).flatMap: bytes =>
+        val output = Resource.makeCase(Async[F].blocking(new MemoryCacheImageOutputStream(bytes))):
+          case (stream, exit) => preservePrimaryFailure(Async[F].blocking(stream.close()), exit)
         output.use(stream => writeJpeg(image, stream, compression = compression)) >>
-          {
+          Async[F].blocking {
             val dimensions = ThumbnailDimensions(
               width = image.getWidth.refineUnsafe[ThumbnailPixelCountConstraint],
               height = image.getHeight.refineUnsafe[ThumbnailPixelCountConstraint]
             )
             validateThumbnail(bytes = bytes.toByteArray.toVector, dimensions)
-          }.blocking[F].flatMap(_.leftMap(new IllegalArgumentException(_)).liftTo[F])
+          }.flatMap(_.leftMap(rejection => new IllegalArgumentException(rejection.diagnostic)).liftTo[F])
 
     private def writeJpeg(image: BufferedImage, output: MemoryCacheImageOutputStream, compression: Int) =
-      val acquire = ImageIO.getImageWritersByFormatName("jpeg").asScala.nextOption().flatMap(Option(_))
-        .toRight(new IIOException("JPEG encoder unavailable")).blocking[F].flatMap(_.liftTo[F])
-      Resource.makeCase(acquire) { case (writer, exit) => releaseAfterProcessing(writer.dispose().blocking[F], exit) }.use: writer =>
-        {
+      val acquireWriter = Async[F].blocking {
+        ImageIO.getImageWritersByFormatName("jpeg").asScala.nextOption().flatMap(Option(_)).toRight(new IIOException("JPEG encoder unavailable"))
+      }.flatMap(_.liftTo[F])
+      Resource.makeCase(acquireWriter) { case (writer, exit) => preservePrimaryFailure(Async[F].blocking(writer.dispose()), exit) }.use: writer =>
+        Async[F].blocking:
           val parameters = writer.getDefaultWriteParam
           parameters.setCompressionMode(ImageWriteParam.MODE_EXPLICIT)
           parameters.setCompressionQuality(compression / 100.0f)
@@ -118,7 +121,6 @@ object ImageIoPhotoThumbnailGenerator:
           val metadata = writer.getDefaultImageMetadata(ImageTypeSpecifier.createFromRenderedImage(image), parameters)
           val encoded  = new IIOImage(image, JavaList.of[BufferedImage](), metadata)
           writer.write(writer.getDefaultStreamMetadata(parameters), encoded, parameters)
-        }.blocking[F]
 
     private def validateThumbnail(bytes: Vector[Byte], dimensions: ThumbnailDimensions) =
       Option.when(bytes.sizeIs <= quality.maximumBytes)(bytes).traverse(EncodedThumbnail.from(_, dimensions, quality))
@@ -130,11 +132,3 @@ object ImageIoPhotoThumbnailGenerator:
       error match
         case _: IOException | _: JpegProcessingException => true
         case _                                           => false
-
-    private given Eq[Object] = Eq.fromUniversalEquals
-
-    private def releaseAfterProcessing(release: F[Unit], exit: Resource.ExitCase) =
-      release.handleErrorWith: error =>
-        exit match
-          case Resource.ExitCase.Errored(primary) => Async[F].delay(if (primary: Object) =!= (error: Object) then primary.addSuppressed(error))
-          case _                                  => error.raiseError[F, Unit]

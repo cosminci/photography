@@ -15,6 +15,7 @@ import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.ConnectionIO
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import org.typelevel.log4cats.testing.TestingLogger
 import photography.adapters.filesystem.{FilePhotoStorage, FileThumbnailStorage}
 import photography.adapters.sqlite.SqliteCodecs.given
 import photography.app.config.SqliteConfig
@@ -22,7 +23,6 @@ import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.ports.photo.PhotoRepository.*
 import photography.ports.photo.{PhotoStorage, ThumbnailStorage}
-import photography.syntax.SyncSyntax.*
 import photography.usecases.photo.{PhotoManager, PhotoWriteRecovery}
 import photography.ports.photo.PhotoThumbnailGenerator
 import java.nio.file.{Files, Path}
@@ -30,7 +30,8 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
-  private given Logger[IO] = Slf4jLogger.getLogger[IO]
+  private given Logger[IO]           = Slf4jLogger.getLogger[IO]
+  private given Logger[ConnectionIO] = Slf4jLogger.getLogger[ConnectionIO]
   private given IdGenerator[IO] with
     override def generateId: IO[UUID] = new UUID(0L, 8L).pure[IO]
   private val chapter  = ChapterId(new UUID(0L, 1L))
@@ -40,14 +41,15 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
   private val metadata =
     PhotoMetadata(hash = "hash", maybeCapturedLocal = LocalDateTime.of(2026, 1, 2, 3, 4, 5, 123456789).some, PhotoDimensions(width = 10, height = 20))
   private val thumbnailMetadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 10), ThumbnailQuality.Standard, bytes = 1)
-    .fold(message => fail(message), identity)
+    .fold(rejection => fail(rejection.diagnostic), identity)
   private val thumbnail = Thumbnail(location, version = "version", thumbnailMetadata)
   private val photo     =
     Photo(photoId, chapter, OriginalPhotoLocation(source = "/photos", filename = "one.jpg"), metadata, thumbnail, maybeCaption = "caption".some)
   private val publication = PhotoWriteIntent.Publication(writeId, chapter, photoId, location, maybePrevious = none[ThumbnailLocation])
   private val retirement  = PhotoWriteIntent.Retirement(writeId, chapter, photoId, location)
   private val content     = PhotoContent(Vector(1.toByte).refineEither[MinLength[1]].fold(message => fail(message), identity))
-  private val image       = EncodedThumbnail.from(Vector(1.toByte), thumbnail.dimensions, thumbnail.quality).fold(message => fail(message), identity)
+  private val image       = EncodedThumbnail.from(Vector(1.toByte), thumbnail.dimensions, thumbnail.quality)
+    .fold(rejection => fail(rejection.diagnostic), identity)
 
   test("should retain current authored captions when a stale import snapshot updates every source and thumbnail field"):
     buildDatabase.use: path =>
@@ -56,15 +58,13 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
         FROM placement ORDER BY id""".query[(String, String, String, Option[String], Option[String], Double, Double, Int, Double, Option[String])]
         .to[Vector]
       val replacementMetadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 15, height = 20), ThumbnailQuality.High, bytes = 12)
-        .fold(message => fail(message), identity)
+        .fold(rejection => fail(rejection.diagnostic), identity)
+      val replacementThumbnail =
+        thumbnail.copy(location = ThumbnailLocation(new UUID(0L, 10L)), version = "new version", metadata = replacementMetadata)
       val replacement = photo.copy(
         original = photo.original.copy(filename = "changed.jpg"),
         metadata = metadata.copy(hash = "new hash", maybeCapturedLocal = none[LocalDateTime], dimensions = PhotoDimensions(width = 30, height = 40)),
-        thumbnail = thumbnail.copy(
-          location = ThumbnailLocation(new UUID(0L, 10L)),
-          version = "new version",
-          metadata = replacementMetadata
-        )
+        thumbnail = replacementThumbnail
       )
 
       val persist = buildTransactor(path).use: xa =>
@@ -105,7 +105,8 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
   test("should roll back failed caption statements and composed transactions without touching complete photo state"):
     buildDatabase.use: path =>
       buildTransactor(path).use: xa =>
-        val repository = SqlitePhotoRepository.make
+        val logger     = TestingLogger.impl[ConnectionIO]()
+        val repository = SqlitePhotoRepository.make(using logger)
         val reject     = sql"""CREATE TRIGGER reject_caption BEFORE UPDATE OF caption ON photo BEGIN
           UPDATE photo SET source_hash = 'partial' WHERE id = OLD.id;
           SELECT RAISE(FAIL, 'Rejected caption');
@@ -121,35 +122,37 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           new IllegalStateException("Abort transaction").raiseError[ConnectionIO, Unit]
 
         for
-          _             <- (seed >> repository.save(photo)).transact(xa)
-          _             <- reject.transact(xa)
-          failed        <- repository.saveCaption(chapter, photoId, text = "Rejected").transact(xa)
-          retained      <- repository.listChapter(chapter).transact(xa)
-          _             <- sql"DROP TRIGGER reject_caption".update.run.transact(xa)
-          _             <- ignore.transact(xa)
-          ignored       <- repository.saveCaption(chapter, photoId, text = "").transact(xa)
-          ignoredPhotos <- repository.listChapter(chapter).transact(xa)
-          _             <- sql"DROP TRIGGER reject_caption".update.run.transact(xa)
-          rolledBack    <- abortedCaption.transact(xa).attempt
-          finalPhotos   <- repository.listChapter(chapter).transact(xa)
-          _             <- abortTransaction.transact(xa)
-          uncertain     <- repository.saveCaption(chapter, photoId, text = "").transact(xa).attempt
+          _                <- (seed >> repository.save(photo)).transact(xa)
+          _                <- reject.transact(xa)
+          failed           <- repository.saveCaption(chapter, photoId, text = "Rejected").transact(xa)
+          retained         <- repository.listChapter(chapter).transact(xa)
+          _                <- sql"DROP TRIGGER reject_caption".update.run.transact(xa)
+          _                <- ignore.transact(xa)
+          ignored          <- repository.saveCaption(chapter, photoId, text = "").transact(xa)
+          ignoredPhotos    <- repository.listChapter(chapter).transact(xa)
+          logged           <- logger.logged.transact(xa)
+          _                <- sql"DROP TRIGGER reject_caption".update.run.transact(xa)
+          rolledBackResult <- abortedCaption.transact(xa).attempt
+          finalPhotos      <- repository.listChapter(chapter).transact(xa)
+          _                <- abortTransaction.transact(xa)
+          uncertainResult  <- repository.saveCaption(chapter, photoId, text = "").transact(xa).attempt
         yield
-          failed match
-            case SaveCaptionResult.Failed(cause) => assert(cause.getMessage.contains("Rejected caption"))
-            case result                          => fail(s"Expected rejected caption cause, obtained $result")
+          assertEquals(failed, SaveCaptionResult.Failed)
           assertEquals(retained, ListResult.Listed(photos = Vector(photo)))
-          ignored match
-            case SaveCaptionResult.Failed(cause) => assertEquals(cause.getMessage, "Caption update did not change the existing photo")
-            case result                          => fail(s"Expected ignored caption cause, obtained $result")
+          assertEquals(ignored, SaveCaptionResult.Failed)
+          logged.flatMap(_.throwOpt).map(_.getMessage) match
+            case Vector(rejected, unchanged) =>
+              assert(rejected.contains("Rejected caption"))
+              assertEquals(unchanged, "Caption update did not change the existing photo")
+            case causes => fail(s"Expected rejected and ignored caption causes, obtained $causes")
           assertEquals(ignoredPhotos, ListResult.Listed(photos = Vector(photo)))
-          assert(rolledBack.isLeft)
+          assert(rolledBackResult.isLeft)
           assertEquals(finalPhotos, ListResult.Listed(photos = Vector(photo)))
-          uncertain match
+          uncertainResult match
             case Left(cause) =>
               assert(cause.getMessage.contains("Caption transaction aborted"))
               assert(cause.getSuppressed.toVector.exists(_.getMessage.contains("savepoint")))
-            case result => fail(s"Expected uncertain rollback acknowledgement with both causes, obtained $result")
+            case unexpectedResult => fail(s"Expected uncertain rollback acknowledgement with both causes, obtained $unexpectedResult")
 
   test("should expose uncertain caption acknowledgements while authoritative SQLite state retains the actual commit"):
     Vector(false, true).traverse_ { committed =>
@@ -181,7 +184,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
     buildDatabase.use: path =>
       val repository          = SqlitePhotoRepository.make
       val replacementMetadata = ThumbnailMetadata.from(thumbnail.dimensions, ThumbnailQuality.Low, bytes = thumbnail.bytes)
-        .fold(message => fail(message), identity)
+        .fold(rejection => fail(rejection.diagnostic), identity)
       val replacement = photo.copy(
         metadata = metadata.copy(hash = "edited", maybeCapturedLocal = none[LocalDateTime]),
         thumbnail = thumbnail.copy(location = ThumbnailLocation(new UUID(0L, 10L)), metadata = replacementMetadata)
@@ -192,20 +195,51 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
 
       persist >> buildTransactor(path).use: xa =>
         for
-          pending <- repository.listUnfinishedWrites.transact(xa)
-          listed  <- repository.listChapter(chapter).transact(xa)
-          _       <- repository.save(replacement).transact(xa)
-          changed <- repository.listChapter(chapter).transact(xa)
-          placed  <- sql"SELECT photo_id FROM placement".query[UUID].to[Vector].transact(xa)
-          _       <- repository.completeWrite(writeId).transact(xa)
-          _       <- repository.completeWrite(writeId).transact(xa)
-          cleared <- repository.listUnfinishedWrites.transact(xa)
+          pending   <- repository.listUnfinishedWrites.transact(xa)
+          listed    <- repository.listChapter(chapter).transact(xa)
+          _         <- repository.save(replacement).transact(xa)
+          changed   <- repository.listChapter(chapter).transact(xa)
+          placed    <- sql"SELECT photo_id FROM placement".query[UUID].to[Vector].transact(xa)
+          completed <- repository.completeWrite(writeId).transact(xa)
+          replayed  <- repository.completeWrite(writeId).transact(xa)
+          cleared   <- repository.listUnfinishedWrites.transact(xa)
         yield
           assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector(publication)))
           assertEquals(listed, ListResult.Listed(photos = Vector(photo)))
           assertEquals(changed, ListResult.Listed(photos = Vector(replacement)))
           assertEquals(placed, Vector(photoId.value))
+          assertEquals(completed, CompleteWriteResult.Completed)
+          assertEquals(replayed, CompleteWriteResult.AlreadyCompleted)
           assertEquals(cleared, ListUnfinishedWritesResult.Listed(intents = Vector.empty[PhotoWriteIntent]))
+
+  test("should reject ignored journal writes and roll back their trigger effects"):
+    buildDatabase.use: path =>
+      buildTransactor(path).use: xa =>
+        val repository   = SqlitePhotoRepository.make
+        val ignoreInsert = sql"""CREATE TRIGGER ignore_intent BEFORE INSERT ON photo_write_intent BEGIN
+          UPDATE photo SET source_hash = 'partial';
+          SELECT RAISE(IGNORE);
+        END""".update.run
+        val ignoreDelete = sql"""CREATE TRIGGER ignore_completion BEFORE DELETE ON photo_write_intent BEGIN
+          UPDATE photo SET source_hash = 'partial';
+          SELECT RAISE(IGNORE);
+        END""".update.run
+
+        for
+          _            <- (seed >> repository.save(photo) >> ignoreInsert).transact(xa)
+          insertResult <- repository.recordWrite(publication).transact(xa).attempt
+          _            <- sql"DROP TRIGGER ignore_intent".update.run.transact(xa)
+          recorded     <- repository.recordWrite(publication).transact(xa)
+          _            <- ignoreDelete.transact(xa)
+          deleteResult <- repository.completeWrite(writeId).transact(xa).attempt
+          actualPhoto  <- repository.find(photoId).transact(xa)
+          pending      <- repository.listUnfinishedWrites.transact(xa)
+        yield
+          assert(insertResult.isLeft)
+          assertEquals(recorded, RecordWriteResult.Recorded)
+          assert(deleteResult.isLeft)
+          assertEquals(actualPhoto, FindResult.Found(photo))
+          assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector(publication)))
 
   test("should roll back retirement evidence with removal and retain committed evidence after chapter deletion"):
     buildDatabase.use: path =>
@@ -215,34 +249,37 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
         val rejected   = removal >> new IllegalStateException("Reject transaction").raiseError[ConnectionIO, Unit]
 
         for
-          _          <- (seed >> repository.save(photo) >> insertCoverPlacement).transact(xa)
-          failed     <- rejected.transact(xa).attempt
-          retained   <- repository.listChapter(chapter).transact(xa)
-          rolledBack <- repository.listUnfinishedWrites.transact(xa)
-          _          <- removal.transact(xa)
-          empty      <- repository.listChapter(chapter).transact(xa)
-          placements <- sql"SELECT count(*) FROM placement".query[Int].unique.transact(xa)
-          slots      <- sql"SELECT count(*) FROM cover_slot".query[Int].unique.transact(xa)
-          _          <- sql"DELETE FROM chapter WHERE id = ${chapter.value}".update.run.transact(xa)
-          pending    <- repository.listUnfinishedWrites.transact(xa)
-          absent     <- repository.remove(photoId).transact(xa)
+          _            <- (seed >> repository.save(photo) >> insertCoverPlacement).transact(xa)
+          failedResult <- rejected.transact(xa).attempt
+          retained     <- repository.listChapter(chapter).transact(xa)
+          rolledBack   <- repository.listUnfinishedWrites.transact(xa)
+          removed      <- removal.transact(xa)
+          empty        <- repository.listChapter(chapter).transact(xa)
+          placements   <- sql"SELECT count(*) FROM placement".query[Int].unique.transact(xa)
+          slots        <- sql"SELECT count(*) FROM cover_slot".query[Int].unique.transact(xa)
+          _            <- sql"DELETE FROM chapter WHERE id = ${chapter.value}".update.run.transact(xa)
+          pending      <- repository.listUnfinishedWrites.transact(xa)
+          absent       <- repository.remove(photoId).transact(xa)
         yield
-          assert(failed.isLeft)
+          assert(failedResult.isLeft)
           assertEquals(retained, ListResult.Listed(photos = Vector(photo)))
           assertEquals(rolledBack, ListUnfinishedWritesResult.Listed(intents = Vector.empty[PhotoWriteIntent]))
+          assertEquals(removed, RemoveResult.Removed)
           assertEquals(empty, ListResult.Listed(photos = Vector.empty[Photo]))
           assertEquals((placements, slots), (0, 1))
           assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector(retirement)))
-          assertEquals(absent, WriteResult.Applied)
+          assertEquals(absent, RemoveResult.NotFound)
 
   test("should round-trip every thumbnail quality and reject moving a photo to another chapter"):
     buildDatabase.use: path =>
       buildTransactor(path).use: xa =>
-        val repository     = SqlitePhotoRepository.make
-        val otherChapter   = ChapterId(new UUID(0L, 9L))
-        val insertChapter  = sql"INSERT INTO chapter VALUES (${otherChapter.value}, 'a', 'Trip', '', 0, 1, 1, '/other')"
+        val repository    = SqlitePhotoRepository.make
+        val otherChapter  = ChapterId(new UUID(0L, 9L))
+        val insertChapter = sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
+          VALUES (${otherChapter.value}, 'a', 'Trip', '', 0, 1, 1, '/other')"""
         val checkQualities = ThumbnailQuality.values.toVector.traverse_ { quality =>
-          val checked  = ThumbnailMetadata.from(thumbnail.dimensions, quality, bytes = thumbnail.bytes).fold(message => fail(message), identity)
+          val checked = ThumbnailMetadata.from(thumbnail.dimensions, quality, bytes = thumbnail.bytes)
+            .fold(rejection => fail(rejection.diagnostic), identity)
           val complete = photo.copy(thumbnail = thumbnail.copy(metadata = checked))
           (repository.save(complete) >> repository.listChapter(chapter)).transact(xa)
             .map(actual => assertEquals(actual, ListResult.Listed(photos = Vector(complete))))
@@ -263,6 +300,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
       sql"UPDATE photo SET source = '../escape.jpg'",
       sql"UPDATE photo SET captured_local = '2026-02-30T00:00:00.000000000'",
       sql"UPDATE photo SET captured_local = 'not-a-date'",
+      sql"UPDATE photo SET thumbnail_quality = 'unknown'",
       sql"UPDATE photo SET thumbnail_quality = 'low', thumbnail_width = 1025",
       sql"UPDATE photo SET thumbnail_quality = 'standard', thumbnail_height = 1537",
       sql"UPDATE photo SET thumbnail_width = 4294967297",
@@ -274,21 +312,24 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             val repository = SqlitePhotoRepository.make
 
             for
-              _      <- (seed >> repository.save(photo) >> sql"PRAGMA ignore_check_constraints = ON".update.run >> corrupt.update.run).transact(xa)
-              result <- repository.listChapter(chapter).transact(xa).attempt
-            yield assert(result.isLeft)
+              _ <- (seed >> repository.save(photo) >> sql"PRAGMA ignore_check_constraints = ON".update.run >> corrupt.update.run).transact(xa)
+              chapterPhotos <- repository.listChapter(chapter).transact(xa)
+            yield chapterPhotos match
+              case ListResult.Failed => ()
+              case other             => fail(s"Expected failed acquisition, obtained $other")
       }
 
-  test("should report unavailable photo storage as an explicit find failure"):
+  test("should report unavailable photo storage as explicit find and list failures"):
     buildDatabase.use: path =>
       buildTransactor(path).use: xa =>
         val repository = SqlitePhotoRepository.make
         for
-          _      <- sql"DROP TABLE photo".update.run.transact(xa)
-          result <- repository.find(photoId).transact(xa)
-        yield result match
-          case FindResult.Failed(_) => ()
-          case other                => fail(s"Expected failed acquisition, obtained $other")
+          _             <- sql"DROP TABLE photo".update.run.transact(xa)
+          photoResult   <- repository.find(photoId).transact(xa)
+          chapterPhotos <- repository.listChapter(chapter).transact(xa)
+        yield (photoResult, chapterPhotos) match
+          case (FindResult.Failed, ListResult.Failed) => ()
+          case other                                  => fail(s"Expected failed reads, obtained $other")
 
   test("should reject malformed persisted write evidence"):
     Vector(
@@ -302,11 +343,11 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             sql"PRAGMA ignore_check_constraints = OFF".update.run
 
           for
-            _        <- (seed >> repository.recordWrite(publication) >> corrupt).transact(xa)
-            rejected <- repository.listUnfinishedWrites.transact(xa).attempt
-          yield rejected match
+            _              <- (seed >> repository.recordWrite(publication) >> corrupt).transact(xa)
+            rejectedResult <- repository.listUnfinishedWrites.transact(xa).attempt
+          yield rejectedResult match
             case Left(error: IllegalArgumentException) => assertEquals(error.getMessage, "Invalid photo write evidence")
-            case result                                => fail(s"Expected invalid write evidence rejection, obtained $result")
+            case unexpectedResult                      => fail(s"Expected invalid write evidence rejection, obtained $unexpectedResult")
     }
 
   test("should resolve live uncertain commits or recover retained evidence from reopened SQLite and managed files"):
@@ -341,7 +382,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                   repository.listUnfinishedWrites.transact(xa).flatMap: pending =>
                     observedStorage.update(_ :+ StoredThumbnail(target, value, pending)) >> storage.storeThumbnail(target, value)
                 override def removeThumbnail(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
-                  if finalization === Finalization.CleanupFailed then ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
+                  if finalization === Finalization.CleanupFailed then ThumbnailStorage.RemoveResult.Failed.pure[IO]
                   else storage.removeThumbnail(target)
               val calls       = Ref.unsafe[IO, Int](0)
               val resolutions = Ref.unsafe[IO, Int](0)
@@ -357,11 +398,8 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                     val fails = finalization === Finalization.Unreadable || (finalization === Finalization.CompletionFailed && count === 2)
                     if fails then error.raiseError[IO, A] else program.transact(xa)
 
-              for
-                _      <- (seed >> repository.save(photo)).transact(xa)
-                _      <- storage.storeThumbnail(location, image)
-                _      <- Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)).blocking[IO]
-                result <- PhotoManager.make(
+              def buildPhotoManagerWithRepository =
+                PhotoManager.make(
                   storageBoundary,
                   thumbnailBoundary,
                   repository,
@@ -371,8 +409,14 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                   chapter,
                   photo.original.source
                 )
+
+              for
+                _       <- (seed >> repository.save(photo)).transact(xa)
+                _       <- storage.storeThumbnail(location, image)
+                _       <- IO.blocking(Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)))
+                result  <- buildPhotoManagerWithRepository
                 pending <- repository.listUnfinishedWrites.transact(xa)
-                before  <- Files.exists(root.resolve(s"${location.value}.jpg")).blocking[IO]
+                before  <- IO.blocking(Files.exists(root.resolve(s"${location.value}.jpg")))
                 stored  <- observedStorage.get
               yield
                 assert(result.issues.contains(PhotoManager.Issue.Persistence))
@@ -393,9 +437,9 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                 repeated  <- recovery.recover
                 listed    <- repository.listChapter(chapter).transact(xa)
                 pending   <- repository.listUnfinishedWrites.transact(xa)
-                oldExists <- Files.exists(root.resolve(s"${location.value}.jpg")).blocking[IO]
-                newExists <- Files.exists(root.resolve(s"${fresh.value}.jpg")).blocking[IO]
-                unrelated <- Files.readAllBytes(root.resolve("unrelated.jpg")).blocking[IO]
+                oldExists <- IO.blocking(Files.exists(root.resolve(s"${location.value}.jpg")))
+                newExists <- IO.blocking(Files.exists(root.resolve(s"${fresh.value}.jpg")))
+                unrelated <- IO.blocking(Files.readAllBytes(root.resolve("unrelated.jpg")))
               yield
                 assertEquals(recovered, PhotoWriteRecovery.RecoveryResult.Recovered)
                 assertEquals(repeated, PhotoWriteRecovery.RecoveryResult.Recovered)
@@ -421,7 +465,6 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
       val intent          = PhotoWriteIntent.Publication(PhotoWriteIntentId(new UUID(0L, 8L)), chapter, photoId, fresh, maybePrevious = location.some)
       val expectedPending = ListUnfinishedWritesResult.Listed(intents = Vector(intent))
       val generator       = buildGenerator
-      val error           = new IllegalStateException("Cancelled storage attempt")
       val cancel          = buildTransactor(path).use: xa =>
         given Transaction[ConnectionIO, IO] with
           override def run[A](program: ConnectionIO[A]): IO[A]     = program.transact(xa)
@@ -436,20 +479,22 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]
           override def storeThumbnail(target: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
             val partial = root.resolve(s"${target.value}.tmp")
-            storage.storeThumbnail(target, value) >> Files.write(partial, Array(2.toByte)).blocking[IO] >>
-              IO.canceled.as(ThumbnailStorage.StoreResult.Failed(error))
+            storage.storeThumbnail(target, value) >> IO.blocking(Files.write(partial, Array(2.toByte))) >>
+              IO.canceled.as(ThumbnailStorage.StoreResult.Failed)
           override def removeThumbnail(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
-            ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
+            ThumbnailStorage.RemoveResult.Failed.pure[IO]
+
+        def startPhotoWriteWorker =
+          PhotoManager.make(source, interruptedStorage, repository, generator, PhotoWriteRecovery.make(repository, interruptedStorage)).refresh(
+            chapter,
+            photo.original.source
+          ).start
 
         for
-          _      <- (seed >> repository.save(photo)).transact(xa)
-          _      <- storage.storeThumbnail(location, image)
-          _      <- Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)).blocking[IO]
-          worker <-
-            PhotoManager.make(source, interruptedStorage, repository, generator, PhotoWriteRecovery.make(repository, interruptedStorage)).refresh(
-              chapter,
-              photo.original.source
-            ).start
+          _       <- (seed >> repository.save(photo)).transact(xa)
+          _       <- storage.storeThumbnail(location, image)
+          _       <- IO.blocking(Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)))
+          worker  <- startPhotoWriteWorker
           outcome <- worker.join
           pending <- repository.listUnfinishedWrites.transact(xa)
           listed  <- repository.listChapter(chapter).transact(xa)
@@ -468,10 +513,10 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           result        <- recovery.recover
           pending       <- repository.listUnfinishedWrites.transact(xa)
           listed        <- repository.listChapter(chapter).transact(xa)
-          finalExists   <- Files.exists(root.resolve(s"${fresh.value}.jpg")).blocking[IO]
-          partialExists <- Files.exists(root.resolve(s"${fresh.value}.tmp")).blocking[IO]
-          oldBytes      <- Files.readAllBytes(root.resolve(s"${location.value}.jpg")).blocking[IO]
-          unrelated     <- Files.readAllBytes(root.resolve("unrelated.jpg")).blocking[IO]
+          finalExists   <- IO.blocking(Files.exists(root.resolve(s"${fresh.value}.jpg")))
+          partialExists <- IO.blocking(Files.exists(root.resolve(s"${fresh.value}.tmp")))
+          oldBytes      <- IO.blocking(Files.readAllBytes(root.resolve(s"${location.value}.jpg")))
+          unrelated     <- IO.blocking(Files.readAllBytes(root.resolve("unrelated.jpg")))
         yield
           assertEquals(result, PhotoWriteRecovery.RecoveryResult.Recovered)
           assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector.empty[PhotoWriteIntent]))
@@ -493,10 +538,10 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
         PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO]
 
   private def buildDirectory =
-    Resource.make(Files.createTempDirectory(Path.of("target"), "live-write-").toAbsolutePath.blocking[IO]): root =>
+    Resource.make(IO.blocking(Files.createTempDirectory(Path.of("target"), "live-write-").toAbsolutePath)): root =>
       Vector(s"${location.value}.jpg", s"${new UUID(0L, 8L)}.jpg", s"${new UUID(0L, 8L)}.tmp", "unrelated.jpg").traverse_ { name =>
-        Files.deleteIfExists(root.resolve(name)).blocking[IO].void
-      } >> Files.deleteIfExists(root).blocking[IO].void
+        IO.blocking(Files.deleteIfExists(root.resolve(name))).void
+      } >> IO.blocking(Files.deleteIfExists(root)).void
 
   private def insertCoverPlacement =
     sql"INSERT INTO cover VALUES ('a', 'front')".update.run >>
@@ -505,12 +550,13 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
 
   private def seed =
     sql"INSERT INTO album (id, year, title, synopsis, created_at_ms) VALUES ('a', 2026, 'Album', '', 0)".update.run >>
-      sql"INSERT INTO chapter VALUES (${chapter.value}, 'a', 'Trip', '', 0, 1, 0, '/photos')".update.run.void
+      sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
+        VALUES (${chapter.value}, 'a', 'Trip', '', 0, 1, 0, '/photos')""".update.run.void
 
   private def buildDatabase =
-    Resource.make(Files.createTempFile(Path.of("target"), "photo-journal-", ".sqlite").blocking[IO])(path =>
-      Files.deleteIfExists(path).blocking[IO].void
-    ).evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void)
+    Resource.make(IO.blocking(Files.createTempFile(Path.of("target"), "photo-journal-", ".sqlite"))) { path =>
+      IO.blocking(Files.deleteIfExists(path)).void
+    }.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void)
 
   private def buildTransactor(path: Path) =
     SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor

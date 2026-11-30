@@ -1,8 +1,9 @@
 import { createParser } from "eventsource-parser";
 import { check, literal, maxValue, minValue, nullable, number, object, parse, picklist, pipe, regex, safeInteger, string } from "valibot";
-import { jsonObject } from "../../shared/Json";
+import { jsonObject, readHttpErrorJson } from "../../shared/Json";
+import { HttpRequestError } from "../../shared/HttpRequestError";
 import {
-  EditorSessionError,
+  EditorTransportError,
   type EditorConnection,
   type EditorSessionTransport,
   type RegisteredSession,
@@ -12,37 +13,37 @@ import {
   type TargetState,
 } from "./EditorSession";
 
-export function makeHttpEditorSession(fetcher: typeof fetch): EditorSessionTransport {
-  async function request(
+export function makeHttpEditorSession(fetchResource: typeof fetch): EditorSessionTransport {
+  async function sendJsonRequest(
     method: string,
     path: string,
     headers: Readonly<Record<string, string>>,
     maybeBody?: unknown,
     maybeSignal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    const response = await fetcher(`/api/editor-session${path}`, {
+    const response = await fetchResource(`/api/editor-session${path}`, {
       method,
       headers: { Accept: "application/json", ...headers, ...(maybeBody === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(maybeBody === undefined ? {} : { body: JSON.stringify(maybeBody) }),
       cache: "no-store",
       signal: maybeSignal ?? null,
     });
-    const value = parse(jsonObject, await response.json());
-    if (!response.ok && value["code"] !== "target_locked") {
-      const code = parse(text, value["code"]);
-      throw new EditorSessionError(code, `Browser ownership could not be confirmed (${code}).`);
+    const responseBody = parse(jsonObject, response.ok ? await response.json() : await readHttpErrorJson(response, maybeSignal));
+    if (!response.ok && responseBody["code"] !== "target_locked") {
+      const code = parse(text, responseBody["code"]);
+      throw new HttpRequestError(response.status, undefined, code);
     }
-    return value;
+    return responseBody;
   }
 
   async function subscribe(sessionId: string, tabId: string, receive: (event: SessionEvent) => void, signal: AbortSignal) {
-    const response = await fetcher("/api/editor-session/events", {
+    const response = await fetchResource("/api/editor-session/events", {
       headers: { Accept: "text/event-stream", "X-Editor-Session": sessionId, "X-Editor-Tab": tabId },
       cache: "no-store",
       signal,
     });
     if (!response.ok || response.headers.get("Content-Type")?.startsWith("text/event-stream") !== true || response.body === null)
-      throw new Error("The browser tab connection could not be opened.");
+      throw new EditorTransportError("invalid_response");
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let buffer = "";
@@ -60,14 +61,14 @@ export function makeHttpEditorSession(fetcher: typeof fetch): EditorSessionTrans
       while (!isAborted()) {
         const chunk = await reader.read();
         if (isAborted()) break;
-        const decoded = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
-        const frames = (buffer + decoded).split(/(?:\r\n|\r(?!\n)|(?<!\r)\n){2}/);
-        if (frames.some((frame) => frame.length > 65_536)) throw new Error("The tab connection sent an oversized event.");
+        const chunkText = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+        const frames = (buffer + chunkText).split(/(?:\r\n|\r(?!\n)|(?<!\r)\n){2}/);
+        if (frames.some((frame) => frame.length > 65_536)) throw new EditorTransportError("oversized_event");
         buffer = frames.slice(-1).join("");
-        parser.feed(decoded);
+        parser.feed(chunkText);
         if (chunk.done) break;
       }
-      if (!signal.aborted && buffer.trim() !== "") throw new Error("The tab connection ended during an event.");
+      if (!signal.aborted && buffer.trim() !== "") throw new EditorTransportError("truncated_event");
     } finally {
       signal.removeEventListener("abort", cancel);
       await reader.cancel();
@@ -76,45 +77,56 @@ export function makeHttpEditorSession(fetcher: typeof fetch): EditorSessionTrans
   }
 
   return {
-    rename: async (connection, alias, signal) => readSession(await request("PATCH", "", connectionHeaders(connection), { alias }, signal)),
+    rename: async (connection, alias, signal) =>
+      readSession(await sendJsonRequest("PATCH", "", buildConnectionHeaders(connection), { alias }, signal)),
     unbind: async (connection) => {
-      const response = await fetcher("/api/editor-session/binding", { method: "DELETE", headers: connectionHeaders(connection), keepalive: true });
-      if (!response.ok) throw new Error("The previous tab connection could not be released.");
+      const response = await fetchResource("/api/editor-session/binding", {
+        method: "DELETE",
+        headers: buildConnectionHeaders(connection),
+        keepalive: true,
+      });
+      if (!response.ok) throw new EditorTransportError("unbind_failed");
     },
     register: async (editorId, alias, maybeSessionId, maybeSignal) =>
       readSession(
-        await request("POST", "", maybeSessionId === undefined ? {} : { "X-Editor-Session": maybeSessionId }, { editorId, alias }, maybeSignal),
+        await sendJsonRequest(
+          "POST",
+          "",
+          maybeSessionId === undefined ? {} : { "X-Editor-Session": maybeSessionId },
+          { editorId, alias },
+          maybeSignal,
+        ),
       ),
     subscribe,
-    heartbeat: async (connection, maybeSignal) =>
-      readSession(await request("POST", "/heartbeat", connectionHeaders(connection), undefined, maybeSignal)),
+    sendHeartbeat: async (connection, maybeSignal) =>
+      readSession(await sendJsonRequest("POST", "/heartbeat", buildConnectionHeaders(connection), undefined, maybeSignal)),
     readTarget: async (connection, maybeSignal) =>
-      readTargetState(await request("GET", "/target", connectionHeaders(connection), undefined, maybeSignal)),
+      readTargetState(await sendJsonRequest("GET", "/target", buildConnectionHeaders(connection), undefined, maybeSignal)),
     select: async (connection, currentRevision, target): Promise<TargetSelection> => {
-      const value = await request("PUT", "/target", connectionHeaders(connection), { revision: currentRevision, target });
-      if (value["code"] === "target_locked")
+      const responseBody = await sendJsonRequest("PUT", "/target", buildConnectionHeaders(connection), { revision: currentRevision, target });
+      if (responseBody["code"] === "target_locked")
         return {
-          revision: parse(revision, value["revision"]),
-          alias: parse(text, value["alias"]),
-          remainingMillis: parse(remaining, value["remainingMillis"]),
+          revision: parse(revision, responseBody["revision"]),
+          alias: parse(text, responseBody["alias"]),
+          remainingMillis: parse(remaining, responseBody["remainingMillis"]),
         };
-      return readTargetState(value);
+      return readTargetState(responseBody);
     },
     renew: async (connection, grantId) =>
-      readGrant(await request("POST", "/target", { ...connectionHeaders(connection), "X-Editor-Grant": grantId })),
+      readGrant(await sendJsonRequest("POST", "/target", { ...buildConnectionHeaders(connection), "X-Editor-Grant": grantId })),
     release: async (connection, currentRevision, grantId) => {
-      const value = await request(
+      const responseBody = await sendJsonRequest(
         "DELETE",
         "/target",
-        { ...connectionHeaders(connection), "X-Editor-Grant": grantId },
+        { ...buildConnectionHeaders(connection), "X-Editor-Grant": grantId },
         { revision: currentRevision },
       );
-      return parse(object({ revision }), value);
+      return parse(object({ revision }), responseBody);
     },
   };
 }
 
-function connectionHeaders(connection: EditorConnection) {
+function buildConnectionHeaders(connection: EditorConnection) {
   return {
     "X-Editor-Session": connection.sessionId,
     "X-Editor-Tab": connection.tabId,
@@ -141,5 +153,5 @@ function readEvent(name: string | undefined, value: unknown): SessionEvent {
   if (name === "tab_blocked") return { kind: "tab_blocked", ...parse(object({ alias: text }), fields) };
   if (name === "session_lost") return { kind: "session_lost" };
   if (name === "ownership_changed") return { kind: "ownership_changed" };
-  throw new Error("The browser tab connection sent an unknown event.");
+  throw new EditorTransportError("unknown_event");
 }

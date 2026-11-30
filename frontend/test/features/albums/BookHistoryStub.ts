@@ -12,7 +12,7 @@ export function buildBookHistory() {
     nextRedo: vi.fn<BookHistory["nextRedo"]>().mockReturnValue(undefined),
     pending: vi.fn().mockReturnValue(false),
     uncertain: vi.fn().mockReturnValue(false),
-    conflict: vi.fn().mockReturnValue(false),
+    conflicted: vi.fn().mockReturnValue(false),
     interrupted: vi.fn<BookHistory["interrupted"]>().mockReturnValue(undefined),
     record: vi.fn<BookHistory["record"]>().mockReturnValue(true),
     reset: vi.fn<BookHistory["reset"]>(),

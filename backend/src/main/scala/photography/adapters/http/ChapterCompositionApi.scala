@@ -30,7 +30,7 @@ object ChapterCompositionApi:
           case SpreadManager.ReplacementResult.NotFound  => NotFound(Map("code" -> "chapter_not_found"))
           case SpreadManager.ReplacementResult.Stale     => Conflict(Map("code" -> "composition_changed"))
           case SpreadManager.ReplacementResult.Failed    => InternalServerError(Map("code" -> "service_failure"))
-          case SpreadManager.ReplacementResult.Uncertain => InternalServerError(Map("code" -> "write_uncertain"))
+          case SpreadManager.ReplacementResult.Uncertain => InternalServerError(Map("code" -> "mutation_uncertain"))
       Route(Routes.Access.Editor(Protection.ActiveTab), decode(request), save)
 
     private def decode(request: Request[F]) =

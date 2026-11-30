@@ -12,7 +12,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".tif", ".tiff"}
 VIDEO_SUFFIXES = {".mov", ".mp4", ".m4v"}
 PHOTO_SUFFIXES = IMAGE_SUFFIXES | {".png", ".heic", ".heif"}
@@ -184,12 +183,11 @@ def main() -> int:
             except Exception:
                 shutil.copy2(backup, arguments.target)
                 raise
-
-        print(f"Copied metadata from {arguments.source_photo} to {arguments.target}")
-        return 0
     except (MetadataError, OSError, subprocess.SubprocessError) as error:
         print(f"copy_photo_metadata: {error}", file=sys.stderr)
         return 1
+    print(f"Copied metadata from {arguments.source_photo} to {arguments.target}")
+    return 0
 
 
 if __name__ == "__main__":

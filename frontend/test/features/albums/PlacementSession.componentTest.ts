@@ -21,27 +21,32 @@ const initial: SpreadSnapshot = {
 const context: SpreadContext = { kind: "spread", id: "spread" };
 
 describe("placement save lifecycle", () => {
-  it("should retain an unsaved preview after authority changes and discard it only by acquiring independent saved photos", async () => {
-    const [authority, setAuthority] = createSignal(1);
-    const read = vi.fn().mockResolvedValue(initial);
-    const edit = vi.fn();
-    const session = createRoot(() =>
-      createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn(), { available: () => true, authority }),
-    );
-    session.selectSpread("album", initial);
-    session.preview("p", { x: 2, y: 0, zoom: 1, mirrored: false });
+  it("should retain an unsaved preview after authority changes", () => {
+    const { session, setAuthority } = retainPreview();
 
     setAuthority(2);
-    expect(session.retained()).toBe(true);
-    expect(session.error()).toContain("Editing ownership changed");
+
+    expect({ retained: session.retained(), error: session.error() }).toEqual({
+      retained: true,
+      error: expect.stringContaining("Editing ownership changed") as unknown,
+    });
+  });
+
+  it("should discard a retained preview only by acquiring independent saved photos", async () => {
+    const { session, read, edit, setAuthority } = retainPreview();
+    setAuthority(2);
+
     await session.discardRetained();
 
-    expect(session.placements()).toEqual(initial.placements);
-    expect(session.retained()).toBe(false);
-    expect(session.navigationReason()).toBeUndefined();
-    expect(read).toHaveBeenCalledExactlyOnceWith("album", context);
-    expect(edit).not.toHaveBeenCalled();
+    expect({
+      placements: session.placements(),
+      retained: session.retained(),
+      navigationReason: session.navigationReason(),
+      reads: read.mock.calls,
+      edits: edit.mock.calls,
+    }).toEqual({ placements: initial.placements, retained: false, navigationReason: undefined, reads: [["album", context]], edits: [] });
   });
+
   it("should keep a cancelled preview cleared when a queued adjustment is confirmed by recovery", async () => {
     const original = initial.placements[0]?.transform;
     if (original === undefined) throw new Error("Missing framing.");
@@ -66,80 +71,117 @@ describe("placement save lifecycle", () => {
     expect(session.navigationReason()).toBeUndefined();
   });
 
-  it.each((["acknowledged", "uncertain"] as const).flatMap((outcome) => [false, true].map((lostAccess) => ({ outcome, lostAccess }))))(
+  const unsavedCover: CoverSnapshot = {
+    kind: "cover",
+    frontSlotId: "front",
+    backSlotId: "back",
+    pageCount: 30,
+    geometry: coverGeometries.front,
+    spineOwner: "front",
+    placements: [],
+  };
+  const savedCover: CoverSnapshot = { ...unsavedCover, geometry: coverGeometries.back, spineOwner: "back" };
+  const spineChange = { operation: "spineOwner", owner: "back" } as const;
+  interface Outcome {
+    acknowledge: (value: PlacementSnapshot) => void;
+    fail: (failure: Error) => void;
+  }
+
+  it.each(
+    [
+      {
+        outcome: "acknowledged",
+        settle: (pending: Outcome) => {
+          pending.acknowledge(savedCover);
+        },
+        recover: () => Promise.resolve(),
+      },
+      {
+        outcome: "uncertain",
+        settle: (pending: Outcome) => {
+          pending.fail(new Error("Lost response"));
+        },
+        recover: (session: ReturnType<typeof createPlacementSession>) => session.retry(),
+      },
+    ].flatMap((row) => [
+      { ...row, lostAccess: false, revoke: () => Promise.resolve(), completed: [[unsavedCover, savedCover, spineChange]] },
+      {
+        ...row,
+        lostAccess: true,
+        revoke: async (setAuthority: (next: number) => void) => {
+          setAuthority(2);
+          await Promise.resolve();
+        },
+        completed: [],
+      },
+    ]),
+  )(
     "should fence a reactive placement $outcome after loss=$lostAccess even if authority has rebound",
-    async ({ outcome, lostAccess }) => {
+    async ({ settle, recover, revoke, completed }) => {
       const [authority, setAuthority] = createSignal(1);
-      const completed = vi.fn();
-      let acknowledge!: (value: PlacementSnapshot) => void;
-      let fail!: (failure: Error) => void;
-      const pending = new Promise<PlacementSnapshot>((resolve, reject) => {
-        acknowledge = resolve;
-        fail = reject;
+      const onCompleted = vi.fn();
+      const pending = {} as Outcome;
+      const response = new Promise<PlacementSnapshot>((resolve, reject) => {
+        pending.acknowledge = resolve;
+        pending.fail = reject;
       });
-      const cover: CoverSnapshot = {
-        kind: "cover",
-        frontSlotId: "front",
-        backSlotId: "back",
-        pageCount: 30,
-        geometry: coverGeometries.front,
-        spineOwner: "front",
-        placements: [],
-      };
-      const saved: CoverSnapshot = { ...cover, pageCount: 30, geometry: coverGeometries.back, spineOwner: "back" };
       const session = createRoot(() =>
         createPlacementSession(
-          { readPlacements: vi.fn().mockResolvedValueOnce(cover).mockResolvedValue(saved), editPlacements: vi.fn().mockReturnValue(pending) },
+          {
+            readPlacements: vi.fn().mockResolvedValueOnce(unsavedCover).mockResolvedValue(savedCover),
+            editPlacements: vi.fn().mockReturnValue(response),
+          },
           () => Promise.resolve(),
           { available: () => true, authority },
-          completed,
+          onCompleted,
         ),
       );
       await session.load("album", { kind: "cover" });
-      const editing = session.edit({ operation: "spineOwner", owner: "back" });
-      if (lostAccess) {
-        setAuthority(2);
-        await Promise.resolve();
-      }
-      if (outcome === "acknowledged") acknowledge(saved);
-      else fail(new Error("Lost response"));
-      await editing;
-      if (outcome === "uncertain") await session.retry();
+      const editing = session.edit(spineChange);
+      await revoke(setAuthority);
 
-      expect(completed).toHaveBeenCalledTimes(lostAccess ? 0 : 1);
-      if (!lostAccess) expect(completed).toHaveBeenCalledWith(cover, saved, { operation: "spineOwner", owner: "back" });
+      settle(pending);
+      await editing;
+      await recover(session);
+
+      expect(onCompleted.mock.calls).toEqual(completed);
     },
   );
 
-  it.each(["retained", "lost"] as const)("should record a read-confirmed photo placement once only while authority is %s", async (ownership) => {
+  const unplaced = { ...initial, placements: [] };
+  const placement = { operation: "place", photoId: "photo", slotId: "s" } as const;
+
+  it.each([
+    { ownership: "retained", lost: 0, completed: [[unplaced, initial, placement]] },
+    { ownership: "lost", lost: 1, completed: [] },
+  ])("should record a read-confirmed photo placement once only while authority is $ownership", async ({ lost, completed }) => {
     let authority = 1;
-    const completed = vi.fn();
+    const onCompleted = vi.fn();
     const edit = vi.fn().mockRejectedValue(new Error("Lost response"));
     const session = createRoot(() =>
       createPlacementSession(
         { readPlacements: vi.fn().mockResolvedValue(initial), editPlacements: edit },
         () => Promise.resolve(),
         { available: () => true, authority: () => authority },
-        completed,
+        onCompleted,
       ),
     );
-    const before = { ...initial, placements: [] };
-    const command = { operation: "place", photoId: "photo", slotId: "s" } as const;
-    session.selectSpread("album", before);
-    await session.edit(command);
-    if (ownership === "lost") authority++;
+    session.selectSpread("album", unplaced);
+    await session.edit(placement);
+    authority += lost;
 
     await session.retry();
     await session.retry();
 
-    expect(edit).toHaveBeenCalledOnce();
-    expect(completed).toHaveBeenCalledTimes(ownership === "retained" ? 1 : 0);
-    if (ownership === "retained") expect(completed).toHaveBeenCalledWith(before, initial, command);
-    expect(session.snapshot()).toEqual(initial);
+    expect({ edits: edit.mock.calls.length, completed: onCompleted.mock.calls, snapshot: session.snapshot() }).toEqual({
+      edits: 1,
+      completed,
+      snapshot: initial,
+    });
   });
 
   it("should record each completed adjustment separately before collection refresh", async () => {
-    const completed = vi.fn();
+    const onCompleted = vi.fn();
     const changes = [1, 2, 3].map((x) => ({ x, y: 0, zoom: 2, mirrored: false }));
     let finish!: (value: PlacementSnapshot) => void;
     const pending = new Promise<PlacementSnapshot>((resolve) => (finish = resolve));
@@ -150,7 +192,7 @@ describe("placement save lifecycle", () => {
     if (firstSaved === undefined || secondSaved === undefined || thirdSaved === undefined) throw new Error("Missing adjustment acknowledgement");
     const edit = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(secondSaved).mockResolvedValueOnce(thirdSaved);
     const refresh = vi.fn().mockRejectedValue(new Error("Collection unavailable"));
-    const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, refresh, undefined, completed));
+    const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, refresh, undefined, onCompleted));
     session.selectSpread("album", initial);
 
     for (const change of changes) session.complete("p", change);
@@ -159,11 +201,8 @@ describe("placement save lifecycle", () => {
       expect(session.saving()).toBe(false);
     });
 
-    expect(completed).toHaveBeenCalledTimes(3);
-    expect(edit).toHaveBeenCalledTimes(3);
-    for (const [index, transform] of changes.entries()) {
-      expect(edit).toHaveBeenNthCalledWith(index + 1, "album", context, { operation: "adjust", placementId: "p", transform });
-    }
+    expect(onCompleted).toHaveBeenCalledTimes(3);
+    expect(edit.mock.calls).toEqual(changes.map((transform) => ["album", context, { operation: "adjust", placementId: "p", transform }]));
     expect(session.snapshot()).toEqual(thirdSaved);
     expect(session.error()).toMatch(/collection could not be refreshed/);
   });
@@ -215,180 +254,218 @@ describe("placement save lifecycle", () => {
     });
   });
 
-  it.each(["retry", "apply"] as const)("should retain drafts when ownership changes during %s reconciliation", async (action) => {
-    let authority = 1;
-    const transform = { x: 2, y: 3, zoom: 2, mirrored: false };
-    const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform })) };
-    const edit = vi.fn().mockRejectedValueOnce(new Error("lost acknowledgement")).mockResolvedValue(saved);
-    const refresh = vi.fn().mockResolvedValue(undefined);
-    const session = createRoot(() =>
-      createPlacementSession({ readPlacements: vi.fn().mockResolvedValue(initial), editPlacements: edit }, refresh, {
-        available: () => true,
-        authority: () => authority,
-      }),
-    );
-    session.selectSpread("album", initial);
-    session.complete("p", transform);
-    await vi.waitFor(() => {
-      expect(session.saving()).toBe(false);
+  const reconciliations = [
+    {
+      action: "retry",
+      prepare: () => Promise.resolve(),
+      reconcile: (session: ReturnType<typeof createPlacementSession>) => session.retry(),
+      refreshes: 1,
+    },
+    {
+      action: "apply",
+      prepare: async (session: ReturnType<typeof createPlacementSession>, revoke: () => void) => {
+        revoke();
+        await session.retry();
+      },
+      reconcile: (session: ReturnType<typeof createPlacementSession>) => session.applyRetained(),
+      refreshes: 2,
+    },
+  ];
+
+  it.each(reconciliations)("should retain drafts when ownership changes during $action reconciliation", async (row) => {
+    const { session, edit, transform, revokeWhileReading } = await changeOwnershipDuringReconciliation(row);
+
+    await revokeWhileReading();
+
+    expect({ edits: edit.mock.calls.length, retained: session.retained(), transform: session.placements()[0]?.transform }).toEqual({
+      edits: 1,
+      retained: true,
+      transform,
     });
-    if (action === "apply") {
-      authority++;
-      await session.retry();
-    }
-    let finish!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    refresh.mockReturnValueOnce(pending);
-    const reconciling = action === "retry" ? session.retry() : session.applyRetained();
-    await vi.waitFor(() => {
-      expect(refresh).toHaveBeenCalledTimes(action === "retry" ? 1 : 2);
-    });
-    authority++;
-    finish();
-    await reconciling;
-    expect(edit).toHaveBeenCalledOnce();
-    expect(session.retained()).toBe(true);
-    expect(session.placements()[0]?.transform).toEqual(transform);
-    await session.applyRetained();
-    expect(edit).toHaveBeenCalledTimes(2);
-    expect(session.retained()).toBe(false);
   });
 
-  it("should stop queued writes after ownership loss and retain drafts when authoritative recovery fails", async () => {
-    let authority = 1;
-    let available = true;
-    let finish!: (value: PlacementSnapshot) => void;
-    const pending = new Promise<PlacementSnapshot>((resolve) => {
-      finish = resolve;
-    });
-    const first = { x: 1, y: 2, zoom: 2, mirrored: false };
-    const latest = { ...first, x: 3 };
-    const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: latest })) };
-    const edit = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(saved);
-    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(initial);
-    const session = createRoot(() =>
-      createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn().mockResolvedValue(undefined), {
-        available: () => available,
-        authority: () => authority,
-      }),
-    );
-    session.selectSpread("album", initial);
-    session.complete("p", first);
-    session.complete("p", latest);
-    available = false;
-    authority++;
-    finish({ ...initial, placements: initial.placements.map((row) => ({ ...row, transform: first })) });
-    await vi.waitFor(() => {
-      expect(session.saving()).toBe(false);
-    });
-    expect(edit).toHaveBeenCalledOnce();
-    expect(session.retained()).toBe(true);
-    expect(session.placements()[0]?.transform).toEqual(latest);
+  it.each(reconciliations)("should apply drafts retained during $action reconciliation", async (row) => {
+    const { session, edit, revokeWhileReading } = await changeOwnershipDuringReconciliation(row);
+    await revokeWhileReading();
+
     await session.applyRetained();
+
+    expect({ edits: edit.mock.calls.length, retained: session.retained() }).toEqual({ edits: 2, retained: false });
+  });
+
+  it("should stop queued writes after ownership loss and retain the latest draft", async () => {
+    const { session, edit, latest, loseOwnership } = stopQueuedWrites();
+
+    await loseOwnership();
+
+    expect({ edits: edit.mock.calls.length, retained: session.retained(), transform: session.placements()[0]?.transform }).toEqual({
+      edits: 1,
+      retained: true,
+      transform: latest,
+    });
+  });
+
+  it("should not read saved photos while editing is unavailable", async () => {
+    const { session, read, loseOwnership } = stopQueuedWrites();
+    await loseOwnership();
+
+    await session.applyRetained();
+
     expect(read).not.toHaveBeenCalled();
-    available = true;
-    authority++;
-    await session.applyRetained();
-    expect(edit).toHaveBeenCalledOnce();
-    expect(session.retained()).toBe(true);
-    expect(session.error()).toMatch(/recovery failed/);
-    await session.applyRetained();
-    expect(edit).toHaveBeenCalledTimes(2);
-    expect(session.retained()).toBe(false);
-    expect(session.placements()[0]?.transform).toEqual(latest);
   });
 
-  it.each(["loading", "saving"] as const)("should not apply or discard retained adjustments while %s is pending", async (phase) => {
-    let finish!: (value: PlacementSnapshot) => void;
-    const pending = new Promise<PlacementSnapshot>((resolve) => {
-      finish = resolve;
+  it("should retain drafts when authoritative recovery fails", async () => {
+    const { session, edit, reacquire, loseOwnership } = stopQueuedWrites();
+    await loseOwnership();
+    await session.applyRetained();
+    reacquire();
+
+    await session.applyRetained();
+
+    expect({ edits: edit.mock.calls.length, retained: session.retained(), error: session.error() }).toEqual({
+      edits: 1,
+      retained: true,
+      error: expect.stringMatching(/recovery failed/) as unknown,
     });
-    const read = vi.fn().mockReturnValue(pending);
-    const edit = vi.fn().mockReturnValue(pending);
-    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn().mockResolvedValue(undefined)));
-    session.selectSpread("album", initial);
-    const operation = phase === "loading" ? session.load("album", context) : session.edit({ operation: "remove", placementId: "p" });
+  });
+
+  it("should apply retained drafts after authoritative recovery succeeds", async () => {
+    const { session, edit, latest, reacquire, loseOwnership } = stopQueuedWrites();
+    await loseOwnership();
+    await session.applyRetained();
+    reacquire();
+    await session.applyRetained();
+
+    await session.applyRetained();
+
+    expect({ edits: edit.mock.calls.length, retained: session.retained(), transform: session.placements()[0]?.transform }).toEqual({
+      edits: 2,
+      retained: false,
+      transform: latest,
+    });
+  });
+
+  const pendingPhases = [
+    { phase: "loading", start: (session: ReturnType<typeof createPlacementSession>) => session.load("album", context), writes: 0 },
+    {
+      phase: "saving",
+      start: (session: ReturnType<typeof createPlacementSession>) => session.edit({ operation: "remove", placementId: "p" }),
+      writes: 1,
+    },
+  ];
+
+  it.each(pendingPhases)("should not apply or discard retained adjustments while $phase is pending", async ({ start, writes }) => {
+    const { session, edit } = startPendingPhase(start);
+
     await session.applyRetained();
     await session.discardRetained();
-    expect(edit).toHaveBeenCalledTimes(phase === "saving" ? 1 : 0);
-    finish(initial);
-    await operation;
+
+    expect(edit).toHaveBeenCalledTimes(writes);
+  });
+
+  it.each(pendingPhases)("should leave nothing retained after the pending $phase settles", async ({ start }) => {
+    const { session, settle } = startPendingPhase(start);
+    await settle();
+
     await session.applyRetained();
-    expect(session.retained()).toBe(false);
-    expect(session.error()).toBeUndefined();
+
+    expect({ retained: session.retained(), error: session.error() }).toEqual({ retained: false, error: undefined });
   });
 
   it("should retain adjustments without replay after ownership loss, read recovery or reacquisition", async () => {
-    let authority = 1;
-    let available = true;
-    const transformed = { x: 2, y: 3, zoom: 2, mirrored: false };
-    const edit = vi.fn().mockRejectedValue(new Error("lost acknowledgement"));
-    const read = vi.fn().mockResolvedValue(initial);
-    const session = createRoot(() =>
-      createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn().mockResolvedValue(undefined), {
-        available: () => available,
-        authority: () => authority,
-      }),
-    );
-    session.selectSpread("album", initial);
-    session.complete("p", transformed);
-    await vi.waitFor(() => {
-      expect(session.saving()).toBe(false);
+    const { session, edit, transformed } = await reacquireAfterUncertainAdjustment();
+
+    await session.retry();
+
+    expect({ edits: edit.mock.calls.length, transform: session.placements()[0]?.transform, error: session.error() }).toEqual({
+      edits: 1,
+      transform: transformed,
+      error: expect.stringMatching(/review|ownership/i) as unknown,
     });
-    available = false;
-    authority++;
-
-    await session.retry();
-    available = true;
-    authority++;
-    await session.retry();
-
-    expect(edit).toHaveBeenCalledOnce();
-    expect(session.placements()[0]?.transform).toEqual(transformed);
-    expect(session.error()).toMatch(/review|ownership/i);
-    edit.mockResolvedValue({ ...initial, placements: initial.placements.map((row) => ({ ...row, transform: transformed })) });
-    await session.applyRetained();
-    expect(edit).toHaveBeenCalledTimes(2);
-    expect(session.error()).toBeUndefined();
   });
 
-  it.each(["preview", "pending", "uncertain", "acknowledged"] as const)(
-    "should retain %s photo state when a workspace read tries to reconcile older content",
-    async (state) => {
-      let finish!: (value: PlacementSnapshot) => void;
-      const pending = new Promise<PlacementSnapshot>((resolve) => {
-        finish = resolve;
-      });
-      const edit = vi.fn().mockReturnValue(pending);
-      const refresh = state === "acknowledged" ? vi.fn().mockRejectedValue(new Error("offline")) : vi.fn().mockResolvedValue(undefined);
-      const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, refresh));
-      const transformed = { x: 2, y: 3, zoom: 2, mirrored: false };
-      const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: transformed })) };
-      session.selectSpread("album", initial);
-      if (state === "preview") session.preview("p", transformed);
-      else if (state === "pending") session.complete("p", transformed);
-      else {
-        if (state === "uncertain") edit.mockRejectedValueOnce(new Error("lost acknowledgement"));
-        else edit.mockResolvedValueOnce(saved);
-        await session.edit({ operation: "remove", placementId: "p" });
-      }
+  it("should apply adjustments retained across reacquisition", async () => {
+    const { session, edit, transformed } = await reacquireAfterUncertainAdjustment();
+    await session.retry();
+    edit.mockResolvedValue({ ...initial, placements: initial.placements.map((row) => ({ ...row, transform: transformed })) });
 
-      session.reconcile({ ...initial, placements: [] });
+    await session.applyRetained();
 
-      expect(session.snapshot()).toEqual(state === "acknowledged" ? saved : initial);
-      if (state === "preview" || state === "pending") expect(session.placements()[0]?.transform).toEqual(transformed);
-      if (state === "pending") {
-        finish(saved);
-        await vi.waitFor(() => {
-          expect(session.saving()).toBe(false);
-        });
-        expect(session.snapshot()).toEqual(saved);
-        expect(refresh).toHaveBeenCalledOnce();
-      }
+    expect({ edits: edit.mock.calls.length, error: session.error() }).toEqual({ edits: 2, error: undefined });
+  });
+
+  const transformed = { x: 2, y: 3, zoom: 2, mirrored: false };
+  const transformedSaved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: transformed })) };
+  type Edit = ReturnType<typeof vi.fn>;
+
+  it.each([
+    {
+      state: "preview",
+      refresh: () => Promise.resolve(),
+      prepare: (session: ReturnType<typeof createPlacementSession>) => {
+        session.preview("p", transformed);
+        return Promise.resolve();
+      },
+      snapshot: initial,
+      transform: transformed,
     },
-  );
+    {
+      state: "pending",
+      refresh: () => Promise.resolve(),
+      prepare: (session: ReturnType<typeof createPlacementSession>) => {
+        session.complete("p", transformed);
+        return Promise.resolve();
+      },
+      snapshot: initial,
+      transform: transformed,
+    },
+    {
+      state: "uncertain",
+      refresh: () => Promise.resolve(),
+      prepare: (session: ReturnType<typeof createPlacementSession>, edit: Edit) => {
+        edit.mockRejectedValueOnce(new Error("lost acknowledgement"));
+        return session.edit({ operation: "remove", placementId: "p" });
+      },
+      snapshot: initial,
+      transform: initial.placements[0]?.transform,
+    },
+    {
+      state: "acknowledged",
+      refresh: () => Promise.reject(new Error("offline")),
+      prepare: (session: ReturnType<typeof createPlacementSession>, edit: Edit) => {
+        edit.mockResolvedValueOnce(transformedSaved);
+        return session.edit({ operation: "remove", placementId: "p" });
+      },
+      snapshot: transformedSaved,
+      transform: transformed,
+    },
+  ])("should retain $state photo state when a workspace read tries to reconcile older content", async ({ refresh, prepare, snapshot, transform }) => {
+    const { session, edit } = openWithPendingEdit(refresh);
+    await prepare(session, edit);
+
+    session.reconcile({ ...initial, placements: [] });
+
+    expect({ snapshot: session.snapshot(), transform: session.placements()[0]?.transform }).toEqual({ snapshot, transform });
+  });
+
+  it("should adopt a workspace read when no photo state is retained", () => {
+    const { session } = openWithPendingEdit(() => Promise.resolve());
+
+    session.reconcile(unplaced);
+
+    expect(session.snapshot()).toEqual(unplaced);
+  });
+
+  it("should accept a pending save after a workspace read tried to reconcile older content", async () => {
+    const { session, refreshInventory, finish } = openWithPendingEdit(() => Promise.resolve());
+    session.complete("p", transformed);
+    session.reconcile({ ...initial, placements: [] });
+
+    finish(transformedSaved);
+    await vi.waitUntil(() => !session.saving());
+
+    expect({ snapshot: session.snapshot(), refreshes: refreshInventory.mock.calls.length }).toEqual({ snapshot: transformedSaved, refreshes: 1 });
+  });
 
   it("should finish a newer adjustment queued during acknowledged saved-content reconciliation", async () => {
     let finish!: () => void;
@@ -447,7 +524,7 @@ describe("placement save lifecycle", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith("album", { kind: "cover" });
   });
 
-  it("clears stale feedback when an authoritative reload removes the selected part", async () => {
+  it("should clear stale feedback when an authoritative reload removes the selected part", async () => {
     const clearSelection = vi.fn<() => void>();
     const refresh = () => {
       clearSelection();
@@ -463,7 +540,10 @@ describe("placement save lifecycle", () => {
     expect(session.error()).toBeUndefined();
     expect(session.navigationReason()).toBeUndefined();
   });
-  it.each([404, 500])("keeps missing-target recovery explicit for HTTP %s when workspace reload fails", async (status) => {
+  it.each([
+    { status: 404, error: "Saved workspace recovery failed", refreshes: 1 },
+    { status: 500, error: "Saved photo recovery failed", refreshes: 0 },
+  ])("should keep missing-target recovery explicit for HTTP $status when workspace reload fails", async ({ status, error, refreshes }) => {
     const read = vi.fn().mockRejectedValue(new AlbumRequestError(status, "missing"));
     const refresh = vi.fn().mockRejectedValue(new Error("workspace offline"));
     const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: vi.fn() }, refresh));
@@ -471,10 +551,11 @@ describe("placement save lifecycle", () => {
 
     await session.retry();
 
-    expect(session.error()).toContain(status === 404 ? "Saved workspace recovery failed" : "Saved photo recovery failed");
-    expect(refresh).toHaveBeenCalledTimes(status === 404 ? 1 : 0);
+    expect(session.error()).toContain(error);
+    expect(refresh).toHaveBeenCalledTimes(refreshes);
   });
-  it("does not mutate or retry before a context has been loaded", async () => {
+
+  it("should not mutate or retry before a context has been loaded", async () => {
     const edit = vi.fn();
     const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, vi.fn()));
 
@@ -484,7 +565,7 @@ describe("placement save lifecycle", () => {
     expect(edit).not.toHaveBeenCalled();
   });
 
-  it("ignores an obsolete read failure after a newer context has loaded", async () => {
+  it("should ignore an obsolete read failure after a newer context has loaded", async () => {
     let reject!: (error: Error) => void;
     const old = new Promise<PlacementSnapshot>((_resolve, fail) => {
       reject = fail;
@@ -509,7 +590,7 @@ describe("placement save lifecycle", () => {
     expect(session.snapshot()).toEqual(cover);
     expect(session.error()).toBeUndefined();
   });
-  it("serializes completed transforms and keeps the latest local preview while the first save is slow", async () => {
+  it("should serialize completed transforms and keep the latest local preview while the first save is slow", async () => {
     const middle = { x: 1, y: 2, zoom: 2, mirrored: false };
     const latest = { x: 3, y: 4, zoom: 3, mirrored: true };
     const savedMiddle = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: middle })) };
@@ -539,7 +620,7 @@ describe("placement save lifecycle", () => {
     expect(session.navigationReason()).toBeUndefined();
   });
 
-  it("retains a failed adjustment, reads before retry and avoids replaying an already committed transform", async () => {
+  it("should retain a failed adjustment, read before retry and avoid replaying an already committed transform", async () => {
     const transform = { x: 1, y: 2, zoom: 2, mirrored: false };
     const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform })) };
     const read = vi.fn().mockResolvedValueOnce(initial).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(saved);
@@ -563,33 +644,45 @@ describe("placement save lifecycle", () => {
     expect(session.navigationReason()).toBeUndefined();
   });
 
-  it.each(["composition", "adjustment"] as const)("should retry acknowledged %s reconciliation failures as reads only", async (operation) => {
-    const edit = vi.fn().mockResolvedValue(initial);
-    const newer = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: { ...row.transform, zoom: 3 } })) };
-    const read = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(newer);
-    const refresh = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
-    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, refresh));
-    await session.load("album", context);
+  const acknowledgedSaves = [
+    {
+      operation: "composition",
+      save: (session: ReturnType<typeof createPlacementSession>) => session.edit({ operation: "place", photoId: "photo", slotId: "s" }),
+    },
+    {
+      operation: "adjustment",
+      save: async (session: ReturnType<typeof createPlacementSession>) => {
+        session.complete("p", { x: 0, y: 0, zoom: 1, mirrored: false });
+        await vi.waitUntil(() => !session.saving());
+      },
+    },
+  ];
+  const newer = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: { ...row.transform, zoom: 3 } })) };
 
-    if (operation === "composition") await session.edit({ operation: "place", photoId: "photo", slotId: "s" });
-    else {
-      session.complete("p", { x: 0, y: 0, zoom: 1, mirrored: false });
-      await vi.waitFor(() => {
-        expect(session.saving()).toBe(false);
-      });
-    }
-    const acknowledgedSaveFeedback = session.error();
-    await session.retry();
+  it.each(acknowledgedSaves)("should report an acknowledged $operation whose reconciliation failed", async ({ save }) => {
+    const { session } = await loadWithFailingRefresh();
 
-    expect(acknowledgedSaveFeedback).toContain("Photos saved");
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(edit).toHaveBeenCalledTimes(1);
-    expect(refresh).toHaveBeenCalledTimes(2);
-    expect(session.error()).toBeUndefined();
-    expect(session.placements()).toEqual(newer.placements);
+    await save(session);
+
+    expect(session.error()).toContain("Photos saved");
   });
 
-  it("fails closed on initial reads and recovers by reading before enabling edits", async () => {
+  it.each(acknowledgedSaves)("should retry acknowledged $operation reconciliation failures as reads only", async ({ save }) => {
+    const { session, edit, read, refresh } = await loadWithFailingRefresh();
+    await save(session);
+
+    await session.retry();
+
+    expect({
+      reads: read.mock.calls.length,
+      edits: edit.mock.calls.length,
+      refreshes: refresh.mock.calls.length,
+      error: session.error(),
+      placements: session.placements(),
+    }).toEqual({ reads: 2, edits: 1, refreshes: 2, error: undefined, placements: newer.placements });
+  });
+
+  it("should fail closed on initial reads and recover by reading before enabling edits", async () => {
     const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(initial);
     const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: vi.fn() }, vi.fn()));
 
@@ -602,7 +695,7 @@ describe("placement save lifecycle", () => {
     expect(session.placements()).toEqual(initial.placements);
   });
 
-  it("retains confirmed composition after structural failure and never replays an uncertain structural mutation", async () => {
+  it("should retain confirmed composition after structural failure and never replay an uncertain structural mutation", async () => {
     const read = vi.fn().mockResolvedValue(initial);
     const edit = vi.fn().mockRejectedValue(new Error("offline"));
     const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn()));
@@ -619,7 +712,7 @@ describe("placement save lifecycle", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it("retries an uncommitted adjustment only after reconciliation and drops vanished sources", async () => {
+  it("should retry an uncommitted adjustment only after reconciliation and drop vanished sources", async () => {
     const read = vi
       .fn()
       .mockResolvedValueOnce(initial)
@@ -648,4 +741,146 @@ describe("placement save lifecycle", () => {
     expect(session.placements()).toEqual([]);
     expect(session.navigationReason()).toBeUndefined();
   });
+
+  function retainPreview() {
+    const [authority, setAuthority] = createSignal(1);
+    const read = vi.fn().mockResolvedValue(initial);
+    const edit = vi.fn();
+    const session = createRoot(() =>
+      createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn(), { available: () => true, authority }),
+    );
+    session.selectSpread("album", initial);
+    session.preview("p", { x: 2, y: 0, zoom: 1, mirrored: false });
+    return { session, read, edit, setAuthority };
+  }
+
+  async function changeOwnershipDuringReconciliation({ prepare, reconcile, refreshes }: (typeof reconciliations)[number]) {
+    let authority = 1;
+    const transform = { x: 2, y: 3, zoom: 2, mirrored: false };
+    const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform })) };
+    const edit = vi.fn().mockRejectedValueOnce(new Error("lost acknowledgement")).mockResolvedValue(saved);
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    const revoke = () => {
+      authority++;
+    };
+    const session = createRoot(() =>
+      createPlacementSession({ readPlacements: vi.fn().mockResolvedValue(initial), editPlacements: edit }, refresh, {
+        available: () => true,
+        authority: () => authority,
+      }),
+    );
+    session.selectSpread("album", initial);
+    session.complete("p", transform);
+    await vi.waitUntil(() => !session.saving());
+    await prepare(session, revoke);
+    let finish!: () => void;
+    refresh.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const reconciling = reconcile(session);
+    await vi.waitUntil(() => refresh.mock.calls.length === refreshes);
+    const revokeWhileReading = async () => {
+      revoke();
+      finish();
+      await reconciling;
+    };
+    return { session, edit, transform, revokeWhileReading };
+  }
+
+  function stopQueuedWrites() {
+    let authority = 1;
+    let available = true;
+    let finish!: (value: PlacementSnapshot) => void;
+    const pending = new Promise<PlacementSnapshot>((resolve) => {
+      finish = resolve;
+    });
+    const first = { x: 1, y: 2, zoom: 2, mirrored: false };
+    const latest = { ...first, x: 3 };
+    const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform: latest })) };
+    const edit = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(saved);
+    const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(initial);
+    const session = createRoot(() =>
+      createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn().mockResolvedValue(undefined), {
+        available: () => available,
+        authority: () => authority,
+      }),
+    );
+    session.selectSpread("album", initial);
+    session.complete("p", first);
+    session.complete("p", latest);
+    const loseOwnership = async () => {
+      available = false;
+      authority++;
+      finish({ ...initial, placements: initial.placements.map((row) => ({ ...row, transform: first })) });
+      await vi.waitUntil(() => !session.saving());
+    };
+    const reacquire = () => {
+      available = true;
+      authority++;
+    };
+    return { session, edit, read, latest, loseOwnership, reacquire };
+  }
+
+  function startPendingPhase(start: (session: ReturnType<typeof createPlacementSession>) => Promise<void>) {
+    let finish!: (value: PlacementSnapshot) => void;
+    const pending = new Promise<PlacementSnapshot>((resolve) => {
+      finish = resolve;
+    });
+    const edit = vi.fn().mockReturnValue(pending);
+    const session = createRoot(() =>
+      createPlacementSession({ readPlacements: vi.fn().mockReturnValue(pending), editPlacements: edit }, vi.fn().mockResolvedValue(undefined)),
+    );
+    session.selectSpread("album", initial);
+    const operation = start(session);
+    const settle = async () => {
+      finish(initial);
+      await operation;
+    };
+    return { session, edit, settle };
+  }
+
+  async function reacquireAfterUncertainAdjustment() {
+    let authority = 1;
+    let available = true;
+    const edit = vi.fn().mockRejectedValue(new Error("lost acknowledgement"));
+    const session = createRoot(() =>
+      createPlacementSession({ readPlacements: vi.fn().mockResolvedValue(initial), editPlacements: edit }, vi.fn().mockResolvedValue(undefined), {
+        available: () => available,
+        authority: () => authority,
+      }),
+    );
+    session.selectSpread("album", initial);
+    session.complete("p", transformed);
+    await vi.waitUntil(() => !session.saving());
+    available = false;
+    authority++;
+    await session.retry();
+    available = true;
+    authority++;
+    return { session, edit, transformed };
+  }
+
+  function openWithPendingEdit(refresh: () => Promise<void>) {
+    let finish!: (value: PlacementSnapshot) => void;
+    const edit = vi.fn().mockReturnValue(
+      new Promise<PlacementSnapshot>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const refreshInventory = vi.fn(refresh);
+    const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, refreshInventory));
+    session.selectSpread("album", initial);
+    return { session, edit, refreshInventory, finish };
+  }
+
+  async function loadWithFailingRefresh() {
+    const edit = vi.fn().mockResolvedValue(initial);
+    const read = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(newer);
+    const refresh = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, refresh));
+    await session.load("album", context);
+    return { session, edit, read, refresh };
+  }
 });

@@ -11,26 +11,26 @@ import java.nio.charset.StandardCharsets
 final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
 
   test("should serve the entry point for extensionless navigation and preserve built resource bytes and media types"):
-    val app       = StaticSite.make(PublicRoutes(HealthRoutes.routes[IO]), assetRoot = "static-site")
+    val app       = StaticSite.make(PublicRoutes(HealthRoutes.make[IO]), assetRoot = "static-site")
     val scenarios = List(
-      ("/", "index.html", MediaType.text.html.some),
-      ("/albums/00000000-0000-0000-0000-000000000001?source=dashboard", "index.html", MediaType.text.html.some),
-      ("/nested/extensionless/", "index.html", MediaType.text.html.some),
-      ("/assets/app.js", "assets/app.js", MediaType.application.javascript.some),
-      ("/assets/app.css", "assets/app.css", MediaType.text.css.some),
-      ("/assets/LICENSE", "assets/LICENSE", none[MediaType])
+      (path = "/", resource = "index.html", maybeMediaType = MediaType.text.html.some),
+      (path = "/albums/00000000-0000-0000-0000-000000000001?source=dashboard", resource = "index.html", maybeMediaType = MediaType.text.html.some),
+      (path = "/nested/extensionless/", resource = "index.html", maybeMediaType = MediaType.text.html.some),
+      (path = "/assets/app.js", resource = "assets/app.js", maybeMediaType = MediaType.application.javascript.some),
+      (path = "/assets/app.css", resource = "assets/app.css", maybeMediaType = MediaType.text.css.some),
+      (path = "/assets/LICENSE", resource = "assets/LICENSE", maybeMediaType = none[MediaType])
     )
 
-    scenarios.traverse_ { case (path, resource, mediaType) =>
-      val fixture = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream(s"/static-site/$resource")))
+    scenarios.traverse_ { scenario =>
+      val fixture = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream(s"/static-site/${scenario.resource}")))
       fixture.use { stream =>
         for
           expected <- IO.blocking(stream.readAllBytes().toVector)
-          response <- app.use(_.app.run(Request[IO](Method.GET, Uri.unsafeFromString(path))))
+          response <- app.use(_.app.run(Request[IO](Method.GET, Uri.unsafeFromString(scenario.path))))
           actual   <- response.body.compile.toVector
         yield
           assertEquals(response.status, Status.Ok)
-          assertEquals(response.contentType.map(_.mediaType), mediaType)
+          assertEquals(response.contentType.map(_.mediaType), scenario.maybeMediaType)
           assertEquals(actual, expected)
       }
     }
@@ -40,27 +40,27 @@ final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
       case request if request.uri.path.renderString === "/api/albums" =>
         Response[IO](Status.Ok).withEntity("""{"albums":[]}""").putHeaders(`Content-Type`(MediaType.application.json)).pure[IO]
     }
-    val app       = StaticSite.make(api <+> PublicRoutes(HealthRoutes.routes[IO]), assetRoot = "static-site")
+    val app       = StaticSite.make(api <+> PublicRoutes(HealthRoutes.make[IO]), assetRoot = "static-site")
     val scenarios = List(
-      (Method.GET, "/api/albums", Status.Ok, """{"albums":[]}"""),
-      (Method.GET, "/health", Status.Ok, """{"status":"ok"}"""),
-      (Method.GET, "/api", Status.NotFound, """{"code":"not_found"}"""),
-      (Method.GET, "/api/unknown", Status.NotFound, """{"code":"not_found"}"""),
-      (Method.POST, "/api/unknown", Status.NotFound, """{"code":"not_found"}""")
+      (method = Method.GET, path = "/api/albums", status = Status.Ok, expectedBody = """{"albums":[]}"""),
+      (method = Method.GET, path = "/health", status = Status.Ok, expectedBody = """{"status":"ok"}"""),
+      (method = Method.GET, path = "/api", status = Status.NotFound, expectedBody = """{"code":"not_found"}"""),
+      (method = Method.GET, path = "/api/unknown", status = Status.NotFound, expectedBody = """{"code":"not_found"}"""),
+      (method = Method.POST, path = "/api/unknown", status = Status.NotFound, expectedBody = """{"code":"not_found"}""")
     )
 
-    scenarios.traverse_ { case (method, path, status, expectedBody) =>
+    scenarios.traverse_ { scenario =>
       for
-        response <- app.use(_.app.run(Request[IO](method, Uri.unsafeFromString(path))))
+        response <- app.use(_.app.run(Request[IO](scenario.method, Uri.unsafeFromString(scenario.path))))
         body     <- response.as[String]
       yield
-        assertEquals(response.status, status)
+        assertEquals(response.status, scenario.status)
         assertEquals(response.contentType.map(_.mediaType), MediaType.application.json.some)
-        assertEquals(body, expectedBody)
+        assertEquals(body, scenario.expectedBody)
     }
 
   test("should not turn missing resources or unsupported frontend methods into successful navigation"):
-    val app       = StaticSite.make(PublicRoutes(HealthRoutes.routes[IO]), assetRoot = "static-site")
+    val app       = StaticSite.make(PublicRoutes(HealthRoutes.make[IO]), assetRoot = "static-site")
     val scenarios = List(
       (Method.GET, "/assets/missing.js"),
       (Method.GET, "/assets/missing"),
@@ -83,7 +83,7 @@ final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
     }
 
   test("should serve bodyless HEAD responses with the same resource headers as GET"):
-    val app   = StaticSite.make(PublicRoutes(HealthRoutes.routes[IO]), assetRoot = "static-site")
+    val app   = StaticSite.make(PublicRoutes(HealthRoutes.make[IO]), assetRoot = "static-site")
     val paths = List("/", "/albums/unknown", "/assets/app.js", "/assets/app.css")
 
     paths.traverse_ { path =>
@@ -99,7 +99,7 @@ final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
     }
 
   test("should deliver the real built frontend entry point and its emitted assets"):
-    val app        = StaticSite.make(PublicRoutes(HealthRoutes.routes[IO]), assetRoot = "frontend")
+    val app        = StaticSite.make(PublicRoutes(HealthRoutes.make[IO]), assetRoot = "frontend")
     val entryPoint = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream("/frontend/index.html")))
 
     entryPoint.use { stream =>

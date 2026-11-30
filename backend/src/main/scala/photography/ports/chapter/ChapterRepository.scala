@@ -30,8 +30,7 @@ object ChapterRepository:
     case Saved, NotFound, Failed, Uncertain
 
   enum SaveDescriptionResult:
-    case Saved, AlbumNotFound, ChapterNotFound, Uncertain
-    case Failed(cause: Throwable)
+    case Saved, AlbumNotFound, ChapterNotFound, Failed, Uncertain
 
   enum SourceResult:
     case Found(album: AlbumId, source: PhotoSource)
@@ -40,7 +39,7 @@ object ChapterRepository:
   final case class Update(
       album: AlbumId,
       chapter: ChapterId,
-      name: DestinationName,
+      label: ChapterLabel,
       countries: NonEmptyList[CountryId],
       period: VisitPeriod,
       sourceFolder: PhotoSource,
@@ -48,7 +47,7 @@ object ChapterRepository:
   )
   final case class NewChapter(
       id: ChapterId,
-      name: DestinationName,
+      label: ChapterLabel,
       countries: NonEmptyList[CountryId],
       period: VisitPeriod,
       description: String,

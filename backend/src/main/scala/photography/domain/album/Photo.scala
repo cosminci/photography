@@ -6,6 +6,7 @@ import io.github.iltotore.iron.*
 import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
 import cats.Eq
+import cats.syntax.either.*
 
 opaque type PhotoId = UUID
 object PhotoId:
@@ -29,9 +30,10 @@ type PhotoFilenameConstraint       = Not[Blank] & Match["(?!\\.{1,2}$)[^/\\\\\\x
 type PhotoFilename                 = String :| PhotoFilenameConstraint
 type ThumbnailPixelCountConstraint = Interval.Closed[1, 2048]
 type ThumbnailPixelCount           = Int :| ThumbnailPixelCountConstraint
-type ThumbnailByteCountConstraint  = Interval.Closed[1, 300000]
+type ThumbnailByteLimit            = 300000
+type ThumbnailByteCountConstraint  = Interval.Closed[1, ThumbnailByteLimit]
 type ThumbnailByteCount            = Int :| ThumbnailByteCountConstraint
-type ThumbnailBytesConstraint      = MinLength[1] & MaxLength[300000]
+type ThumbnailBytesConstraint      = MinLength[1] & MaxLength[ThumbnailByteLimit]
 type ThumbnailBytes                = Vector[Byte] :| ThumbnailBytesConstraint
 type PhotoBytes                    = Vector[Byte] :| MinLength[1]
 
@@ -55,7 +57,7 @@ object ThumbnailDimensions:
 enum ThumbnailQuality(val longestEdge: ThumbnailPixelCount, val maximumBytes: ThumbnailByteCount):
   case Low      extends ThumbnailQuality(longestEdge = 1024, maximumBytes = 75000)
   case Standard extends ThumbnailQuality(longestEdge = 1536, maximumBytes = 150000)
-  case High     extends ThumbnailQuality(longestEdge = 2048, maximumBytes = 300000)
+  case High     extends ThumbnailQuality(longestEdge = 2048, maximumBytes = scala.Predef.valueOf[ThumbnailByteLimit])
 
   private[album] def accepts(dimensions: ThumbnailDimensions, bytes: Int) =
     dimensions.width <= longestEdge && dimensions.height <= longestEdge && bytes <= maximumBytes
@@ -65,19 +67,22 @@ object ThumbnailQuality:
 
 sealed abstract case class ThumbnailMetadata(dimensions: ThumbnailDimensions, quality: ThumbnailQuality, bytes: ThumbnailByteCount)
 
+enum ThumbnailRejection(val diagnostic: String):
+  case InvalidPayload(reason: String) extends ThumbnailRejection(reason)
+  case ExceedsQualityPreset           extends ThumbnailRejection("Thumbnail exceeds its quality preset")
+
 object ThumbnailMetadata:
-  def from(dimensions: ThumbnailDimensions, quality: ThumbnailQuality, bytes: ThumbnailByteCount): Either[String, ThumbnailMetadata] =
+  def from(dimensions: ThumbnailDimensions, quality: ThumbnailQuality, bytes: ThumbnailByteCount): Either[ThumbnailRejection, ThumbnailMetadata] =
     val fitsPreset = quality.accepts(dimensions, bytes = bytes)
-    Either.cond(fitsPreset, new ThumbnailMetadata(dimensions, quality, bytes) {}, "Thumbnail exceeds its quality preset")
+    Either.cond(fitsPreset, new ThumbnailMetadata(dimensions, quality, bytes) {}, ThumbnailRejection.ExceedsQualityPreset)
 
 sealed abstract case class EncodedThumbnail(bytes: ThumbnailBytes, metadata: ThumbnailMetadata)
 
 object EncodedThumbnail:
-  def from(bytes: Vector[Byte], dimensions: ThumbnailDimensions, quality: ThumbnailQuality): Either[String, EncodedThumbnail] =
+  def from(bytes: Vector[Byte], dimensions: ThumbnailDimensions, quality: ThumbnailQuality): Either[ThumbnailRejection, EncodedThumbnail] =
     for
-      content  <- bytes.refineEither[ThumbnailBytesConstraint]
-      size     <- content.size.refineEither[ThumbnailByteCountConstraint]
-      metadata <- ThumbnailMetadata.from(dimensions, quality, bytes = size)
+      content  <- bytes.refineEither[ThumbnailBytesConstraint].leftMap(ThumbnailRejection.InvalidPayload(_))
+      metadata <- ThumbnailMetadata.from(dimensions, quality, bytes = content.size.refineUnsafe[ThumbnailByteCountConstraint])
     yield new EncodedThumbnail(content, metadata) {}
 
 final case class Thumbnail(

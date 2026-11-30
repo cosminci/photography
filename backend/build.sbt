@@ -4,6 +4,8 @@ ThisBuild / scalaVersion := "3.10.0"
 ThisBuild / organization := "com.cosminci"
 ThisBuild / version      := "0.1.0"
 
+val runtimeJavaTarget = Seq("-java-output-version", "21")
+
 lazy val root = (project in file("."))
   .enablePlugins(JavaAppPackaging)
   .settings(
@@ -23,6 +25,23 @@ lazy val root = (project in file("."))
         (packaged ** "*").get().filter(_.isFile)
       }
     }.taskValue,
+    Test / resourceGenerators += Def.task {
+      Def.uncached {
+        val backend    = baseDirectory.value
+        val managed    = (Test / resourceManaged).value
+        val openApi    = "specs/http-api.openapi.json"
+        val bookSchema = "src/main/resources/indesign-book.schema.json"
+        val contracts  = Seq(
+          (backend.getParentFile / openApi, openApi),
+          (backend / bookSchema, s"backend/$bookSchema")
+        )
+        contracts.map { case (source, path) =>
+          val resource = managed / path
+          IO.copyFile(source, resource)
+          resource
+        }
+      }
+    }.taskValue,
     scalacOptions ++= Seq(
       "-encoding",
       "utf8",
@@ -34,21 +53,17 @@ lazy val root = (project in file("."))
       "-Wvalue-discard",
       "-Wnonunit-statement",
       "-Wshadow:all",
-      "-Wsafe-init",
-      "-java-output-version",
-      "21"
+      "-Wsafe-init"
     ),
+    Compile / scalacOptions ++= runtimeJavaTarget,
     semanticdbEnabled := true,
     semanticdbVersion := scalafixSemanticdb.revision,
     wartremoverErrors ++= Warts.all,
-    Test / scalacOptions ~= (_.filterNot(_ == "-P:wartremover:traverser:org.wartremover.warts.DefaultArguments")),
+    Test / scalacOptions ~= (_.diff(runtimeJavaTarget).filterNot(_ == "-P:wartremover:traverser:org.wartremover.warts.DefaultArguments")),
     coverageMinimumStmtTotal   := 100,
     coverageMinimumBranchTotal := 100,
     coverageFailOnMinimum      := true,
-    coverageExcludedPackages   := Seq(
-      "photography\\.app\\.runtime\\..*", // composition root; exercised by the packaged runtime, not unit tests
-      ".*photography\\.domain\\..*(AbsoluteLocation|AlbumId|ChapterId|CountryId|PhotoId|RelativeLocation|EditorId|SessionId|CameraId|LensId|CoverSlotId|CoverPlacementId|PhotoSpreadSlotId|SpreadId|SpreadPlacementId|SpreadTemplateId|TextSpreadSlotId).*"
-    ).mkString(";"),
+    coverageExcludedPackages   := "photography\\.app\\.runtime\\.Main",
     libraryDependencies ++= Seq(
       "org.typelevel"           %% "cats-core"                 % "2.13.0",
       "org.typelevel"           %% "cats-effect"               % "3.7.1",
@@ -75,8 +90,10 @@ lazy val root = (project in file("."))
       "org.http4s"              %% "http4s-ember-server"       % "0.23.38",
       "org.http4s"              %% "http4s-ember-client"       % "0.23.38" % Test,
       "org.typelevel"           %% "log4cats-slf4j"            % "2.8.0",
+      "org.typelevel"           %% "log4cats-testing"          % "2.8.0"   % Test,
       "org.slf4j"                % "slf4j-simple"              % "2.0.20"  % Runtime,
       "org.typelevel"           %% "munit-cats-effect"         % "2.2.1"   % Test,
+      "org.scalameta"           %% "parsers"                   % "4.17.4"  % Test,
       "com.tngtech.archunit"     % "archunit"                  % "1.5.1"   % Test
     )
   )

@@ -14,10 +14,10 @@ trait AlbumRepository[F[_]]:
 
 object AlbumRepository:
   trait MetadataRead[F[_]]:
-    def metadata(album: AlbumId): F[MetadataResult]
+    def readMetadata(album: AlbumId): F[MetadataResult]
 
   trait ChapterRead[F[_]]:
-    def chapters(album: AlbumId): F[ChaptersResult]
+    def readChapters(album: AlbumId): F[ChaptersResult]
 
   enum MetadataResult:
     case Found(metadata: Metadata)
@@ -41,22 +41,18 @@ object AlbumRepository:
 
   enum SaveSynopsisResult derives CanEqual:
     case Saved(album: Metadata)
-    case NotFound
-    case Failed(cause: Throwable)
-    case Uncertain(cause: Throwable)
+    case NotFound, Failed, Uncertain
 
   enum SaveAuthorsResult derives CanEqual:
     case Saved(album: Metadata)
-    case NotFound
-    case Failed(cause: Throwable)
-    case Uncertain(cause: Throwable)
+    case NotFound, Failed, Uncertain
 
   enum ListResult derives CanEqual:
     case Listed(slice: AlbumPageSlice)
     case Failed(reason: Failure)
 
   enum CreateResult derives CanEqual:
-    case Created
+    case Created, YearAlreadyUsed
     case Failed(reason: Failure)
 
   enum PlanningResult derives CanEqual:
@@ -66,10 +62,9 @@ object AlbumRepository:
 
   enum RenameResult derives CanEqual:
     case Renamed(album: Metadata)
-    case NotFound
-    case Failed(cause: Throwable)
+    case NotFound, Failed, Uncertain
 
   final case class AlbumPageSlice(totalAlbums: Long, albums: Vector[Metadata])
 
   enum Failure derives CanEqual:
-    case YearAlreadyUsed, DatabaseFailure
+    case DatabaseFailure

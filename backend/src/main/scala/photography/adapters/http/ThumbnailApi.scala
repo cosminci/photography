@@ -15,12 +15,10 @@ import photography.domain.album.ThumbnailLocation
 import photography.ports.photo.ThumbnailStorage
 import photography.ports.photo.ThumbnailStorage.ReadResult
 
-trait ThumbnailApi[F[_]] extends Routes[F]
-
 object ThumbnailApi:
-  def make[F[_]: Monad](storage: ThumbnailStorage[F]): ThumbnailApi[F] = new LiveThumbnailApi(storage)
+  def make[F[_]: Monad](storage: ThumbnailStorage.Read[F]): Routes[F] = new LiveThumbnailApi(storage)
 
-  final private class LiveThumbnailApi[F[_]: Monad](storage: ThumbnailStorage[F]) extends ThumbnailApi[F] with Http4sDsl[F]:
+  final private class LiveThumbnailApi[F[_]: Monad](storage: ThumbnailStorage.Read[F]) extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ (GET | HEAD) -> Root / "thumbnails" / Location(location) / Version(version) => Route.public {
           storage.readThumbnail(location, version = version).flatMap:
@@ -36,8 +34,10 @@ object ThumbnailApi:
             case ReadResult.NotFound => NotFound()
             case ReadResult.Failed   => InternalServerError("""{"code":"service_failure"}""").map(_.putHeaders("Content-Type" -> "application/json"))
         }
-      case request if request.pathInfo.segments.headOption.exists(_.decoded() === "thumbnails") => Route.public(NotFound())
     }
+
+    override def rejectMalformedPath: PartialFunction[Request[F], Routes.MissingPath] =
+      case request if request.pathInfo.segments.headOption.exists(_.decoded() === "thumbnails") => Routes.MissingPath.Empty
 
     private object Location:
       def unapply(value: String): Option[ThumbnailLocation] =

@@ -3,6 +3,7 @@ package photography.adapters.sqlite.album
 import cats.data.NonEmptyList
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
+import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.ConnectionIO
@@ -28,18 +29,27 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
   test("should acquire ordered membership without reading Cover or spread geometry"):
     buildTransactor.use: xa =>
-      val repository = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
-      val expected   = CompositionResult.Found(NonEmptyList.of(
+      val repository          = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
+      val secondChapter       = ChapterId(new UUID(0L, 0L))
+      val secondOpening       = SpreadId(new UUID(0L, 6L))
+      val insertSecondChapter = sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
+        VALUES (${secondChapter.value}, ${album.value}, 'Hill', '', 86400000, 172800000, 1, '/photos/hill')""".update.run
+      val insertSecondOpening = sql"""INSERT INTO spread (id, template_id, kind, chapter_id, position)
+        SELECT ${secondOpening.value}, id, kind, ${secondChapter.value}, 0 FROM spread_template WHERE kind = 'chapter_start' ORDER BY id LIMIT 1"""
+        .update.run
+      val orderedMembers = NonEmptyList.of(
         Member(opening, maybeChapter = None),
         Member(chapterOpening, maybeChapter = chapter.some),
-        Member(photo, maybeChapter = chapter.some)
-      ))
+        Member(photo, maybeChapter = chapter.some),
+        Member(secondOpening, maybeChapter = secondChapter.some)
+      )
+      val expected = CompositionResult.Found(orderedMembers)
 
       for
-        _            <- seed.transact(xa)
-        members      <- repository.composition(album)
-        albumStart   <- repository.opening(album, maybeChapter = None)
-        chapterStart <- repository.opening(album, maybeChapter = chapter.some)
+        _            <- (seed >> insertSecondChapter >> insertSecondOpening).transact(xa)
+        members      <- repository.readComposition(album)
+        albumStart   <- repository.readOpening(album, maybeChapter = None)
+        chapterStart <- repository.readOpening(album, maybeChapter = chapter.some)
         exists       <- SqliteAlbumCompositionRepository.make.hasAlbum(album).transact(xa)
         count        <- SqliteAlbumCompositionRepository.make.countInteriorSpreads(album).transact(xa)
       yield
@@ -47,7 +57,7 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
         assertEquals(albumStart, OpeningResult.Found(opening))
         assertEquals(chapterStart, OpeningResult.Found(chapterOpening))
         assertEquals(exists, true)
-        assertEquals(count, 3)
+        assertEquals(count, 4)
 
   test("should reject incomplete chapter membership and leave the stored rows unchanged"):
     buildTransactor.use: xa =>
@@ -57,12 +67,12 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
       for
         _              <- seed.transact(xa)
         _              <- sql"DELETE FROM spread WHERE id = ${chapterOpening.value}".update.run.transact(xa)
-        result         <- repository.composition(album)
-        chapterStart   <- repository.opening(album, maybeChapter = chapter.some)
-        albumStart     <- repository.opening(album, maybeChapter = None)
+        result         <- repository.readComposition(album)
+        chapterStart   <- repository.readOpening(album, maybeChapter = chapter.some)
+        albumStart     <- repository.readOpening(album, maybeChapter = None)
         retained       <- sql"SELECT id FROM spread WHERE chapter_id = ${chapter.value} ORDER BY position".query[UUID].to[List].transact(xa)
         _              <- sql"DELETE FROM spread WHERE id = ${opening.value}".update.run.transact(xa)
-        missingOpening <- repository.composition(album)
+        missingOpening <- repository.readComposition(album)
       yield
         assertEquals(result, expectedResult)
         assertEquals(chapterStart, OpeningResult.Failed(Failure.Unavailable))
@@ -74,7 +84,7 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
     Vector(
       sql"UPDATE spread_photo_slot SET x = x + 1 WHERE spread_id = ${opening.value}",
       sql"DELETE FROM spread_photo_slot WHERE spread_id = ${opening.value}",
-      sql"UPDATE spread_template SET kind = 'photos_only' WHERE id IN (SELECT template_id FROM spread WHERE id = ${opening.value})"
+      sql"UPDATE spread_template SET kind = 'photos_only', is_default = 0 WHERE id IN (SELECT template_id FROM spread WHERE id = ${opening.value})"
     ).traverse_ { mutation =>
       buildTransactor.use: xa =>
         val repository = SqliteAlbumCompositionRepository.make
@@ -85,9 +95,9 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
           SELECT printf('00000000-0000-0002-0000-%012x', t.id), s.id, t.x, t.y, t.width, t.height
           FROM spread s JOIN spread_template_slot t ON t.template_id = s.template_id WHERE t.kind = 'text'""".update.run
         for
-          _      <- (seed >> photoSlots >> textSlots >> mutation.update.run).transact(xa)
-          result <- repository.findSpread(album, opening).transact(xa).attempt
-        yield assert(result.isLeft)
+          _                  <- (seed >> photoSlots >> textSlots >> mutation.update.run).transact(xa)
+          spreadLookupResult <- repository.findSpread(album, opening).transact(xa).attempt
+        yield assert(spreadLookupResult.isLeft)
     }
 
   test("should reject incomplete composition while resolving an opening independently of unrelated membership"):
@@ -98,10 +108,10 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
       for
         _            <- seed.transact(xa)
         _            <- sql"UPDATE spread SET position = 3 WHERE id = ${photo.value}".update.run.transact(xa)
-        result       <- repository.composition(album)
-        chapterStart <- repository.opening(album, maybeChapter = chapter.some)
+        result       <- repository.readComposition(album)
+        chapterStart <- repository.readOpening(album, maybeChapter = chapter.some)
         _            <- sql"DELETE FROM spread WHERE id = ${opening.value}".update.run.transact(xa)
-        independent  <- repository.opening(album, maybeChapter = chapter.some)
+        independent  <- repository.readOpening(album, maybeChapter = chapter.some)
         positions    <- sql"SELECT position FROM spread WHERE chapter_id = ${chapter.value} ORDER BY position".query[Int].to[List].transact(xa)
       yield
         assertEquals(result, expectedResult)
@@ -115,13 +125,13 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
       val expectedFailure = CompositionResult.Failed(Failure.Unavailable)
 
       for
-        absent             <- repository.composition(album)
-        absentOpening      <- repository.opening(album, maybeChapter = None)
+        absent             <- repository.readComposition(album)
+        absentOpening      <- repository.readOpening(album, maybeChapter = None)
         _                  <- seed.transact(xa)
-        absentChapter      <- repository.opening(album, maybeChapter = ChapterId(new UUID(0L, 99L)).some)
+        absentChapter      <- repository.readOpening(album, maybeChapter = ChapterId(new UUID(0L, 99L)).some)
         _                  <- sql"DROP TABLE album".update.run.transact(xa)
-        unavailable        <- repository.composition(album)
-        unavailableOpening <- repository.opening(album, maybeChapter = None)
+        unavailable        <- repository.readComposition(album)
+        unavailableOpening <- repository.readOpening(album, maybeChapter = None)
       yield
         assertEquals(absent, CompositionResult.AlbumNotFound)
         assertEquals(absentOpening, OpeningResult.AlbumNotFound)

@@ -1,18 +1,15 @@
 package photography.usecases.album
 
-import photography.ports.spread.SpreadTemplateRepository
-
 import cats.effect.kernel.MonadCancelThrow
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import photography.capabilities.{Clock, IdGenerator}
 import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, Author, Chapter}
-import org.typelevel.log4cats.Logger
 import photography.domain.layout.*
 import photography.ports.album.AlbumRepository
 import photography.usecases.album.AlbumManager.*
-import photography.ports.spread.SpreadTemplateRepository.ListAlbumStartTemplatesResult
+import photography.ports.spread.SpreadTemplateRepository.{DefaultRead, DefaultResult}
 
 import java.time.temporal.ChronoUnit
 
@@ -26,16 +23,16 @@ trait AlbumManager[F[_]]:
 type AlbumPageSize = Int :| Positive
 
 object AlbumManager:
-  def make[F[_]: MonadCancelThrow: IdGenerator: Clock: Logger](
+  def make[F[_]: MonadCancelThrow: IdGenerator: Clock](
       repository: AlbumRepository[F],
-      spreads: SpreadTemplateRepository[F],
+      spreads: DefaultRead[F],
       pageSize: AlbumPageSize
   ): AlbumManager[F] =
     new LiveAlbumManager(repository, spreads, pageSize)
 
-  final private class LiveAlbumManager[F[_]: MonadCancelThrow: IdGenerator: Clock: Logger](
+  final private class LiveAlbumManager[F[_]: MonadCancelThrow: IdGenerator: Clock](
       repository: AlbumRepository[F],
-      spreads: SpreadTemplateRepository[F],
+      spreads: DefaultRead[F],
       pageSize: AlbumPageSize
   ) extends AlbumManager[F]:
 
@@ -43,56 +40,51 @@ object AlbumManager:
       repository.list(offset = 0, limit = pageSize).flatMap:
         case _: AlbumRepository.ListResult.Failed         => ListAlbumsResult.Failed.pure[F]
         case AlbumRepository.ListResult.Listed(firstPage) =>
-          val totalAlbums  = firstPage.totalAlbums
-          val totalPages   = ((totalAlbums + pageSize - 1) / pageSize).toInt
-          val selectedPage = if totalPages === 0 then 1 else page.max(1).min(totalPages)
-          val offset       = (selectedPage - 1) * pageSize
-          val selected     =
+          val totalAlbums      = firstPage.totalAlbums
+          val totalPages       = ((totalAlbums + pageSize - 1) / pageSize).toInt
+          val selectedPage     = if totalPages === 0 then 1 else page.max(1).min(totalPages)
+          val offset           = (selectedPage - 1) * pageSize
+          val listSelectedPage =
             if offset === 0 then AlbumRepository.ListResult.Listed(firstPage).pure[F] else repository.list(offset = offset, limit = pageSize)
-          selected.map:
+          listSelectedPage.map:
             case AlbumRepository.ListResult.Listed(slice) =>
-              val result =
+              val albumPage =
                 AlbumPage(albums = slice.albums, page = selectedPage, pageSize = pageSize, totalAlbums = totalAlbums, totalPages = totalPages)
-              ListAlbumsResult.Listed(result)
+              ListAlbumsResult.Listed(albumPage)
             case _: AlbumRepository.ListResult.Failed => ListAlbumsResult.Failed
 
     override def create(year: AlbumYear): F[CreateAlbumResult] =
-      spreads.listAlbumStartTemplates.flatMap:
-        case ListAlbumStartTemplatesResult.Listed(templates) =>
-          val template = templates.head
-          val title    = s"Journey of the Shepherds $year".refineUnsafe[Not[Empty] & Not[Blank]]
+      spreads.readDefaultAlbumStart.flatMap:
+        case DefaultResult.Found(template) =>
+          val title = s"Journey of the Shepherds $year".refineUnsafe[Not[Empty] & Not[Blank]]
           buildInitialComposition(year, title, template).flatMap { case (album, cover) =>
             repository.create(album, cover).map:
-              case AlbumRepository.CreateResult.Created                                         => CreateAlbumResult.Created(album)
-              case AlbumRepository.CreateResult.Failed(AlbumRepository.Failure.YearAlreadyUsed) => CreateAlbumResult.YearAlreadyUsed
-              case _: AlbumRepository.CreateResult.Failed                                       => CreateAlbumResult.Failed
+              case AlbumRepository.CreateResult.Created         => CreateAlbumResult.Created(album)
+              case AlbumRepository.CreateResult.YearAlreadyUsed => CreateAlbumResult.YearAlreadyUsed
+              case _: AlbumRepository.CreateResult.Failed       => CreateAlbumResult.Failed
           }
-        case _: ListAlbumStartTemplatesResult.Failed => CreateAlbumResult.Failed.pure[F]
+        case DefaultResult.Failed => CreateAlbumResult.Failed.pure[F]
 
     override def rename(id: AlbumId, title: AlbumTitle): F[RenameResult] =
-      repository.rename(id, title = title).flatMap:
-        case AlbumRepository.RenameResult.Renamed(album) => RenameResult.Renamed(album).pure[F]
-        case AlbumRepository.RenameResult.NotFound       => RenameResult.NotFound.pure[F]
-        case AlbumRepository.RenameResult.Failed(cause)  =>
-          Logger[F].error(cause)(s"Album rename failed for ${id.value}").as(RenameResult.Failed)
+      repository.rename(id, title = title).map:
+        case AlbumRepository.RenameResult.Renamed(album) => RenameResult.Renamed(album)
+        case AlbumRepository.RenameResult.NotFound       => RenameResult.NotFound
+        case AlbumRepository.RenameResult.Failed         => RenameResult.Failed
+        case AlbumRepository.RenameResult.Uncertain      => RenameResult.Uncertain
 
     override def saveSynopsis(album: AlbumId, text: String): F[SaveSynopsisResult] =
-      repository.saveSynopsis(album, text = text).flatMap:
-        case AlbumRepository.SaveSynopsisResult.Saved(updated) => SaveSynopsisResult.Saved(updated).pure[F]
-        case AlbumRepository.SaveSynopsisResult.NotFound       => SaveSynopsisResult.NotFound.pure[F]
-        case AlbumRepository.SaveSynopsisResult.Failed(cause)  =>
-          Logger[F].error(cause)(s"Album synopsis save failed for ${album.value}").as(SaveSynopsisResult.Failed)
-        case AlbumRepository.SaveSynopsisResult.Uncertain(cause) =>
-          Logger[F].error(cause)(s"Album synopsis save acknowledgement uncertain for ${album.value}").as(SaveSynopsisResult.Uncertain)
+      repository.saveSynopsis(album, text = text).map:
+        case AlbumRepository.SaveSynopsisResult.Saved(updated) => SaveSynopsisResult.Saved(updated)
+        case AlbumRepository.SaveSynopsisResult.NotFound       => SaveSynopsisResult.NotFound
+        case AlbumRepository.SaveSynopsisResult.Failed         => SaveSynopsisResult.Failed
+        case AlbumRepository.SaveSynopsisResult.Uncertain      => SaveSynopsisResult.Uncertain
 
     override def saveAuthors(album: AlbumId, authors: AlbumAuthors): F[SaveAuthorsResult] =
-      repository.saveAuthors(album, authors).flatMap:
-        case AlbumRepository.SaveAuthorsResult.Saved(updated) => SaveAuthorsResult.Saved(updated).pure[F]
-        case AlbumRepository.SaveAuthorsResult.NotFound       => SaveAuthorsResult.NotFound.pure[F]
-        case AlbumRepository.SaveAuthorsResult.Failed(cause)  =>
-          Logger[F].error(cause)(s"Album authors save failed for ${album.value}").as(SaveAuthorsResult.Failed)
-        case AlbumRepository.SaveAuthorsResult.Uncertain(cause) =>
-          Logger[F].error(cause)(s"Album authors save acknowledgement uncertain for ${album.value}").as(SaveAuthorsResult.Uncertain)
+      repository.saveAuthors(album, authors).map:
+        case AlbumRepository.SaveAuthorsResult.Saved(updated) => SaveAuthorsResult.Saved(updated)
+        case AlbumRepository.SaveAuthorsResult.NotFound       => SaveAuthorsResult.NotFound
+        case AlbumRepository.SaveAuthorsResult.Failed         => SaveAuthorsResult.Failed
+        case AlbumRepository.SaveAuthorsResult.Uncertain      => SaveAuthorsResult.Uncertain
 
     private def buildInitialComposition(year: AlbumYear, title: AlbumTitle, template: SpreadTemplate.AlbumStart) =
       val newPhotos =
@@ -124,7 +116,7 @@ object AlbumManager:
 
   enum RenameResult derives CanEqual:
     case Renamed(album: AlbumRepository.Metadata)
-    case NotFound, Failed
+    case NotFound, Failed, Uncertain
 
   enum SaveSynopsisResult derives CanEqual:
     case Saved(album: AlbumRepository.Metadata)

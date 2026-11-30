@@ -41,7 +41,7 @@ object PhotoPlacementApi:
         }
       case request @ PATCH ->
           Root / "api" / "albums" / CanonicalId(album) / "spreads" / CanonicalId(spread) / "placements" / CanonicalId(placement) =>
-        editSpread(AlbumId(album), SpreadId(spread), request, spreadUpdateDecoder(placement))
+        editSpread(AlbumId(album), SpreadId(spread), request, buildSpreadUpdateDecoder(placement))
       case GET -> Root / "api" / "albums" / CanonicalId(album) / "cover" =>
         Route.public(readCover(AlbumId(album)))
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(album) / "cover" / "spine-owner" =>
@@ -57,7 +57,7 @@ object PhotoPlacementApi:
           covers.edit(AlbumId(album), CoverManager.Edit.Remove(CoverPlacementId(placement))).flatMap(respondToCoverEdit)
         )
       case request @ PATCH -> Root / "api" / "albums" / CanonicalId(album) / "cover" / "placements" / CanonicalId(placement) =>
-        editCover(AlbumId(album), request, coverUpdateDecoder(placement))
+        editCover(AlbumId(album), request, buildCoverUpdateDecoder(placement))
     }
 
     private def readSpread(album: AlbumId, spread: SpreadId) =
@@ -89,16 +89,18 @@ object PhotoPlacementApi:
 
     private def respondToSpreadEdit(result: SpreadManager.PlacementResult) = result match
       case SpreadManager.PlacementResult.Saved(value)     => respondWithSpread(value)
-      case SpreadManager.PlacementResult.Rejected(reason) => Conflict(Map("code" -> explainSpreadFailure(reason)))
+      case SpreadManager.PlacementResult.Rejected(reason) => Conflict(Map("code" -> encodePlacementRejection(reason)))
       case SpreadManager.PlacementResult.AlbumNotFound    => NotFound(Map("code" -> "album_not_found"))
       case SpreadManager.PlacementResult.SpreadNotFound   => NotFound(Map("code" -> "spread_not_found"))
       case SpreadManager.PlacementResult.Failed           => InternalServerError(Map("code" -> "service_failure"))
+      case SpreadManager.PlacementResult.Uncertain        => InternalServerError(Map("code" -> "mutation_uncertain"))
 
     private def respondToCoverEdit(result: CoverManager.Result) = result match
       case CoverManager.Result.Saved(value)     => Ok(encodeCover(value))
-      case CoverManager.Result.Rejected(reason) => Conflict(Map("code" -> explainCoverFailure(reason)))
+      case CoverManager.Result.Rejected(reason) => Conflict(Map("code" -> encodePlacementRejection(reason)))
       case CoverManager.Result.CoverNotFound    => NotFound(Map("code" -> "cover_not_found"))
       case CoverManager.Result.Failed           => InternalServerError(Map("code" -> "service_failure"))
+      case CoverManager.Result.Uncertain        => InternalServerError(Map("code" -> "mutation_uncertain"))
 
     private def respondToBleed(result: SpreadManager.SetBleedResult) = result match
       case SpreadManager.SetBleedResult.Saved(value) => respondWithSpread(value)
@@ -107,25 +109,20 @@ object PhotoPlacementApi:
       case SpreadManager.SetBleedResult.AlbumNotFound  => NotFound(Map("code" -> "album_not_found"))
       case SpreadManager.SetBleedResult.SpreadNotFound => NotFound(Map("code" -> "spread_not_found"))
       case SpreadManager.SetBleedResult.Failed         => InternalServerError(Map("code" -> "service_failure"))
+      case SpreadManager.SetBleedResult.Uncertain      => InternalServerError(Map("code" -> "mutation_uncertain"))
 
     private def respondToSpineOwner(result: CoverManager.SetSpineOwnerResult) = result match
       case CoverManager.SetSpineOwnerResult.Saved(value)  => Ok(encodeCover(value))
       case CoverManager.SetSpineOwnerResult.CoverNotFound => NotFound(Map("code" -> "cover_not_found"))
       case CoverManager.SetSpineOwnerResult.Failed        => InternalServerError(Map("code" -> "service_failure"))
+      case CoverManager.SetSpineOwnerResult.Uncertain     => InternalServerError(Map("code" -> "mutation_uncertain"))
 
-    private def explainSpreadFailure(reason: SpreadManager.Failure) = reason match
-      case SpreadManager.Failure.PhotoNotInCollection => "photo_not_in_collection"
-      case SpreadManager.Failure.PhotoAlreadyUsed     => "photo_already_used"
-      case SpreadManager.Failure.SlotNotFound         => "slot_not_found"
-      case SpreadManager.Failure.PlacementNotFound    => "placement_not_found"
-      case SpreadManager.Failure.InvalidTransform     => "invalid_transform"
-
-    private def explainCoverFailure(reason: CoverManager.Failure) = reason match
-      case CoverManager.Failure.PhotoNotInCollection => "photo_not_in_collection"
-      case CoverManager.Failure.PhotoAlreadyUsed     => "photo_already_used"
-      case CoverManager.Failure.SlotNotFound         => "slot_not_found"
-      case CoverManager.Failure.PlacementNotFound    => "placement_not_found"
-      case CoverManager.Failure.InvalidTransform     => "invalid_transform"
+    private def encodePlacementRejection(reason: PlacementRejection) = reason match
+      case PlacementRejection.PhotoNotInCollection => "photo_not_in_collection"
+      case PlacementRejection.PhotoAlreadyUsed     => "photo_already_used"
+      case PlacementRejection.SlotNotFound         => "slot_not_found"
+      case PlacementRejection.PlacementNotFound    => "placement_not_found"
+      case PlacementRejection.InvalidTransform     => "invalid_transform"
 
     private def decode[A](request: Request[F], decoder: Decoder[A]) =
       JsonBody.decode(request, decoder, malformed = "Supply a valid JSON placement request")(_.getMessage)
@@ -147,7 +144,7 @@ object PhotoPlacementApi:
       }
       Either.cond(cursor.keys.exists(_.toSet === Set("owner")), right = (), DecodingFailure("Supply only owner", cursor.history)) >>
         cursor.get[SpineOwner]("owner")(using ownerDecoder)
-    private def spreadUpdateDecoder(id: UUID) = Decoder.instance[SpreadManager.Edit]: cursor =>
+    private def buildSpreadUpdateDecoder(id: UUID) = Decoder.instance[SpreadManager.Edit]: cursor =>
       if cursor.keys.exists(_.toSet === Set("slotId")) then
         decodeId(cursor, field = "slotId").map(slot => SpreadManager.Edit.Move(SpreadPlacementId(id), PhotoSpreadSlotId(slot)))
       else if cursor.keys.exists(_.toSet === Set("transform")) then
@@ -173,7 +170,7 @@ object PhotoPlacementApi:
         CoverManager.Edit.Place(CoverSlotId(slot), PhotoId(photo))
       }
 
-    private def coverUpdateDecoder(id: UUID) = Decoder.instance[CoverManager.Edit]: cursor =>
+    private def buildCoverUpdateDecoder(id: UUID) = Decoder.instance[CoverManager.Edit]: cursor =>
       if cursor.keys.exists(_.toSet === Set("slotId")) then
         decodeId(cursor, field = "slotId").map(slot => CoverManager.Edit.Move(CoverPlacementId(id), CoverSlotId(slot)))
       else if cursor.keys.exists(_.toSet === Set("transform")) then
@@ -196,13 +193,14 @@ object PhotoPlacementApi:
     private def decodeId(cursor: HCursor, field: String) =
       cursor.get[String](field).flatMap(value => CanonicalId.unapply(value).toRight(DecodingFailure("IDs must be canonical UUIDs", cursor.history)))
 
-    private def respondWithSpread(spread: Spread) =
-      encodeSpread(spread).fold(
-        reason => InternalServerError(Map("code" -> "invalid_spread_geometry", "message" -> reason)),
+    private def respondWithSpread(editable: SpreadManager.EditableSpread) =
+      encodeSpread(editable).fold(
+        failure => InternalServerError(Map("code" -> "invalid_spread_geometry", "message" -> failure.description)),
         Ok(_)
       )
 
-    private def encodeSpread(spread: Spread) =
+    private def encodeSpread(editable: SpreadManager.EditableSpread) =
+      val spread     = editable.spread
       val placements = spread.placements.map: value =>
         encodePlacement(id = value.id.value, slot = value.slot.value, value.photo, value.transform)
           .deepMerge(Json.obj("captionCorner" -> Json.fromString(encodeCorner(value.captionCorner))))
@@ -210,10 +208,10 @@ object PhotoPlacementApi:
         case value: Spread.AlbumStart   => ("album_start", value.photoSlots, value.textSlot.some)
         case value: Spread.ChapterStart => ("chapter_start", value.photoSlots, value.textSlot.some)
         case value: Spread.PhotosOnly   => ("photos_only", value.photoSlots.toList.toVector, None)
-      val state = spread.bleedState match
-        case Spread.BleedState.Disabled => "disabled"
-        case Spread.BleedState.Enabled  => "enabled"
-        case Spread.BleedState.Mixed    => "mixed"
+      val state = editable.bleed match
+        case SpreadManager.BleedState.Disabled => "disabled"
+        case SpreadManager.BleedState.Enabled  => "enabled"
+        case SpreadManager.BleedState.Mixed    => "mixed"
       photos.traverse(encodePhotoSlot).map: encodedPhotos =>
         val slots = encodedPhotos ++ maybeText.toList.toVector.map(value => encodeSlot(value.id.value, kind = "text", value.box))
         Json.obj(
@@ -221,15 +219,15 @@ object PhotoPlacementApi:
           "kind"           -> Json.fromString(kind),
           "templateId"     -> Json.fromString(spread.template.value.toString),
           "bleedState"     -> Json.fromString(state),
-          "bleedAvailable" -> Json.fromBoolean(photos.exists(_.box.eligibleBleed.nonEmpty)),
+          "bleedAvailable" -> Json.fromBoolean(editable.bleedAvailable),
           "slots"          -> Json.arr(slots*),
           "placements"     -> Json.arr(placements*)
         )
 
     private def encodePhotoSlot(slot: SpreadSlot.Photo) =
       for
-        content <- slot.contentBox
-        visible <- slot.visibleBox
+        content <- slot.computeContentBox
+        visible <- slot.computeVisibleBox
       yield encodeSlot(slot.id.value, kind = "photo", slot.box).deepMerge {
         Json.obj(
           "bleed"      -> Json.arr(SpreadEdge.values.toVector.filter(slot.bleed.contains).map(edge => Json.fromString(encodeEdge(edge)))*),

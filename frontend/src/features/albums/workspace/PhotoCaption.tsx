@@ -34,22 +34,25 @@ export function createCaptionEditing(operations: {
     const existing = retained.get(photoId);
     if (existing !== undefined) return existing.save;
     const state = createRoot((dispose) => {
-      const save = createContentSave<string>({
+      const photoSave = createContentSave<string>({
         maybeAuthority: operations.maybeAuthority,
         save: async (text) => {
           await operations.save(photoId, text);
           return undefined;
         },
         read: () => operations.read(photoId),
-        equal: (left, right) => left === right,
+        matchesSaved: (left, right) => left === right,
         rebase: (saved) => saved,
         onSaved: () => undefined,
         onCompleted: (before, after) => operations.onCompleted?.(photoId, before, after),
       });
       createEffect(() => {
-        operations.onBlock(photoId, save.draft() === undefined ? undefined : (save.unavailable() ?? "Finish the caption edit before leaving."));
+        operations.onBlock(
+          photoId,
+          photoSave.draft() === undefined ? undefined : (photoSave.unavailable() ?? "Finish the caption edit before leaving."),
+        );
       });
-      return { save, dispose };
+      return { save: photoSave, dispose };
     });
     retained.set(photoId, state);
     setSessions((current) => [...current, { photoId, save: state.save }]);
@@ -62,7 +65,7 @@ export type CaptionEditing = ReturnType<typeof createCaptionEditing>;
 export function PhotoCaption(props: {
   photo: Pick<Photo, "id" | "filename" | "caption">;
   corner: CaptionCorner;
-  reader: boolean;
+  readerOpen: boolean;
   unavailable: string | undefined;
   ownershipUnavailable?: string | undefined;
   editing: CaptionEditing;
@@ -71,42 +74,42 @@ export function PhotoCaption(props: {
   const photoId = untrack(() => props.photo.id);
   const captionEditing = untrack(() => props.editing);
   const selection = window.getSelection();
-  let label!: HTMLDivElement;
+  let captionElement!: HTMLDivElement;
   let composing = false;
   let departureRequested = false;
-  const save = captionEditing.getPhotoSave(photoId);
+  const captionSave = captionEditing.getPhotoSave(photoId);
   const text = createMemo(() => props.photo.caption ?? "");
-  const editing = createMemo(() => save.draft() !== undefined);
-  const editable = createMemo(() => !props.reader);
+  const editing = createMemo(() => captionSave.draft() !== undefined);
+  const editable = createMemo(() => !props.readerOpen);
   const reason = createMemo(
     () =>
       props.ownershipUnavailable ??
-      save.unavailable() ??
+      captionSave.unavailable() ??
       (editable() && selection === null ? "Caption editing is not supported by this browser." : editing() ? undefined : props.unavailable),
   );
   createEffect(() => {
-    if (!editing()) label.textContent = text() === "" && editable() ? "Add caption" : text();
+    if (!editing()) captionElement.textContent = text() === "" && editable() ? "Add caption" : text();
   });
   onMount(() => {
-    const retained = save.draft();
-    if (retained !== undefined) renderDraft(retained.value);
-    window.addEventListener("pointermove", pointerMoved);
+    const retained = captionSave.draft();
+    if (retained !== undefined) renderDraft(retained.edited);
+    window.addEventListener("pointermove", commitWhenPointerLeaves);
   });
   createEffect(() => {
     if (captionEditing.focus.requested() === photoId) {
-      label.focus();
+      captionElement.focus();
       captionEditing.focus.clear();
     }
   });
   onCleanup(() => {
-    window.removeEventListener("pointermove", pointerMoved);
-    if (editing() && document.activeElement === label) captionEditing.focus.request(photoId);
+    window.removeEventListener("pointermove", commitWhenPointerLeaves);
+    if (editing() && document.activeElement === captionElement) captionEditing.focus.request(photoId);
   });
   function readText() {
     if (selection === null) return undefined;
     const ranges = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange());
     try {
-      selection.selectAllChildren(label);
+      selection.selectAllChildren(captionElement);
       return selection.toString();
     } finally {
       selection.removeAllRanges();
@@ -115,44 +118,44 @@ export function PhotoCaption(props: {
   }
   function readInput() {
     const value = readText();
-    if (value !== undefined) save.change(value);
+    if (value !== undefined) captionSave.changeDraft(value);
   }
   function renderDraft(value: string) {
-    label.textContent = value === "" || value.endsWith("\n") ? `${value}\n` : value;
+    captionElement.textContent = value === "" || value.endsWith("\n") ? `${value}\n` : value;
   }
-  function pointerMoved(event: PointerEvent) {
+  function commitWhenPointerLeaves(event: PointerEvent) {
     if (!editable() || !editing()) return;
-    const box = label.getBoundingClientRect();
+    const box = captionElement.getBoundingClientRect();
     if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) commit();
   }
 
   function begin() {
     if (selection === null || !editable() || editing() || reason() !== undefined) return;
-    save.begin(text());
+    captionSave.begin(text());
     composing = false;
     departureRequested = false;
     renderDraft(text());
-    label.focus();
-    selection.selectAllChildren(label);
+    captionElement.focus();
+    selection.selectAllChildren(captionElement);
     selection.collapseToEnd();
   }
 
   function commit() {
-    const draft = save.draft();
-    if (draft === undefined || save.error() !== undefined || reason() !== undefined) return;
+    const draft = captionSave.draft();
+    if (draft === undefined || captionSave.error() !== undefined || reason() !== undefined) return;
     if (composing) {
       departureRequested = true;
       return;
     }
-    if (draft.value === draft.original) save.cancel();
-    else void save.commit();
+    if (draft.edited === draft.original) captionSave.cancel();
+    else void captionSave.commit();
   }
 
   return (
     <>
       <div
         ref={(element) => {
-          label = element;
+          captionElement = element;
         }}
         class="photo-caption"
         classList={{ "photo-caption-empty": text() === "" && !editing() }}
@@ -167,7 +170,7 @@ export function PhotoCaption(props: {
         }
         aria-multiline={editing() ? true : undefined}
         aria-disabled={editable() && reason() !== undefined ? true : undefined}
-        aria-describedby={reason() === undefined && save.error() === undefined ? undefined : feedback}
+        aria-describedby={reason() === undefined && captionSave.error() === undefined ? undefined : feedback}
         tabindex={editable() ? 0 : undefined}
         contentEditable={editable() && editing() && reason() === undefined ? "plaintext-only" : false}
         onClick={begin}
@@ -191,10 +194,10 @@ export function PhotoCaption(props: {
             event.stopPropagation();
             if (event.key === "Escape") {
               event.preventDefault();
-              if (save.unavailable() === undefined) {
+              if (captionSave.unavailable() === undefined) {
                 composing = false;
                 departureRequested = false;
-                save.cancel();
+                captionSave.cancel();
               }
             }
           } else if (event.key === "Enter" || event.key === " ") {
@@ -203,21 +206,21 @@ export function PhotoCaption(props: {
           }
         }}
       />
-      <Show when={reason() !== undefined || save.error() !== undefined}>
-        <div id={feedback} class={save.error() === undefined ? "control-help" : "caption-feedback"}>
+      <Show when={reason() !== undefined || captionSave.error() !== undefined}>
+        <div id={feedback} class={captionSave.error() === undefined ? "control-help" : "caption-feedback"}>
           <Show when={reason()}>{(message) => <span role="status">{message()}</span>}</Show>
-          <Show when={save.error()}>{(message) => <span role="alert">{message()}</span>}</Show>
-          <Show when={save.error()}>
+          <Show when={captionSave.error()}>{(message) => <span role="alert">{message()}</span>}</Show>
+          <Show when={captionSave.error()}>
             <button
               type="button"
-              disabled={save.pending()}
+              disabled={captionSave.pending()}
               aria-describedby={feedback}
               onClick={() => {
-                label.focus();
-                void save.commit(true);
+                captionElement.focus();
+                void captionSave.commit(true);
               }}
             >
-              {save.recovery() === undefined ? "Retry caption" : "Read saved caption"}
+              {captionSave.recovery() === undefined ? "Retry caption" : "Read saved caption"}
             </button>
           </Show>
         </div>

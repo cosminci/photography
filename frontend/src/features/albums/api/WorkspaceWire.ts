@@ -27,7 +27,7 @@ const template = object({
   name: string(),
   slots: pipe(
     array(geometry),
-    check((slots) => slots.some((entry) => entry.kind === "photo")),
+    check((slots) => slots.some((templateSlot) => templateSlot.kind === "photo")),
   ),
 });
 

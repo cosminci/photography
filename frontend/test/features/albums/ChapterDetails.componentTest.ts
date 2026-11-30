@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { isCalendarDay } from "../../../src/features/albums/model/CalendarDay";
 import {
   describeCountryLabel,
   describePeriod,
   displayCalendarDay,
   readCalendarDay,
-  isCalendarDay,
   suggestFolder,
   validateChapter,
   matchesChapterDetails,

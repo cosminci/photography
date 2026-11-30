@@ -27,7 +27,7 @@ private[photography] object ImageIOTestHelpers:
         installed
     }(installed => IO.blocking(IIORegistry.getDefaultInstance.deregisterServiceProvider(installed)))
 
-  def reader(reader: Class[? <: ImageReader], description: String)(canDecode: Object => Boolean)(
+  def buildReaderSpi(reader: Class[? <: ImageReader], description: String)(canDecode: Object => Boolean)(
       create: ImageReaderSpi => ImageReader
   ): ImageReaderSpi =
     new ImageReaderSpi(
@@ -54,7 +54,7 @@ private[photography] object ImageIOTestHelpers:
       override def canDecodeInput(input: Object): Boolean               = canDecode(input)
       override def createReaderInstance(extension: Object): ImageReader = create(this)
 
-  def writer(writer: Class[? <: ImageWriter], description: String)(canEncode: ImageTypeSpecifier => Boolean)(
+  def buildWriterSpi(writer: Class[? <: ImageWriter], description: String)(canEncode: ImageTypeSpecifier => Boolean)(
       create: ImageWriterSpi => ImageWriter
   ): ImageWriterSpi =
     new ImageWriterSpi(

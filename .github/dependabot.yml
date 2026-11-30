@@ -5,6 +5,16 @@ updates:
     schedule:
       interval: "weekly"
 
+  - package-ecosystem: "docker"
+    directory: "/.dagger/images"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "pip"
+    directory: "/ci"
+    schedule:
+      interval: "weekly"
+
   - package-ecosystem: "npm"
     directory: "/.dagger"
     schedule:
@@ -24,6 +34,6 @@ updates:
         versions: ["*-*"]
 
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: "weekly"

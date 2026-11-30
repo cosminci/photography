@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { FullscreenReader } from "../../../src/features/albums/workspace/FullscreenReader";
 
@@ -9,7 +10,10 @@ describe("fullscreen reader browser boundary", () => {
     toolbar.setAttribute("role", "toolbar");
     toolbar.setAttribute("aria-label", "Workspace controls");
     document.body.append(toolbar);
-    const view = render(() => (
+    onTestFinished(() => {
+      toolbar.remove();
+    });
+    render(() => (
       <FullscreenReader
         aspectRatio={3}
         canPrevious={false}
@@ -29,9 +33,6 @@ describe("fullscreen reader browser boundary", () => {
     expect(reader).toHaveAccessibleName("Reader mode");
     expect(reader).toHaveAttribute("title", "Reader mode");
     expect(reader).toHaveTextContent(/^$/);
-
-    view.unmount();
-    toolbar.remove();
   });
 
   let fullscreen: Element | null;
@@ -61,79 +62,94 @@ describe("fullscreen reader browser boundary", () => {
     Reflect.deleteProperty(document, "exitFullscreen");
   });
 
-  it("should enter browser fullscreen, navigate by keyboard and controls, and restore Reader focus after Escape or Exit reader", async () => {
-    const navigate = vi.fn<(direction: -1 | 1) => void>();
-    render(() => (
-      <FullscreenReader aspectRatio={3} canPrevious={true} canNext={true} unavailable={undefined} onNavigate={navigate} label="Kyoto">
-        <div role="img" aria-label="Persisted canvas" />
-      </FullscreenReader>
-    ));
-    const reader = screen.getByRole("button", { name: "Reader mode" });
+  it("should ignore arrow navigation outside Reader", async () => {
+    const user = userEvent.setup();
+    const { navigate } = renderReader();
 
-    fireEvent.keyDown(screen.getByRole("img", { name: "Persisted canvas" }), { key: "ArrowRight" });
+    await user.keyboard("{ArrowRight}");
 
     expect(navigate).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(reader);
+  it("should enter browser fullscreen and focus Exit reader", async () => {
+    const user = userEvent.setup();
+    const { reader } = renderReader();
+
+    await user.click(reader);
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Exit reader" })).toHaveFocus());
-
-    expect(screen.getByRole("dialog", { name: "Fullscreen reader" })).toBeInTheDocument();
-
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowLeft" });
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowRight" });
-    fireEvent.click(screen.getByRole("button", { name: "Previous spread" }));
-    fireEvent.click(screen.getByRole("button", { name: "Next spread" }));
-
     expect(request).toHaveBeenCalledOnce();
-    expect(navigate.mock.calls).toEqual([[-1], [1], [-1], [1]]);
+    expect(screen.getByRole("dialog", { name: "Fullscreen reader" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Persisted canvas" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Kyoto");
+  });
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "Exit reader" }), { key: "Tab" });
+  it("should navigate by keyboard and controls in Reader", async () => {
+    const user = userEvent.setup();
+    const { navigate } = await enterReader(user);
 
-    expect(screen.getByRole("button", { name: "Previous spread" })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{ArrowRight}");
+    await user.click(screen.getByRole("button", { name: "Previous spread" }));
+    await user.click(screen.getByRole("button", { name: "Next spread" }));
 
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey: true });
+    expect(navigate.mock.calls).toEqual([[-1], [1], [-1], [1]]);
+  });
 
-    expect(screen.getByRole("button", { name: "Exit reader" })).toHaveFocus();
-
+  it.each([
+    { from: "Exit reader", shift: false, to: "Previous spread" },
+    { from: "Previous spread", shift: true, to: "Exit reader" },
+    { from: "outside the controls", shift: true, to: "Exit reader" },
+    { from: "outside the controls", shift: false, to: "Previous spread" },
+  ])("should trap Tab from $from with shift=$shift on $to", async ({ from, shift, to }) => {
+    const user = userEvent.setup();
+    await enterReader(user);
     screen.getByRole("button", { name: "Exit reader" }).blur();
-    fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+    screen.queryByRole("button", { name: from })?.focus();
 
+    await user.tab({ shift });
+
+    expect(screen.getByRole("button", { name: to })).toHaveFocus();
+  });
+
+  it("should ignore unrelated keys in Reader", async () => {
+    const user = userEvent.setup();
+    const { navigate } = await enterReader(user);
+
+    await user.keyboard("{Home}");
+
+    expect(navigate).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Exit reader" })).toHaveFocus();
+  });
 
-    screen.getByRole("button", { name: "Exit reader" }).blur();
-    fireEvent.keyDown(document.body, { key: "Tab" });
+  it("should restore Reader focus when the browser leaves fullscreen", async () => {
+    const user = userEvent.setup();
+    const { reader } = await enterReader(user);
 
-    expect(screen.getByRole("button", { name: "Previous spread" })).toHaveFocus();
-
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Home" });
     fullscreen = null;
     document.dispatchEvent(new Event("fullscreenchange"));
 
     expect(reader).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Exit reader" })).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(reader);
-    await screen.findByRole("button", { name: "Exit reader" });
-    fireEvent.click(screen.getByRole("button", { name: "Exit reader" }));
+  it.each([
+    { exitBy: "Exit reader", leave: (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Exit reader" })) },
+    { exitBy: "Escape", leave: (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}") },
+  ])("should leave fullscreen and restore Reader focus after $exitBy", async ({ leave }) => {
+    const user = userEvent.setup();
+    const { reader } = await enterReader(user);
+
+    await leave(user);
 
     await waitFor(() => expect(reader).toHaveFocus());
     expect(exit).toHaveBeenCalledOnce();
-
-    fireEvent.click(reader);
-    await screen.findByRole("button", { name: "Exit reader" });
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-
-    await waitFor(() => expect(reader).toHaveFocus());
-    expect(exit).toHaveBeenCalledTimes(2);
   });
 
   it.each([
     { canPrevious: false, canNext: true, key: "ArrowLeft", button: "Previous spread" },
     { canPrevious: true, canNext: false, key: "ArrowRight", button: "Next spread" },
   ])("should disable endpoint navigation at $button without explanatory text", async ({ canPrevious, canNext, key, button }) => {
+    const user = userEvent.setup();
     const navigate = vi.fn();
     render(() => (
       <FullscreenReader
@@ -147,11 +163,10 @@ describe("fullscreen reader browser boundary", () => {
         <div />
       </FullscreenReader>
     ));
-
-    fireEvent.click(screen.getByRole("button", { name: "Reader mode" }));
+    await user.click(screen.getByRole("button", { name: "Reader mode" }));
     const control = await screen.findByRole("button", { name: button });
-    fireEvent.keyDown(screen.getByRole("button", { name: "Exit reader" }), { key });
-    fireEvent.keyDown(screen.getByRole("button", { name: "Exit reader" }), { key: "Tab" });
+
+    await user.keyboard(`{${key}}{Tab}`);
 
     expect(control).toBeDisabled();
     expect(control).not.toHaveAttribute("aria-describedby");
@@ -159,26 +174,32 @@ describe("fullscreen reader browser boundary", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it.each(["unsupported", "rejected", "exit"] as const)(
-    "should expose a readable %s fullscreen failure without losing the canvas",
-    async (failure) => {
-      if (failure === "unsupported") Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
-      if (failure === "rejected") request.mockRejectedValue(new Error("denied"));
-      if (failure === "exit") exit.mockRejectedValue(new Error("denied"));
-      render(() => (
-        <FullscreenReader aspectRatio={3} canPrevious={true} canNext={true} unavailable={undefined} onNavigate={vi.fn()} label="Cover">
-          <div role="img" aria-label="Saved Cover" />
-        </FullscreenReader>
-      ));
+  it.each([
+    { failure: "unsupported", arrange: () => Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen") },
+    { failure: "rejected", arrange: () => request.mockRejectedValue(new Error("denied")) },
+  ])("should expose a readable $failure fullscreen entry failure without losing the canvas", async ({ arrange }) => {
+    const user = userEvent.setup();
+    arrange();
+    renderCover();
 
-      fireEvent.click(screen.getByRole("button", { name: "Reader mode" }));
-      if (failure === "exit") fireEvent.click(await screen.findByRole("button", { name: "Exit reader" }));
+    await user.click(screen.getByRole("button", { name: "Reader mode" }));
 
-      expect(await screen.findByRole("alert")).toHaveTextContent(/fullscreen/i);
-      expect(screen.getByRole("img", { name: "Saved Cover" })).toBeInTheDocument();
-      if (failure !== "exit") expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled();
-    },
-  );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/fullscreen/i);
+    expect(screen.getByRole("img", { name: "Saved Cover" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled();
+  });
+
+  it("should expose a readable fullscreen exit failure without losing the canvas", async () => {
+    const user = userEvent.setup();
+    exit.mockRejectedValue(new Error("denied"));
+    renderCover();
+    await user.click(screen.getByRole("button", { name: "Reader mode" }));
+
+    await user.click(await screen.findByRole("button", { name: "Exit reader" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/fullscreen/i);
+    expect(screen.getByRole("img", { name: "Saved Cover" })).toBeInTheDocument();
+  });
 
   it("should explain why an unavailable selection cannot enter Reader", () => {
     render(() => (
@@ -190,7 +211,86 @@ describe("fullscreen reader browser boundary", () => {
     expect(screen.getByRole("button", { name: "Reader mode" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reader mode" })).toHaveAccessibleDescription("Choose an available album part.");
   });
-  it.each([true, false])("should preserve owned Reader return focus across pending acquisition with retainedFocus=%s", async (retainedFocus) => {
+
+  it("should hold Reader return focus on the pending reason while acquisition is pending", async () => {
+    const user = userEvent.setup();
+
+    await exitWhileAcquiring(user);
+
+    await waitFor(() => expect(screen.getByText("Loading saved content.")).toHaveFocus());
+  });
+
+  it("should return focus to Reader once pending acquisition completes", async () => {
+    const user = userEvent.setup();
+    const change = await exitWhileAcquiring(user);
+    await waitFor(() => expect(screen.getByText("Loading saved content.")).toHaveFocus());
+
+    change(undefined);
+
+    const reader = screen.getByRole("button", { name: "Reader mode" });
+    await waitFor(() => expect(reader).toHaveFocus());
+    expect(reader).toBeEnabled();
+    expect(screen.getByRole("img", { name: "Saved book" })).toBeInTheDocument();
+  });
+
+  it("should leave focus the user moved elsewhere once pending acquisition completes", async () => {
+    const user = userEvent.setup();
+    const change = await exitWhileAcquiring(user);
+    await waitFor(() => expect(screen.getByText("Loading saved content.")).toHaveFocus());
+    const outsideButton = screen.getByRole("button", { name: "Other control" });
+    await user.click(outsideButton);
+
+    change(undefined);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled());
+    expect(outsideButton).toHaveFocus();
+  });
+
+  it("should prevent duplicate requests while fullscreen entry is pending", async () => {
+    const user = userEvent.setup();
+    renderPendingEntry();
+
+    await user.click(screen.getByRole("button", { name: "Reader mode" }));
+
+    expect(screen.getByRole("button", { name: "Reader mode" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reader mode" })).toHaveAccessibleDescription("Entering fullscreen. Please wait.");
+  });
+
+  it("should allow Reader again once a pending fullscreen entry completes", async () => {
+    const user = userEvent.setup();
+    const complete = renderPendingEntry();
+    await user.click(screen.getByRole("button", { name: "Reader mode" }));
+
+    complete();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled());
+  });
+
+  function renderReader(navigate = vi.fn<(direction: -1 | 1) => void>()) {
+    render(() => (
+      <FullscreenReader aspectRatio={3} canPrevious={true} canNext={true} unavailable={undefined} onNavigate={navigate} label="Kyoto">
+        <div role="img" aria-label="Persisted canvas" />
+      </FullscreenReader>
+    ));
+    return { navigate, reader: screen.getByRole("button", { name: "Reader mode" }) };
+  }
+
+  async function enterReader(user: ReturnType<typeof userEvent.setup>) {
+    const rendered = renderReader();
+    await user.click(rendered.reader);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Exit reader" })).toHaveFocus());
+    return rendered;
+  }
+
+  function renderCover() {
+    render(() => (
+      <FullscreenReader aspectRatio={3} canPrevious={true} canNext={true} unavailable={undefined} onNavigate={vi.fn()} label="Cover">
+        <div role="img" aria-label="Saved Cover" />
+      </FullscreenReader>
+    ));
+  }
+
+  async function exitWhileAcquiring(user: ReturnType<typeof userEvent.setup>) {
     const [unavailable, change] = createSignal<string>();
     render(() => (
       <>
@@ -200,27 +300,19 @@ describe("fullscreen reader browser boundary", () => {
         <button type="button">Other control</button>
       </>
     ));
-    const reader = screen.getByRole("button", { name: "Reader mode" });
-    fireEvent.click(reader);
+    await user.click(screen.getByRole("button", { name: "Reader mode" }));
     await screen.findByRole("button", { name: "Exit reader" });
     change("Loading saved content.");
-    fireEvent.click(screen.getByRole("button", { name: "Exit reader" }));
-    await waitFor(() => expect(screen.getByText("Loading saved content.")).toHaveFocus());
-    const other = screen.getByRole("button", { name: "Other control" });
-    if (!retainedFocus) other.focus();
-    change(undefined);
+    await user.click(screen.getByRole("button", { name: "Exit reader" }));
+    return change;
+  }
 
-    await waitFor(() => expect(retainedFocus ? reader : other).toHaveFocus());
-    expect(reader).toBeEnabled();
-    expect(screen.getByRole("img", { name: "Saved book" })).toBeInTheDocument();
-  });
-
-  it("should prevent duplicate requests while fullscreen entry is pending", async () => {
-    let finish: () => void = () => undefined;
+  function renderPendingEntry() {
+    let completeFullscreenRequest: () => void = () => undefined;
     request.mockImplementation(
       () =>
         new Promise<void>((resolve) => {
-          finish = resolve;
+          completeFullscreenRequest = resolve;
         }),
     );
     render(() => (
@@ -228,14 +320,8 @@ describe("fullscreen reader browser boundary", () => {
         <div />
       </FullscreenReader>
     ));
-
-    fireEvent.click(screen.getByRole("button", { name: "Reader mode" }));
-
-    expect(screen.getByRole("button", { name: "Reader mode" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Reader mode" })).toHaveAccessibleDescription("Entering fullscreen. Please wait.");
-
-    finish();
-
-    await waitFor(() => expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled());
-  });
+    return () => {
+      completeFullscreenRequest();
+    };
+  }
 });

@@ -2,8 +2,8 @@ import type { Component, Selection } from "./domain";
 import { ALL_COMPONENTS } from "./domain";
 
 /** Split a comma/newline-separated `git diff --name-only` payload into clean paths. */
-export function parseChangedPaths(raw: string): readonly string[] {
-  return raw
+export function parseChangedPaths(diffOutput: string): readonly string[] {
+  return diffOutput
     .split(/[\n,]/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
@@ -21,10 +21,16 @@ export function findComponentsForPath(path: string): readonly Component[] {
     path.startsWith("unraid/")
   )
     return ALL_COMPONENTS;
+  if (path === "specs/http-api.openapi.json") return ["backend", "frontend"];
   if (path.startsWith("backend/")) return ["backend"];
   if (path.startsWith("frontend/")) return ["frontend"];
   if (path.startsWith("scripts/indesign/")) return ["frontend"];
-  if (path.startsWith("scripts/") || path.startsWith(".agents/skills/agentic-engineering/scripts/"))
+  if (
+    path === "ci/pyproject.toml" ||
+    path === "ci/requirements.txt" ||
+    path.startsWith("scripts/") ||
+    path.startsWith(".agents/skills/agentic-engineering/scripts/")
+  )
     return ["pipeline"];
   return [];
 }

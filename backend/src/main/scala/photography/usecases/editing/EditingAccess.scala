@@ -1,8 +1,8 @@
 package photography.usecases.editing
 
 import cats.effect.kernel.MonadCancelThrow
-import cats.effect.std.Mutex
 import cats.syntax.all.*
+import photography.capabilities.MutationLock
 import photography.domain.editing.*
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.ports.photo.PhotoPlacementRepository
@@ -15,19 +15,21 @@ trait EditingAccess[F[_]]:
   def run[A](connection: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])(write: F[A]): F[EditingAccess.Result[A]]
 
 object EditingAccess:
-  def make[F[_]: MonadCancelThrow: Mutex](
+  def make[F[_]: MonadCancelThrow](
       sessions: EditorSessionManager[F],
       membership: AlbumCompositionRepository.MembershipRead[F],
-      photoTargets: PhotoPlacementRepository.TargetRead[F]
-  ): EditingAccess[F] = new LiveEditingAccess(sessions, membership, photoTargets)
+      photoTargets: PhotoPlacementRepository.TargetRead[F],
+      mutationLock: MutationLock[F]
+  ): EditingAccess[F] = new LiveEditingAccess(sessions, membership, photoTargets, mutationLock)
 
-  final private class LiveEditingAccess[F[_]: MonadCancelThrow: Mutex](
+  final private class LiveEditingAccess[F[_]: MonadCancelThrow](
       sessions: EditorSessionManager[F],
       membership: AlbumCompositionRepository.MembershipRead[F],
-      photoTargets: PhotoPlacementRepository.TargetRead[F]
+      photoTargets: PhotoPlacementRepository.TargetRead[F],
+      mutationLock: MutationLock[F]
   ) extends EditingAccess[F]:
     override def run[A](connection: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: F[A]): F[Result[A]] =
-      summon[Mutex[F]].lock.surround:
+      mutationLock.runExclusive:
         MonadCancelThrow[F].uncancelable: _ =>
           protection match
             case Protection.ActiveTab =>
@@ -60,7 +62,7 @@ object EditingAccess:
       sessions.authorizeConnection(connection).flatMap:
         case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
         case ConnectionAuthorizationResult.Authorized       =>
-          membership.opening(album, maybeChapter).flatMap:
+          membership.readOpening(album, maybeChapter).flatMap:
             case OpeningResult.Found(spread)   => admit(connection, EditingTarget.Spread(spread), maybeGrant)(write)
             case OpeningResult.AlbumNotFound   => Result.AlbumNotFound[A]().pure[F]
             case OpeningResult.ChapterNotFound => Result.ChapterNotFound[A]().pure[F]

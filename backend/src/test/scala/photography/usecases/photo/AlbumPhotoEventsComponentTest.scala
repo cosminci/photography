@@ -42,28 +42,34 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
       .map(result => assertEquals(result, SubscribeResult.Failed[IO]()))
 
   test("should register before acknowledgement, coalesce chapter changes, isolate albums and release canceled subscribers"):
-    for
-      events       <- AlbumPhotoEvents.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
-      stream       <- events.subscribe(album)
-      received     <- Queue.unbounded[IO, Event]
-      acknowledged <- Deferred[IO, Unit]
-      release      <- Deferred[IO, Unit]
-      pausedSubscriber = readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release))
-      worker  <- pausedSubscriber.compile.drain.start
-      _       <- acknowledged.get
-      _       <- (1 to 100).toVector.traverse_(_ => events.invalidate(album, chapter))
-      _       <- events.invalidate(album, other)
-      _       <- events.invalidate(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
-      _       <- release.complete(())
-      first   <- received.take
-      pending <- Vector.fill(2)(()).traverse(_ => received.take)
-      _       <- worker.cancel
-      _       <- events.invalidate(album, chapter)
-      extra   <- received.tryTake
-    yield
-      assertEquals(first, Event.Subscribed)
-      assertEquals(pending.toSet, Set(Event.InventoryChanged(chapter), Event.InventoryChanged(other)))
-      assertEquals(extra, None)
+    AlbumPhotoEvents.make(buildAlbums(MetadataResult.Found(saved).pure[IO])).flatMap { events =>
+      events.subscribe(album).flatMap { stream =>
+        Queue.unbounded[IO, Event].flatMap { received =>
+          Deferred[IO, Unit].flatMap { acknowledged =>
+            Deferred[IO, Unit].flatMap { release =>
+              val pausedSubscriber = readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release))
+
+              for
+                worker     <- pausedSubscriber.compile.drain.start
+                _          <- acknowledged.get
+                _          <- (1 to 100).toVector.traverse_(_ => events.invalidate(album, chapter))
+                _          <- events.invalidate(album, other)
+                _          <- events.invalidate(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
+                _          <- release.complete(())
+                first      <- received.take
+                pending    <- Vector.fill(2)(()).traverse(_ => received.take)
+                _          <- worker.cancel
+                _          <- events.invalidate(album, chapter)
+                maybeExtra <- received.tryTake
+              yield
+                assertEquals(first, Event.Subscribed)
+                assertEquals(pending.toSet, Set(Event.InventoryChanged(chapter), Event.InventoryChanged(other)))
+                assertEquals(maybeExtra, None)
+            }
+          }
+        }
+      }
+    }
 
   test("should keep a fast subscriber responsive while another is blocked and after it disconnects"):
     for
@@ -99,4 +105,4 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
 
   private def buildAlbums(response: IO[MetadataResult]) =
     new MetadataRead[IO]:
-      override def metadata(id: AlbumId): IO[MetadataResult] = response
+      override def readMetadata(id: AlbumId): IO[MetadataResult] = response

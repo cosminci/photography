@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 
-from contextlib import ExitStack, closing
-from dataclasses import dataclass
 import fcntl
 import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import signal
@@ -18,24 +15,32 @@ import sys
 import tarfile
 import tempfile
 import time
-from typing import Callable, Mapping
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack, closing, suppress
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from types import FrameType
+from typing import IO, TextIO, cast
 from uuid import UUID
-
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 DEFAULT_FRONTEND_PORT = 5173
 READINESS_TIMEOUT_SECONDS = 180
 PROCESS_SHUTDOWN_TIMEOUT_SECONDS = 10
+MAX_PORT = 65535
+CHECKPOINT_ROOT = "mnt/user/appdata/photography/"
+CHECKPOINT_DATA_FILES = ("photography.db", "photography.db-wal", "photography.db-shm")
 
 
 class PreflightError(RuntimeError):
     pass
 
 
-class AlreadyRunning(PreflightError):
+class AlreadyRunningError(PreflightError):
     pass
 
 
@@ -52,60 +57,69 @@ class LocalState:
 def make_local_state(project_root: Path) -> LocalState:
     directory = project_root / ".local"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
+    directory.chmod(0o700)
     return LocalState(
         directory=directory,
         lock=directory / "photography.lock",
     )
 
 
-def acquire_instance_lock(lock_path: Path):
+def acquire_instance_lock(lock_path: Path) -> TextIO:
     lock_file = lock_path.open("a+", encoding="utf-8")
     try:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as error:
         lock_file.close()
-        raise AlreadyRunning("Another local photography backend is already running") from error
+        raise AlreadyRunningError("Another local photography backend is already running") from error
     return lock_file
+
+
+def checkpoint_entry(member: tarfile.TarInfo) -> tuple[str, str] | None:
+    path = member.name.lstrip("/")
+    if not path.startswith(CHECKPOINT_ROOT):
+        return None
+    directory, _, filename = path[len(CHECKPOINT_ROOT) :].partition("/")
+    if directory == "thumbnails":
+        if not filename and member.isdir():
+            return (directory, "")
+        if filename in ("", ".", "..") or "/" in filename:
+            raise StartupError(f"Unexpected NAS thumbnail path: {member.name!r}")
+        return (directory, filename)
+    if directory == "data" and filename in CHECKPOINT_DATA_FILES:
+        return (directory, filename)
+    return None
 
 
 def restore_checkpoint(checkpoint: Path, destination: Path) -> None:
     thumbnails = destination / "thumbnails"
     thumbnails.mkdir()
-    root = "mnt/user/appdata/photography/"
     database = destination / "photography.db"
     has_thumbnails = False
     with gzip.open(checkpoint, "rb") as compressed, tarfile.open(fileobj=compressed, mode="r|") as archive:
         for member in archive:
-            path = member.name.lstrip("/")
-            if not path.startswith(root):
+            entry = checkpoint_entry(member)
+            if entry is None:
                 continue
-            directory, _, filename = path[len(root) :].partition("/")
-            if directory == "thumbnails":
-                has_thumbnails = True
-                if not filename and member.isdir():
-                    continue
-                if filename in ("", ".", "..") or "/" in filename:
-                    raise StartupError(f"Unexpected NAS thumbnail path: {member.name!r}")
-                target = thumbnails / filename
-            elif directory == "data" and filename in ("photography.db", "photography.db-wal", "photography.db-shm"):
-                target = destination / filename
-            else:
+            directory, filename = entry
+            has_thumbnails = has_thumbnails or directory == "thumbnails"
+            if not filename:
                 continue
+            target = (thumbnails if directory == "thumbnails" else destination) / filename
             if not member.isfile() or target.exists():
                 raise StartupError(f"Invalid or duplicate NAS checkpoint entry: {member.name!r}")
-            with archive.extractfile(member) as source, target.open("xb") as output:
+            with cast("IO[bytes]", archive.extractfile(member)) as source, target.open("xb") as output:
                 shutil.copyfileobj(source, output)
         # Tar iteration ends before gzip checks the trailer.
-        while compressed.read(1024 * 1024):
-            pass
+        with Path(os.devnull).open("wb") as sink:
+            shutil.copyfileobj(compressed, sink)
     if not database.is_file() or not has_thumbnails:
         raise StartupError("NAS checkpoint does not contain both the database and thumbnails")
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
         if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise StartupError("NAS checkpoint failed SQLite integrity checks")
         connection.execute("SELECT 1 FROM album LIMIT 1").fetchone()
-        for location, version, byte_count in connection.execute("SELECT thumbnail, thumbnail_version, thumbnail_bytes FROM photo"):
+        photos = connection.execute("SELECT thumbnail, thumbnail_version, thumbnail_bytes FROM photo")
+        for location, version, byte_count in photos:
             try:
                 filename = f"{UUID(location)}.jpg"
             except ValueError as error:
@@ -156,9 +170,6 @@ def is_port_available(host: str, port: int) -> bool:
         addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
         return False
-    if not addresses:
-        return False
-
     family, socket_type, protocol, _, address = addresses[0]
     with socket.socket(family, socket_type, protocol) as listener:
         try:
@@ -195,9 +206,10 @@ def build_health_url(host: str, port: int) -> str:
 def is_backend_ready(url: str) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=2) as response:
+            status: int = response.status
             content_type = response.headers.get_content_type()
-            payload = json.loads(response.read().decode("utf-8"))
-            return response.status == 200 and content_type == "application/json" and payload == {"status": "ok"}
+            payload: object = json.loads(response.read().decode("utf-8"))
+            return status == HTTPStatus.OK and content_type == "application/json" and payload == {"status": "ok"}
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ConnectionError):
         return False
 
@@ -205,7 +217,8 @@ def is_backend_ready(url: str) -> bool:
 def is_frontend_ready(url: str) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=2) as response:
-            return response.status == 200 and response.headers.get_content_type() == "text/html"
+            status: int = response.status
+            return status == HTTPStatus.OK and response.headers.get_content_type() == "text/html"
     except (urllib.error.URLError, TimeoutError, ConnectionError):
         return False
 
@@ -246,38 +259,24 @@ def stop_process_tree(process: subprocess.Popen[bytes]) -> None:
         except ProcessLookupError:
             break
         if time.monotonic() >= deadline:
-            try:
+            with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             break
         time.sleep(0.1)
     process.wait()
 
 
-def parse_port(environment: Mapping[str, str]) -> int:
-    raw_port = environment.get("PHOTOGRAPHY_PORT")
+def parse_port(environment: Mapping[str, str], variable: str, default: int) -> int:
+    raw_port = environment.get(variable)
     if raw_port is None:
-        return DEFAULT_PORT
+        return default
+    message = f"{variable} must be an integer in 1..{MAX_PORT}"
     try:
         port = int(raw_port)
     except ValueError as error:
-        raise PreflightError("PHOTOGRAPHY_PORT must be an integer in 1..65535") from error
-    if port < 1 or port > 65535:
-        raise PreflightError("PHOTOGRAPHY_PORT must be an integer in 1..65535")
-    return port
-
-
-def parse_frontend_port(environment: Mapping[str, str]) -> int:
-    raw_port = environment.get("PHOTOGRAPHY_FRONTEND_PORT")
-    if raw_port is None:
-        return DEFAULT_FRONTEND_PORT
-    try:
-        port = int(raw_port)
-    except ValueError as error:
-        raise PreflightError("PHOTOGRAPHY_FRONTEND_PORT must be an integer in 1..65535") from error
-    if port < 1 or port > 65535:
-        raise PreflightError("PHOTOGRAPHY_FRONTEND_PORT must be an integer in 1..65535")
+        raise PreflightError(message) from error
+    if not 1 <= port <= MAX_PORT:
+        raise PreflightError(message)
     return port
 
 
@@ -304,10 +303,12 @@ def run_local_backend(project_root: Path, environment: Mapping[str, str] | None 
     frontend_process: subprocess.Popen[bytes] | None = None
     try:
         host = launch_environment.get("PHOTOGRAPHY_HOST") or DEFAULT_HOST
-        port = parse_port(launch_environment)
+        port = parse_port(launch_environment, "PHOTOGRAPHY_PORT", DEFAULT_PORT)
         frontend = project_root / "frontend"
         has_frontend = (frontend / "package.json").is_file()
-        frontend_port = parse_frontend_port(launch_environment) if has_frontend else None
+        frontend_port = (
+            parse_port(launch_environment, "PHOTOGRAPHY_FRONTEND_PORT", DEFAULT_FRONTEND_PORT) if has_frontend else None
+        )
         check_prerequisites(host, port, frontend_port)
         if has_frontend:
             subprocess.run(["npm", "ci"], cwd=frontend, env=launch_environment, check=True)
@@ -369,7 +370,7 @@ def run_local_backend(project_root: Path, environment: Mapping[str, str] | None 
                     lock_file.close()
 
 
-def terminate(_signum, _frame):
+def terminate(_signum: int, _frame: FrameType | None) -> None:
     raise SystemExit(128 + signal.SIGTERM)
 
 

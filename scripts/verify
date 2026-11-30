@@ -28,7 +28,10 @@ fi
 npm ci --prefix .dagger --no-audit --no-fund
 dagger develop
 npm --prefix .dagger run verify
-if [ -n "${ACTIONS_BUILD_CACHE:-}" ]; then
+if [ "${ACTIONS_BUILD_CACHE_RESTORE_ONLY:-}" = true ]; then
+  dagger call verify-cached --state="${ACTIONS_BUILD_CACHE:?A restore-only check requires a cache path}" \
+    --base="$base" ${all[@]+"${all[@]}"} sync
+elif [ -n "${ACTIONS_BUILD_CACHE:-}" ]; then
   mkdir -p "$ACTIONS_BUILD_CACHE"
   dagger call verify-cached --state="$ACTIONS_BUILD_CACHE" --base="$base" \
     ${all[@]+"${all[@]}"} export --path="$ACTIONS_BUILD_CACHE" --wipe=true

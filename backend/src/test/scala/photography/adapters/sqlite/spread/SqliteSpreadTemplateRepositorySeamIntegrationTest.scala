@@ -24,6 +24,34 @@ final class SqliteSpreadTemplateRepositorySeamIntegrationTest extends CatsEffect
   private val defaultChapterTemplateName = "Text + 2 x P + (L/L)"
   private val defaultPhotoLayout         = "00000000-0000-0000-0000-000000000113"
 
+  test("should read the seeded defaults and honor an explicit catalog change without reordering templates"):
+    buildTransactor.use: xa =>
+      val repository      = SqliteSpreadTemplateRepository.make[IO](xa)
+      val alternative     = "00000000-0000-0000-0000-000000000002"
+      val markAlternative = sql"UPDATE spread_template SET is_default = 1 WHERE id = $alternative".update.run
+      val clearDefault    = sql"UPDATE spread_template SET is_default = 0 WHERE kind = 'album_start' AND is_default = 1".update.run
+
+      def readDefaultId[A <: SpreadTemplate](result: DefaultResult[A]) = result match
+        case DefaultResult.Found(template) => template.id.value.toString
+        case DefaultResult.Failed          => fail("Expected a catalog default")
+
+      for
+        initialAlbum    <- repository.readDefaultAlbumStart
+        initialChapter  <- repository.readDefaultChapterStart
+        initialPhoto    <- repository.readDefaultPhotosOnly
+        duplicateResult <- markAlternative.transact(xa).attempt
+        _               <- clearDefault.transact(xa)
+        missing         <- repository.readDefaultAlbumStart
+        _               <- markAlternative.transact(xa)
+        changed         <- repository.readDefaultAlbumStart
+      yield
+        assertEquals(readDefaultId(initialAlbum), "00000000-0000-0000-0000-000000000001")
+        assertEquals(readDefaultId(initialChapter), "00000000-0000-0000-0000-000000000005")
+        assertEquals(readDefaultId(initialPhoto), defaultPhotoLayout)
+        assert(duplicateResult.isLeft)
+        assertEquals(missing, DefaultResult.Failed)
+        assertEquals(readDefaultId(changed), alternative)
+
   test(s"should preserve ordered synopsis-right templates with $defaultTemplateName first"):
     buildTransactor.use: xa =>
       val repository     = SqliteSpreadTemplateRepository.make[IO](xa)
@@ -169,6 +197,17 @@ final class SqliteSpreadTemplateRepositorySeamIntegrationTest extends CatsEffect
           result <- repository.listPhotosOnlyTemplates
         yield assertEquals(result, ListPhotosOnlyTemplatesResult.Failed(Failure.DatabaseFailure))
     }
+
+  test("should reject a saved template with an unknown kind"):
+    buildTransactor.use: xa =>
+      val repository = SqliteSpreadTemplateRepository.make[IO](xa)
+      val id         = SpreadTemplateId(UUID.fromString(defaultPhotoLayout))
+      val corrupt    = sql"PRAGMA ignore_check_constraints = ON".update.run >>
+        sql"UPDATE spread_template SET kind = 'unknown' WHERE id = $defaultPhotoLayout".update.run >>
+        sql"PRAGMA ignore_check_constraints = OFF".update.run
+      corrupt.transact(xa) >> repository.findTemplate(id).map { result =>
+        assertEquals(result, FindTemplateResult.Failed(Failure.DatabaseFailure))
+      }
 
   private def getTemplateKind(result: FindTemplateResult) = result match
     case FindTemplateResult.Found(_: SpreadTemplate.AlbumStart)   => "album_start"

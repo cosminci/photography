@@ -13,14 +13,12 @@ import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.{ListAlbumStartTemplatesResult, ListChapterStartTemplatesResult}
 import photography.ports.spread.SpreadTemplateRepository.ListPhotosOnlyTemplatesResult
 
-trait SpreadTemplateApi[F[_]] extends Routes[F]
-
 object SpreadTemplateApi:
-  def make[F[_]: Async](templates: SpreadTemplateRepository[F]): SpreadTemplateApi[F] =
+  def make[F[_]: Async](templates: SpreadTemplateRepository[F]): Routes[F] =
     new LiveSpreadTemplateApi(templates)
 
   final private class LiveSpreadTemplateApi[F[_]: Async](templates: SpreadTemplateRepository[F])
-      extends SpreadTemplateApi[F] with Http4sDsl[F]:
+      extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "templates" / "album-start" => Route.public {
           templates.listAlbumStartTemplates.flatMap:

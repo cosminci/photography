@@ -1,15 +1,15 @@
 ---
 name: Bug report
-about: Report something that isn't working
+about: Report a problem
 title: ""
 labels: bug
 ---
 
-## What happened
+## What occurred
 
-## Expected behavior
+## Correct behavior
 
-## Steps to reproduce
+## Steps to make the problem occur again
 
 ## Environment
 

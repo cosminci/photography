@@ -8,8 +8,8 @@ export function ChapterGearFields(props: {
   onChange: (selection: readonly CameraSelection[]) => void;
   onManage: (opener: HTMLButtonElement) => void;
 }) {
-  const remainingCameras = () => props.catalog.cameras.filter((item) => !props.selected.some((selection) => selection.cameraId === item.id));
-  let addCamera: HTMLSelectElement | undefined;
+  const remainingCameras = () => props.catalog.cameras.filter((camera) => !props.selected.some((selection) => selection.cameraId === camera.id));
+  let addCameraSelect: HTMLSelectElement | undefined;
   let manage!: HTMLButtonElement;
   const rows = new Map<string, HTMLDivElement>();
   return (
@@ -37,11 +37,11 @@ export function ChapterGearFields(props: {
       </legend>
       <For each={props.selected.map((selection) => selection.cameraId)}>
         {(cameraId) => {
-          const selection = () => props.selected.find((item) => item.cameraId === cameraId);
-          const camera = () => props.catalog.cameras.find((item) => item.id === cameraId);
+          const cameraSelection = () => props.selected.find((candidateSelection) => candidateSelection.cameraId === cameraId);
+          const camera = () => props.catalog.cameras.find((candidateCamera) => candidateCamera.id === cameraId);
           const compatibleLenses = createMemo(() => {
             const body = camera();
-            return body === undefined ? [] : props.catalog.lenses.filter((item) => isLensCompatible(body, item));
+            return body === undefined ? [] : props.catalog.lenses.filter((lens) => isLensCompatible(body, lens));
           });
           const cameraName = () => camera()?.name ?? "camera";
           const compatibility = () => {
@@ -60,7 +60,7 @@ export function ChapterGearFields(props: {
             });
           }
           return (
-            <Show when={selection()}>
+            <Show when={cameraSelection()}>
               {(selected) => {
                 const remainingLenses = () => compatibleLenses().filter((lens) => !selected().lensIds.includes(lens.id));
                 return (
@@ -85,9 +85,9 @@ export function ChapterGearFields(props: {
                         aria-label={`Remove ${cameraName()} from chapter`}
                         aria-describedby="chapter-feedback"
                         onClick={() => {
-                          props.onChange(props.selected.filter((item) => item.cameraId !== cameraId));
+                          props.onChange(props.selected.filter((selection) => selection.cameraId !== cameraId));
                           queueMicrotask(() => {
-                            if (addCamera?.isConnected === true) addCamera.focus();
+                            if (addCameraSelect?.isConnected === true) addCameraSelect.focus();
                             else manage.focus();
                           });
                         }}
@@ -102,7 +102,7 @@ export function ChapterGearFields(props: {
                       <div class="chapter-lens-tags">
                         <For each={selected().lensIds}>
                           {(id) => {
-                            const lens = () => props.catalog.lenses.find((item) => item.id === id);
+                            const lens = () => props.catalog.lenses.find((candidateLens) => candidateLens.id === id);
                             return (
                               <span class="chapter-lens-tag">
                                 {lens()?.name ?? "Lens no longer available"}
@@ -113,8 +113,10 @@ export function ChapterGearFields(props: {
                                   aria-describedby="chapter-feedback"
                                   onClick={() => {
                                     props.onChange(
-                                      props.selected.map((item) =>
-                                        item.cameraId === cameraId ? { ...item, lensIds: item.lensIds.filter((lensId) => lensId !== id) } : item,
+                                      props.selected.map((selection) =>
+                                        selection.cameraId === cameraId
+                                          ? { ...selection, lensIds: selection.lensIds.filter((lensId) => lensId !== id) }
+                                          : selection,
                                       ),
                                     );
                                     focusLenses();
@@ -140,7 +142,9 @@ export function ChapterGearFields(props: {
                             event.currentTarget.value = "";
                             if (id !== "") {
                               props.onChange(
-                                props.selected.map((item) => (item.cameraId === cameraId ? { ...item, lensIds: [...item.lensIds, id] } : item)),
+                                props.selected.map((selection) =>
+                                  selection.cameraId === cameraId ? { ...selection, lensIds: [...selection.lensIds, id] } : selection,
+                                ),
                               );
                               focusLenses();
                             }
@@ -162,7 +166,7 @@ export function ChapterGearFields(props: {
         <Show when={remainingCameras().length > 0}>
           <select
             ref={(element) => {
-              addCamera = element;
+              addCameraSelect = element;
             }}
             aria-label="Add camera"
             value=""

@@ -77,6 +77,8 @@ class ArchitectureTest extends FunSuite:
         "org.typelevel.doobie..",
         "java.awt..",
         "javax.imageio..",
+        "io.circe..",
+        "com.networknt..",
         "com.drew..",
         "com.twelvemonkeys.."
       )
@@ -100,6 +102,9 @@ class ArchitectureTest extends FunSuite:
     slices().matching("photography.adapters.(*)..").should().notDependOnEachOther().check(classes)
     slices().matching("photography.adapters.(*).(*)..").should().notDependOnEachOther().check(classes)
     noClasses().that().resideInAPackage("photography.domain..").should().dependOnClassesThat().haveSimpleName("Ordering").check(classes)
+    noClasses().that().resideInAPackage(
+      "photography.usecases.."
+    ).should().dependOnClassesThat().haveFullyQualifiedName("cats.effect.std.Mutex").check(classes)
     val capabilities = Set(
       "cats.Monad",
       "cats.MonadError",
@@ -108,23 +113,21 @@ class ArchitectureTest extends FunSuite:
       "cats.effect.kernel.MonadCancel",
       "cats.effect.kernel.Sync",
       "cats.effect.kernel.Clock",
-      "cats.effect.std.Mutex",
       "cats.effect.std.Semaphore",
       "org.typelevel.log4cats.Logger",
       "photography.capabilities.IdGenerator",
       "photography.capabilities.Clock",
-      "photography.capabilities.Transaction"
+      "photography.capabilities.MutationLock",
+      "photography.capabilities.Transaction",
+      "photography.capabilities.Transaction$Checked"
     )
     val implementations = classes.iterator.asScala.filter(_.getSimpleName.startsWith("Live")).toVector
     assert(implementations.nonEmpty)
     implementations.foreach { implementation =>
       implementation.getConstructors.iterator.asScala.foreach { constructor =>
-        val dependencies        = constructor.getRawParameterTypes.iterator.asScala.filterNot(value => capabilities.contains(value.getName)).toVector
-        val sixOwnerProjections = Set(
-          "photography.usecases.spread.SpreadManager$LiveSpreadManager",
-          "photography.usecases.album.BookExport$LiveBookExport"
-        )
-        val maximum = if sixOwnerProjections.contains(implementation.getName) then 6 else 5
+        val dependencies    = constructor.getRawParameterTypes.iterator.asScala.filterNot(value => capabilities.contains(value.getName)).toVector
+        val savedBookReader = "photography.usecases.album.BookExport$LiveSavedBookRead"
+        val maximum         = if implementation.getName === savedBookReader then 6 else 5
         assert(dependencies.sizeIs <= maximum, s"${implementation.getName} injects ${dependencies.size} collaborators: $dependencies")
       }
     }

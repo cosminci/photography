@@ -9,11 +9,11 @@ export function SpreadConfirmation(props: {
   onCancel: () => void;
 }) {
   let dialog: HTMLDialogElement;
-  let cancel: HTMLButtonElement;
+  let cancelButton: HTMLButtonElement;
   onMount(() => {
     dialog.showModal();
     createEffect(() => {
-      if (!props.pending) cancel.focus();
+      if (!props.pending) cancelButton.focus();
     });
   });
   onCleanup(() => {
@@ -50,7 +50,7 @@ export function SpreadConfirmation(props: {
       <div class="dialog-actions">
         <button
           ref={(element) => {
-            cancel = element;
+            cancelButton = element;
           }}
           type="button"
           disabled={props.pending}

@@ -1,8 +1,8 @@
 package photography.adapters.sqlite.album
 
 import cats.effect.Async
-import cats.MonadThrow
-import cats.arrow.FunctionK
+import photography.adapters.sqlite.SqliteTransaction
+import photography.adapters.sqlite.SqliteTransaction.CommitFailure
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -26,19 +26,16 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 object SqliteAlbumRepository:
-  def make[F[_]: Async: Logger](transactor: Transactor[F]): AlbumRepository[F] & AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F] =
-    val resolve = new FunctionK[ConnectionIO, F]:
-      override def apply[A](query: ConnectionIO[A]): F[A] = query.transact(transactor)
-    val save = new FunctionK[ConnectionIO, F]:
-      override def apply[A](query: ConnectionIO[A]): F[A] =
-        val commit = transactor.strategy.after.handleErrorWith(error => new UncertainCommit(error).raiseError[ConnectionIO, Unit])
-        query.transact(Transactor.after.set(transactor, commit))
-    new LiveSqliteAlbumRepository(resolve, save)
+  trait TransactionalBookRead:
+    def bookRead: MetadataRead[ConnectionIO] & ChapterRead[ConnectionIO]
 
-  final private class LiveSqliteAlbumRepository[F[_]: MonadThrow: Logger](
-      resolve: FunctionK[ConnectionIO, F],
-      save: FunctionK[ConnectionIO, F]
-  ) extends AlbumRepository[F] with AlbumRepository.MetadataRead[F] with AlbumRepository.ChapterRead[F]:
+  def make[F[_]: Async: Logger](transactor: Transactor[F])
+      : AlbumRepository[F] & MetadataRead[F] & ChapterRead[F] & TransactionalBookRead =
+    new LiveSqliteAlbumRepository(SqliteTransaction.make(transactor))
+
+  final private class LiveSqliteAlbumRepository[F[_]: Async: Logger](
+      transaction: SqliteTransaction[F]
+  ) extends AlbumRepository[F] with MetadataRead[F] with ChapterRead[F] with TransactionalBookRead:
     private type MetadataRow = (UUID, AlbumYear, AlbumTitle, String, AlbumAuthors, Instant)
     private given Read[AlbumAuthors] = Read[Int].emap(decodeAuthors)
     private given Read[VisitPeriod]  = Read[(Long, Long)].emap { case (start, end) =>
@@ -47,14 +44,19 @@ object SqliteAlbumRepository:
     private val selectMetadata =
       fr"""SELECT id, year, title, synopsis, CASE WHEN typeof(authors) = 'integer' THEN authors ELSE 0 END, created_at_ms FROM album"""
 
-    override def metadata(album: AlbumId): F[MetadataResult] =
-      execute(load(album.value).map(_.fold[MetadataResult](MetadataResult.NotFound)(MetadataResult.Found(_))), MetadataResult.Failed(_))
+    override val bookRead: MetadataRead[ConnectionIO] & ChapterRead[ConnectionIO] =
+      new MetadataRead[ConnectionIO] with ChapterRead[ConnectionIO]:
+        override def readMetadata(album: AlbumId): ConnectionIO[MetadataResult] =
+          load(album.value).map(_.fold[MetadataResult](MetadataResult.NotFound)(MetadataResult.Found(_)))
 
-    override def chapters(album: AlbumId): F[ChaptersResult] =
-      val query = hasAlbum(album).flatMap:
-        case false => (ChaptersResult.AlbumNotFound: ChaptersResult).pure[ConnectionIO]
-        case true  => loadChapterMetadata(album.value).map[ChaptersResult](ChaptersResult.Found(_))
-      execute(query, ChaptersResult.Failed(_))
+        override def readChapters(album: AlbumId): ConnectionIO[ChaptersResult] =
+          hasAlbum(album).flatMap:
+            case false => (ChaptersResult.AlbumNotFound: ChaptersResult).pure[ConnectionIO]
+            case true  => loadChapterMetadata(album.value).map[ChaptersResult](ChaptersResult.Found(_))
+
+    override def readMetadata(album: AlbumId): F[MetadataResult] = execute(bookRead.readMetadata(album), MetadataResult.Failed(_))
+
+    override def readChapters(album: AlbumId): F[ChaptersResult] = execute(bookRead.readChapters(album), ChaptersResult.Failed(_))
 
     override def list(offset: Int, limit: Int): F[ListResult] =
       val query =
@@ -68,15 +70,14 @@ object SqliteAlbumRepository:
       val opening          = album.opening
       val isInitial        = album.chapters.isEmpty && album.opening.placements.isEmpty && cover.album.value === album.id.value
       val albumCheckResult = Either.cond(isInitial, right = (), new IllegalArgumentException("Expected an initial album and its cover"))
-      val query            =
-        for
-          _ <- albumCheckResult.liftTo[ConnectionIO]
-          _ <- insertAlbum(album)
-          _ <- insertInitialSpread(album.id, opening.id, opening.template, photos = opening.photoSlots, opening.textSlot)
-          _ <- insertCover(cover)
-          _ <- loadRequired(album.id.value)
-        yield CreateResult.Created: CreateResult
+      val query            = (albumCheckResult.liftTo[ConnectionIO] >> insertAlbum(album)).flatMap:
+        case true  => finishCreation(album.id, opening, cover)
+        case false => (CreateResult.YearAlreadyUsed: CreateResult).pure[ConnectionIO]
       execute(query, CreateResult.Failed(_))
+
+    private def finishCreation(album: AlbumId, opening: Spread.AlbumStart, cover: Cover) =
+      insertInitialSpread(album, opening.id, opening.template, photos = opening.photoSlots, opening.textSlot) >>
+        insertCover(cover) >> loadRequired(album.value).as[CreateResult](CreateResult.Created)
 
     override def readPlanning(id: AlbumId): F[PlanningResult] =
       val query = load(id.value).flatMap:
@@ -84,7 +85,7 @@ object SqliteAlbumRepository:
         case Some(metadata) =>
           for
             chapters <- loadChapterMetadata(id.value)
-            count    <- SqliteAlbumQueries.interiorSpreadCount(id).query[InteriorSpreadCount].unique
+            count    <- SqliteAlbumQueries.selectInteriorSpreadCount(id).query[InteriorSpreadCount].unique
           yield PlanningResult.Found(PlanningSnapshot(metadata.year, chapters, count)): PlanningResult
       execute(query, PlanningResult.Failed(_))
 
@@ -93,56 +94,60 @@ object SqliteAlbumRepository:
 
     override def rename(id: AlbumId, title: AlbumTitle): F[RenameResult] =
       val update = sql"UPDATE album SET title = $title WHERE id = ${id.value}"
-      saveField(id, update).map:
-        case FieldSaveResult.Saved(updated)   => RenameResult.Renamed(updated)
-        case FieldSaveResult.NotFound         => RenameResult.NotFound
-        case FieldSaveResult.Failed(reason)   => RenameResult.Failed(reason)
-        case FieldSaveResult.Uncertain(cause) => RenameResult.Failed(cause)
+      saveField(id, update, field = "title").map:
+        case FieldSaveResult.Saved(updated) => RenameResult.Renamed(updated)
+        case FieldSaveResult.NotFound       => RenameResult.NotFound
+        case FieldSaveResult.Failed         => RenameResult.Failed
+        case FieldSaveResult.Uncertain      => RenameResult.Uncertain
 
     override def saveSynopsis(album: AlbumId, text: String): F[SaveSynopsisResult] =
       val update = sql"UPDATE album SET synopsis = $text WHERE id = ${album.value}"
-      saveField(album, update).map:
-        case FieldSaveResult.Saved(updated)   => SaveSynopsisResult.Saved(updated)
-        case FieldSaveResult.NotFound         => SaveSynopsisResult.NotFound
-        case FieldSaveResult.Failed(reason)   => SaveSynopsisResult.Failed(reason)
-        case FieldSaveResult.Uncertain(cause) => SaveSynopsisResult.Uncertain(cause)
+      saveField(album, update, field = "synopsis").map:
+        case FieldSaveResult.Saved(updated) => SaveSynopsisResult.Saved(updated)
+        case FieldSaveResult.NotFound       => SaveSynopsisResult.NotFound
+        case FieldSaveResult.Failed         => SaveSynopsisResult.Failed
+        case FieldSaveResult.Uncertain      => SaveSynopsisResult.Uncertain
 
     override def saveAuthors(album: AlbumId, authors: AlbumAuthors): F[SaveAuthorsResult] =
       val encoded = encodeAuthors(authors)
       val update  = sql"UPDATE album SET authors = $encoded WHERE id = ${album.value}"
-      saveField(album, update).map:
-        case FieldSaveResult.Saved(updated)   => SaveAuthorsResult.Saved(updated)
-        case FieldSaveResult.NotFound         => SaveAuthorsResult.NotFound
-        case FieldSaveResult.Failed(reason)   => SaveAuthorsResult.Failed(reason)
-        case FieldSaveResult.Uncertain(cause) => SaveAuthorsResult.Uncertain(cause)
+      saveField(album, update, field = "authors").map:
+        case FieldSaveResult.Saved(updated) => SaveAuthorsResult.Saved(updated)
+        case FieldSaveResult.NotFound       => SaveAuthorsResult.NotFound
+        case FieldSaveResult.Failed         => SaveAuthorsResult.Failed
+        case FieldSaveResult.Uncertain      => SaveAuthorsResult.Uncertain
 
-    private def saveField(album: AlbumId, update: Fragment) =
+    private def saveField(album: AlbumId, update: Fragment, field: String) =
       val rejected = new IllegalArgumentException(s"Expected one applied album field update for ${album.value}")
       val query    = load(album.value).flatMap:
         case None    => FieldSaveResult.NotFound.pure[ConnectionIO]
         case Some(_) => update.update.run.ensure(rejected)(_ === 1) >> loadRequired(album.value).map(FieldSaveResult.Saved(_))
-      save(query).attempt.map:
-        case Right(result) => result
-        case Left(error)   =>
+      def reject(cause: Throwable): F[FieldSaveResult] =
+        Logger[F].error(cause)(s"Album $field write failed for ${album.value}").as(FieldSaveResult.Failed)
+      def reportUncertain(cause: Throwable): F[FieldSaveResult] =
+        Logger[F].error(cause)(s"Album $field write acknowledgement uncertain for ${album.value}").as(FieldSaveResult.Uncertain)
+      transaction.commit(query).flatMap:
+        case Right(result)                              => result.pure[F]
+        case Left(CommitFailure.Start(cause))           => reject(cause)
+        case Left(CommitFailure.Acknowledgement(cause)) => reportUncertain(cause)
+        case Left(CommitFailure.Other(error))           =>
           error match
             case sqlite: SQLiteException
                 if (sqlite.getResultCode.code & 255) === SQLiteErrorCode.SQLITE_CONSTRAINT.code ||
-                  sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_ERROR.code => FieldSaveResult.Failed(error)
-            case _: IllegalArgumentException | _: InvalidValue[?, ?] => FieldSaveResult.Failed(error)
-            case uncertain: UncertainCommit                          => FieldSaveResult.Uncertain(uncertain.failure)
-            case _                                                   => FieldSaveResult.Uncertain(error)
+                  sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_ERROR.code => reject(error)
+            case _: IllegalArgumentException | _: InvalidValue[?, ?] => reject(error)
+            case _                                                   => reportUncertain(error)
 
     private enum FieldSaveResult:
       case Saved(album: Metadata)
-      case NotFound
-      case Uncertain(cause: Throwable)
-      case Failed(cause: Throwable)
+      case NotFound, Failed, Uncertain
 
     private def insertAlbum(album: Album) =
       val authors = encodeAuthors(album.authors)
       val row     = sql"""INSERT INTO album (id, year, title, synopsis, authors, created_at_ms)
-            VALUES (${album.id.value}, ${album.year}, ${album.title}, ${album.synopsis}, $authors, ${album.createdAt})"""
-      insert(row)
+            VALUES (${album.id.value}, ${album.year}, ${album.title}, ${album.synopsis}, $authors, ${album.createdAt})
+            ON CONFLICT(year) DO NOTHING"""
+      row.update.run.map(_ === 1)
 
     private def encodeAuthors(authors: AlbumAuthors) =
       authors.foldLeft(0)((encoded, author) => encoded | (1 << author.ordinal))
@@ -182,14 +187,21 @@ object SqliteAlbumRepository:
       load(id).flatMap(_.toRight(missingAlbum).liftTo[ConnectionIO])
 
     private def loadChapterMetadata(albumId: UUID) =
-      val select = sql"""SELECT id, name, description, start_ms, end_ms, source_folder
+      val select = sql"""SELECT id, kind, name, description, start_ms, end_ms, source_folder
                         FROM chapter WHERE album_id = $albumId ORDER BY position"""
       validateChapters(albumId) >>
-        select.query[(UUID, DestinationName, String, VisitPeriod, PhotoSource)].to[Vector].flatMap(_.traverse(decodeChapterMetadata))
+        select.query[(UUID, String, DestinationName, String, VisitPeriod, PhotoSource)].to[Vector].flatMap(_.traverse(decodeChapterMetadata))
 
-    private def decodeChapterMetadata(row: (UUID, DestinationName, String, VisitPeriod, PhotoSource)) =
-      val (id, name, description, period, folder) = row
-      loadCountries(id).map(countries => ChapterMetadata(ChapterId(id), Destination(name, countries = countries), period, folder, description))
+    private def decodeChapterMetadata(row: (UUID, String, DestinationName, String, VisitPeriod, PhotoSource)) =
+      val (id, kind, name, description, period, folder) = row
+      val labelResult: Either[Throwable, ChapterLabel]  = kind match
+        case "home" if ChapterLabel.isReservedName(name)      => ChapterLabel.Home.asRight[Throwable]
+        case "vacation" if !ChapterLabel.isReservedName(name) => ChapterLabel.Vacation(name).asRight[Throwable]
+        case _ => new IllegalArgumentException(s"Invalid chapter kind and name for $id").asLeft[ChapterLabel]
+      for
+        label     <- labelResult.liftTo[ConnectionIO]
+        countries <- loadCountries(id)
+      yield ChapterMetadata(ChapterId(id), Destination(label, countries = countries), period, folder, description)
 
     private def decodePeriod(start: Instant, end: Instant) =
       val days    = ChronoUnit.DAYS.between(start, end)
@@ -223,14 +235,6 @@ object SqliteAlbumRepository:
       statement.update.run.ensure(incompleteWrite)(_ === 1).void
 
     private def execute[A](query: ConnectionIO[A], failed: Failure => A) =
-      resolve(query).attempt.flatMap:
+      transaction.resolve(query).attempt.flatMap:
         case Right(result) => result.pure[F]
-        case Left(error)   =>
-          val reason = error match
-            case sqlite: SQLiteException
-                if sqlite.getResultCode.code === SQLiteErrorCode.SQLITE_CONSTRAINT_UNIQUE.code &&
-                  sqlite.getMessage.contains("album.year") => Failure.YearAlreadyUsed
-            case _ => Failure.DatabaseFailure
-          Logger[F].error(error)("SQLite album operation failed").as(failed(reason))
-
-  final private class UncertainCommit(val failure: Throwable) extends RuntimeException(failure)
+        case Left(error)   => Logger[F].error(error)("SQLite album operation failed").as(failed(Failure.DatabaseFailure))

@@ -1,45 +1,45 @@
+import { pipe, safeParse, strictObject, string, uuid } from "valibot";
 import type { AlbumPhotoEvents, PhotoEvent } from "../model/Photo";
-import { readRecord, readText } from "./Wire";
 
-export function makeAlbumPhotoEvents(construct: (url: string) => EventTarget & Pick<EventSource, "close">): AlbumPhotoEvents {
+const subscriptionPayload = strictObject({});
+const inventoryChangePayload = strictObject({ chapterId: pipe(string(), uuid()) });
+
+export function makeAlbumPhotoEvents(openEventSource: (url: string) => EventTarget & Pick<EventSource, "close">): AlbumPhotoEvents {
   return {
     subscribe(albumId, receive) {
-      const source = construct(`/api/albums/${encodeURIComponent(albumId)}/photo-events`);
-      const subscribed: EventListener = (event) => {
-        decode(event, false);
+      const source = openEventSource(`/api/albums/${encodeURIComponent(albumId)}/photo-events`);
+      const decodeSubscription: EventListener = (event) => {
+        receive(decodeNotification(event, "subscribed"));
       };
-      const changed: EventListener = (event) => {
-        decode(event, true);
+      const decodeInventoryChange: EventListener = (event) => {
+        receive(decodeNotification(event, "inventory-changed"));
       };
-      const interrupted = () => {
+      const reportInterruption = () => {
         receive({ kind: "interrupted" });
       };
-      function decode(event: Event, isChange: boolean) {
-        let notification: PhotoEvent;
-        try {
-          if (!(event instanceof MessageEvent) || typeof event.data !== "string") throw new Error("Invalid photo event");
-          const value: unknown = JSON.parse(event.data);
-          const fields = readRecord(value);
-          if (!isChange) notification = { kind: "subscribed" };
-          else {
-            const chapterId = readText(fields["chapterId"]);
-            if (chapterId.length === 0) throw new Error("Missing chapter identity");
-            notification = { kind: "inventory-changed", chapterId };
-          }
-        } catch {
-          notification = { kind: "invalid" };
-        }
-        receive(notification);
-      }
-      source.addEventListener("subscribed", subscribed);
-      source.addEventListener("inventory-changed", changed);
-      source.addEventListener("error", interrupted);
+      source.addEventListener("subscribed", decodeSubscription);
+      source.addEventListener("inventory-changed", decodeInventoryChange);
+      source.addEventListener("error", reportInterruption);
       return () => {
-        source.removeEventListener("subscribed", subscribed);
-        source.removeEventListener("inventory-changed", changed);
-        source.removeEventListener("error", interrupted);
+        source.removeEventListener("subscribed", decodeSubscription);
+        source.removeEventListener("inventory-changed", decodeInventoryChange);
+        source.removeEventListener("error", reportInterruption);
         source.close();
       };
     },
   };
+}
+
+function decodeNotification(event: Event, kind: "subscribed" | "inventory-changed"): PhotoEvent {
+  if (!(event instanceof MessageEvent) || typeof event.data !== "string") return { kind: "invalid" };
+  let payload: unknown;
+  try {
+    payload = JSON.parse(event.data);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (Array.isArray(payload)) return { kind: "invalid" };
+  if (kind === "subscribed") return safeParse(subscriptionPayload, payload).success ? { kind } : { kind: "invalid" };
+  const inventoryChangeResult = safeParse(inventoryChangePayload, payload);
+  return inventoryChangeResult.success ? { kind, chapterId: inventoryChangeResult.output.chapterId } : { kind: "invalid" };
 }

@@ -72,12 +72,12 @@ export function createPlacementSession(
 
   function beginSelection(album: string, context: PlacementContext) {
     setTarget({ album, context });
-    const request = ++generation;
+    const selectionGeneration = ++generation;
     setSnapshot(undefined);
     setError(undefined);
     setRecovery(undefined);
     authority = access?.authority();
-    return request;
+    return selectionGeneration;
   }
 
   function selectSpread(album: string, saved: SpreadSnapshot) {
@@ -87,18 +87,18 @@ export function createPlacementSession(
   }
 
   async function load(album: string, context: PlacementContext) {
-    const request = beginSelection(album, context);
+    const selectionGeneration = beginSelection(album, context);
     setLoading(true);
     try {
       const saved = await client.readPlacements(album, context);
-      if (request === generation) setSnapshot(saved);
+      if (selectionGeneration === generation) setSnapshot(saved);
     } catch {
-      if (request === generation) {
+      if (selectionGeneration === generation) {
         setRecovery("read");
         setError("Saved photos could not be loaded. Reload photos.");
       }
     } finally {
-      if (request === generation) setLoading(false);
+      if (selectionGeneration === generation) setLoading(false);
     }
   }
 
@@ -126,7 +126,7 @@ export function createPlacementSession(
   function restore(id: string, transform: PhotoTransform) {
     const saved = snapshot()?.placements.find((row) => row.id === id)?.transform;
     setPreviews((current) => {
-      return saved !== undefined && sameTransform(saved, transform) ? withoutPreview(current, id) : { ...current, [id]: transform };
+      return saved !== undefined && isSameTransform(saved, transform) ? removePreview(current, id) : { ...current, [id]: transform };
     });
   }
 
@@ -150,7 +150,7 @@ export function createPlacementSession(
             return;
           }
           const before = snapshot();
-          /* v8 ignore next -- Canvas gestures require an acquired snapshot and navigation blocks while the FIFO drains. */
+          /* v8 ignore next */
           if (before === undefined) throw new Error("Saved photo state is unavailable.");
           const command = { operation: "adjust", placementId: id, transform } as const;
           const completion = { before, command, authority, generation };
@@ -162,7 +162,7 @@ export function createPlacementSession(
           if (canRecord(completion)) onCompleted?.(before, saved, command);
           setPreviews((current) => {
             if (current[id] !== transform) return current;
-            return withoutPreview(current, id);
+            return removePreview(current, id);
           });
         }
       }
@@ -191,7 +191,7 @@ export function createPlacementSession(
     setSaving(true);
     try {
       const before = snapshot();
-      /* v8 ignore next -- unavailable() rejects an absent snapshot before this synchronous read. */
+      /* v8 ignore next */
       if (before === undefined) throw new Error("Saved photo state is unavailable.");
       const completion = { before, command, authority, generation };
       maybeUnconfirmed = completion;
@@ -229,10 +229,10 @@ export function createPlacementSession(
       maybeUnconfirmed = undefined;
       for (const { id, transform } of [...queue]) {
         const confirmed = saved.placements.find((row) => row.id === id);
-        if ((confirmed === undefined && !ownershipChanged) || (confirmed !== undefined && sameTransform(confirmed.transform, transform))) {
-          queue = queue.filter((entry) => entry.id !== id || entry.transform !== transform);
+        if ((confirmed === undefined && !ownershipChanged) || (confirmed !== undefined && isSameTransform(confirmed.transform, transform))) {
+          queue = queue.filter((queuedAdjustment) => queuedAdjustment.id !== id || queuedAdjustment.transform !== transform);
           setPreviews((current) => {
-            return current[id] === transform ? withoutPreview(current, id) : current;
+            return current[id] === transform ? removePreview(current, id) : current;
           });
         }
       }
@@ -311,7 +311,7 @@ export function createPlacementSession(
   };
 }
 
-export function sameTransform(left: PhotoTransform, right: PhotoTransform): boolean {
+export function isSameTransform(left: PhotoTransform, right: PhotoTransform): boolean {
   return left.x === right.x && left.y === right.y && left.zoom === right.zoom && left.mirrored === right.mirrored;
 }
 
@@ -324,10 +324,10 @@ export function matchesCompletedEdit(saved: PlacementSnapshot, command: Placemen
   const placement = saved.placements.find((row) => row.id === command.placementId);
   if (command.operation === "remove") return placement === undefined;
   if (command.operation === "move") return placement?.slotId === command.slotId;
-  if (command.operation === "adjust") return placement !== undefined && sameTransform(placement.transform, command.transform);
+  if (command.operation === "adjust") return placement !== undefined && isSameTransform(placement.transform, command.transform);
   return placement?.kind === "spread" && placement.captionCorner === command.captionCorner;
 }
 
-function withoutPreview(current: Readonly<Record<string, PhotoTransform>>, id: string) {
+function removePreview(current: Readonly<Record<string, PhotoTransform>>, id: string) {
   return Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));
 }

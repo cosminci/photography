@@ -23,9 +23,27 @@ module.exports = {
       to: { circular: true },
     },
     {
+      name: "album-adapters-do-not-import-presentation",
+      severity: "error",
+      from: { path: "^src/features/albums/api/" },
+      to: { path: "^src/features/albums/((dashboard|dialog|open|workspace)/|model/Presentation\\.ts$)" },
+    },
+    {
+      name: "album-model-does-not-import-adapters-or-presentation",
+      severity: "error",
+      from: { path: "^src/features/albums/model/" },
+      to: { path: "^src/features/albums/((api|dashboard|dialog|open|workspace)/|model/Presentation\\.ts$)" },
+    },
+    {
+      name: "editing-stays-independent-of-albums",
+      severity: "error",
+      from: { path: "^src/features/editing/" },
+      to: { path: "^src/features/albums/" },
+    },
+    {
       name: "no-orphans",
       comment: "No orphan modules (the entrypoint is exempt).",
-      severity: "warn",
+      severity: "error",
       from: { orphan: true, pathNot: ["\\.d\\.ts$", "(^|/)main\\.tsx?$"] },
       to: {},
     },

@@ -5,7 +5,7 @@ import type { CoverPhotoFrame, PhotoTransform } from "../model/Placement";
 import { SavedPhoto } from "../workspace/SavedPhoto";
 import { CoverSurface } from "../workspace/CoverSurface";
 
-export function AlbumCoverPreview(props: { album: AlbumSummary; client: Pick<AlbumClient, "readPlacements" | "photo"> }) {
+export function AlbumCoverPreview(props: { album: AlbumSummary; client: Pick<AlbumClient, "readPlacements" | "readPhoto"> }) {
   const client = untrack(() => props.client);
   const pageCountId = createUniqueId();
   const [preview, { refetch }] = createResource(
@@ -19,7 +19,7 @@ export function AlbumCoverPreview(props: { album: AlbumSummary; client: Pick<Alb
         if (placement === undefined) return { side, kind: "empty" };
         let reading = photos.get(placement.photoId);
         if (reading === undefined) {
-          reading = client.photo(placement.photoId);
+          reading = client.readPhoto(placement.photoId);
           photos.set(placement.photoId, reading);
         }
         const photo = await reading;
@@ -84,12 +84,16 @@ type CoverFace = { readonly side: "front" | "back" } & (
 
 function CoverFacePreview(props: { face: CoverFace; frame: CoverPhotoFrame; album: AlbumSummary }) {
   const [mediaFailed, setMediaFailed] = createSignal(false);
-  const [retry, setRetry] = createSignal(0);
+  const [retryCount, setRetry] = createSignal(0);
   const occupied = createMemo(() => (props.face.kind === "photo" ? props.face : undefined));
-  const label = () => (props.face.side === "front" ? "Front cover" : "Back cover");
+  const describeCoverFace = () => (props.face.side === "front" ? "Front cover" : "Back cover");
   return (
-    <div class="cover-face" role="group" aria-label={label()}>
-      <a class="album-card-open cover-preview" href={`/albums/${encodeURIComponent(props.album.id)}`} aria-label={`${props.album.title}: ${label()}`}>
+    <div class="cover-face" role="group" aria-label={describeCoverFace()}>
+      <a
+        class="album-card-open cover-preview"
+        href={`/albums/${encodeURIComponent(props.album.id)}`}
+        aria-label={`${props.album.title}: ${describeCoverFace()}`}
+      >
         <Show when={occupied()} fallback={<p class="preview-feedback">No {props.face.side}-cover photograph</p>}>
           {(saved) => (
             <SavedPhoto
@@ -97,7 +101,7 @@ function CoverFacePreview(props: { face: CoverFace; frame: CoverPhotoFrame; albu
               transform={saved().transform}
               width={props.frame.width}
               height={props.frame.height}
-              retry={retry()}
+              retry={retryCount()}
               onError={() => setMediaFailed(true)}
             />
           )}
@@ -105,7 +109,7 @@ function CoverFacePreview(props: { face: CoverFace; frame: CoverPhotoFrame; albu
       </a>
       <Show when={mediaFailed()}>
         <div role="alert" class="preview-feedback">
-          {label()} photograph could not be loaded.
+          {describeCoverFace()} photograph could not be loaded.
           <button
             type="button"
             onClick={() => {

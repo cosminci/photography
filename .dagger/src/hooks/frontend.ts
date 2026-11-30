@@ -18,6 +18,7 @@ export function buildFrontend(source: Directory): Directory {
 
 export function checkFrontend(source: Directory): Container {
   return prepareFrontend(source)
+    .withFile("/app/specs/http-api.openapi.json", source.file("specs/http-api.openapi.json"))
     .withExec(["npm", "run", "verify"])
     .withExec(["npm", "run", "build"]);
 }

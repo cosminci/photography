@@ -9,12 +9,12 @@ export function BookExportControl(props: {
   client: BookExportClient;
   unavailable: string | undefined;
   feedbackMount?: HTMLDivElement | undefined;
-  issueLink?: (issue: ExportIssue) => { readonly label: string; readonly href: string; readonly navigate: () => void } | undefined;
+  buildIssueLink?: (issue: ExportIssue) => { readonly label: string; readonly href: string; readonly navigate: () => void } | undefined;
   onDismiss?: () => void;
 }) {
   const feedback = createUniqueId();
   const [pending, setPending] = createSignal(false);
-  const [confirmation, setConfirmation] = createSignal(false);
+  const [confirming, setConfirming] = createSignal(false);
   const [message, setMessage] = createSignal<string>();
   const [issues, setIssues] = createSignal<readonly ExportIssue[]>([]);
   const resolutionIssues = createMemo(() => issues().filter((issue) => issue.code === "low_resolution"));
@@ -22,23 +22,23 @@ export function BookExportControl(props: {
   let active = true;
   let button!: HTMLButtonElement;
   let status!: HTMLDivElement;
-  let confirm!: HTMLButtonElement;
+  let confirmButton!: HTMLButtonElement;
   onCleanup(() => {
     active = false;
   });
-  const reason = () => (pending() ? "Validating saved book and preparing export." : props.unavailable);
+  const explainExportUnavailable = () => (pending() ? "Validating saved book and preparing export." : props.unavailable);
   function clearFeedback() {
     setIssues([]);
     setMessage(undefined);
-    setConfirmation(false);
+    setConfirming(false);
     props.onDismiss?.();
   }
   async function exportBook(confirmed: boolean) {
     const album = props.album;
     const year = props.year;
-    const focused = document.activeElement === button || document.activeElement === confirm;
+    const focused = document.activeElement === button || document.activeElement === confirmButton;
     setPending(true);
-    setConfirmation(false);
+    setConfirming(false);
     setMessage("Validating saved book and preparing export.");
     setIssues([]);
     if (focused) status.focus({ preventScroll: true });
@@ -48,7 +48,7 @@ export function BookExportControl(props: {
       setIssues(saved.warnings);
       if (!confirmed && saved.warnings.some((issue) => issue.code === "low_resolution")) {
         setMessage("Some photographs are below 300 DPI. Confirm export to continue.");
-        setConfirmation(true);
+        setConfirming(true);
         return;
       }
       const url = URL.createObjectURL(new Blob([saved.content], { type: "application/json" }));
@@ -69,11 +69,12 @@ export function BookExportControl(props: {
     } finally {
       if (active) {
         setPending(false);
-        if (document.activeElement === status && props.unavailable === undefined) (confirmation() ? confirm : button).focus({ preventScroll: true });
+        if (document.activeElement === status && props.unavailable === undefined)
+          (confirming() ? confirmButton : button).focus({ preventScroll: true });
       }
     }
   }
-  const output = (
+  const exportFeedbackPanel = (
     <div
       ref={(element) => {
         status = element;
@@ -85,7 +86,9 @@ export function BookExportControl(props: {
       class="export-feedback"
       classList={{ "visually-hidden": message() === undefined && issues().length === 0 }}
     >
-      <Show when={reason() ?? message()}>{(text) => <p classList={{ "visually-hidden": pending() || issues().length > 0 }}>{text()}</p>}</Show>
+      <Show when={explainExportUnavailable() ?? message()}>
+        {(text) => <p classList={{ "visually-hidden": pending() || issues().length > 0 }}>{text()}</p>}
+      </Show>
       <Show when={issues().length > 0}>
         <div class="export-issues">
           <div>
@@ -100,21 +103,21 @@ export function BookExportControl(props: {
                   {(issue, index) => (
                     <>
                       {index() > 0 ? ", " : ""}
-                      {issueLocation(issue)}
+                      {describeIssueLocation(issue)}
                     </>
                   )}
                 </For>
-                <Show when={confirmation()}>
+                <Show when={confirming()}>
                   {" "}
                   <span aria-hidden="true">|</span>{" "}
                   <button
                     ref={(element) => {
-                      confirm = element;
+                      confirmButton = element;
                     }}
                     type="button"
                     class="export-confirm"
-                    disabled={reason() !== undefined}
-                    title={reason() ?? "Export despite low-resolution photographs"}
+                    disabled={explainExportUnavailable() !== undefined}
+                    title={explainExportUnavailable() ?? "Export despite low-resolution photographs"}
                     aria-describedby={feedback}
                     onClick={() => void exportBook(true)}
                   >
@@ -126,7 +129,7 @@ export function BookExportControl(props: {
             <For each={otherIssues()}>
               {(issue) => (
                 <p>
-                  {issue.severity === "warning" ? "Warning" : "Cannot export"}: {issueLocation(issue, issue.message)}
+                  {issue.severity === "warning" ? "Warning" : "Cannot export"}: {describeIssueLocation(issue, issue.message)}
                 </p>
               )}
             </For>
@@ -149,9 +152,9 @@ export function BookExportControl(props: {
       </Show>
     </div>
   );
-  function issueLocation(issue: ExportIssue, label?: string) {
+  function describeIssueLocation(issue: ExportIssue, label?: string) {
     return (
-      <Show when={props.issueLink?.(issue)} fallback={issue.message}>
+      <Show when={props.buildIssueLink?.(issue)} fallback={issue.message}>
         {(link) => (
           <a
             href={link().href}
@@ -177,9 +180,9 @@ export function BookExportControl(props: {
         type="button"
         class="indesign-export"
         aria-label="Export for InDesign"
-        title={reason() ?? "Export for InDesign"}
+        title={explainExportUnavailable() ?? "Export for InDesign"}
         aria-busy={pending()}
-        disabled={reason() !== undefined}
+        disabled={explainExportUnavailable() !== undefined}
         aria-describedby={feedback}
         onClick={() => void exportBook(false)}
       >
@@ -190,8 +193,8 @@ export function BookExportControl(props: {
           </text>
         </svg>
       </button>
-      <Show when={props.feedbackMount} fallback={output}>
-        {(mount) => <Portal mount={mount()}>{output}</Portal>}
+      <Show when={props.feedbackMount} fallback={exportFeedbackPanel}>
+        {(mount) => <Portal mount={mount()}>{exportFeedbackPanel}</Portal>}
       </Show>
     </div>
   );

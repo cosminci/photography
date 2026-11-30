@@ -20,8 +20,8 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
   private val chapter      = ChapterId(new UUID(0L, 1L))
   private val metadata     = PhotoMetadata(hash = "hash", maybeCapturedLocal = None, PhotoDimensions(width = 10, height = 10))
   private val thumbnail    =
-    val metadata = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 5), ThumbnailQuality.Low, bytes = 1)
-    Thumbnail(ThumbnailLocation(new UUID(0L, 2L)), version = "v", metadata.fold(message => fail(message), identity))
+    val metadataResult = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 5), ThumbnailQuality.Low, bytes = 1)
+    Thumbnail(ThumbnailLocation(new UUID(0L, 2L)), version = "v", metadataResult.fold(rejection => fail(rejection.diagnostic), identity))
   private val photo =
     Photo(PhotoId(new UUID(0L, 3L)), chapter, OriginalPhotoLocation(source = "/photos", filename = "z.jpg"), metadata, thumbnail, maybeCaption = None)
 
@@ -43,8 +43,9 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
       assertEquals(calls, Vector(Call.Begin, Call.Source(chapter), Call.Photos(chapter), Call.Placements(chapter), Call.End))
 
   test("should report either inventory boundary failure"):
+    val unavailablePhotos = PhotoRepository.ListResult.Failed
     Vector(
-      (PhotoRepository.ListResult.Failed, PhotoPlacementRepository.FindResult.Found(Set.empty[PhotoId])),
+      (unavailablePhotos, PhotoPlacementRepository.FindResult.Found(Set.empty[PhotoId])),
       (PhotoRepository.ListResult.Listed(Vector.empty[Photo]), PhotoPlacementRepository.FindResult.Failed)
     ).traverse_ { case (photos, placed) =>
       buildInventory(Refs(), photos, placed).listChapter(chapter).map(actual => assertEquals(actual, PhotoInventory.ListResult.Failed))
@@ -60,13 +61,12 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
     manager.listChapter(chapter).map(actual => assertEquals(actual, PhotoInventory.ListResult.Failed))
 
   test("should distinguish a missing chapter from an existing empty inventory and failed source lookup"):
+    val existingChapter = ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos")
+    val emptyInventory  = PhotoInventory.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId])
     Vector(
       (ChapterRepository.SourceResult.ChapterNotFound, PhotoInventory.ListResult.ChapterNotFound),
       (ChapterRepository.SourceResult.Failed, PhotoInventory.ListResult.Failed),
-      (
-        ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos"),
-        PhotoInventory.ListResult.Listed(PhotoInventory.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId]))
-      )
+      (existingChapter, PhotoInventory.ListResult.Listed(emptyInventory))
     ).traverse_ { case (source, expected) =>
       val refs    = Refs()
       val manager = buildInventory(
@@ -97,7 +97,6 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
   final private case class Refs():
     val calls: Ref[IO, Vector[Call]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildInventory(
       refs: Refs,
       listed: PhotoRepository.ListResult,
@@ -113,39 +112,38 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
       override def resolve[A](program: Db[A]): IO[A] = program.run(())
     val photos = new PhotoRepository[Db]:
       override def find(photo: PhotoId): Db[PhotoRepository.FindResult] =
-        unexpected
+        failUnexpected
       override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): Db[PhotoRepository.SaveCaptionResult] =
-        unexpected
+        failUnexpected
       override def listChapter(id: ChapterId): Db[PhotoRepository.ListResult] =
         Kleisli.liftF[IO, Unit, PhotoRepository.ListResult](refs.calls.update(_ :+ Call.Photos(id)).as(listed))
       override def save(value: Photo): Db[PhotoRepository.WriteResult] =
-        unexpected
-      override def remove(value: PhotoId): Db[PhotoRepository.WriteResult] =
-        unexpected
+        failUnexpected
+      override def remove(value: PhotoId): Db[PhotoRepository.RemoveResult] =
+        failUnexpected
       override def recordWrite(intent: PhotoWriteIntent): Db[PhotoRepository.RecordWriteResult] =
-        unexpected
+        failUnexpected
       override def completeWrite(id: PhotoWriteIntentId): Db[PhotoRepository.CompleteWriteResult] =
-        unexpected
+        failUnexpected
       override def listUnfinishedWrites: Db[PhotoRepository.ListUnfinishedWritesResult] =
-        unexpected
+        failUnexpected
     val placements = new PhotoPlacementRepository[Db]:
       override def findPlacedPhotos(id: ChapterId): Db[PhotoPlacementRepository.FindResult] =
         Kleisli.liftF[IO, Unit, PhotoPlacementRepository.FindResult](refs.calls.update(_ :+ Call.Placements(id)).as(placed))
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): Db[PhotoPlacementRepository.InspectResult] =
-        unexpected
+        failUnexpected
     val chapters = new ChapterRepository.Metadata[Db]:
       override def saveDescription(
           album: AlbumId,
           chapter: ChapterId,
           text: String
       ): Db[ChapterRepository.SaveDescriptionResult] =
-        unexpected
+        failUnexpected
       override def findSource(id: ChapterId): Db[ChapterRepository.SourceResult] =
         Kleisli.liftF[IO, Unit, ChapterRepository.SourceResult](refs.calls.update(_ :+ Call.Source(id)).as(source))
       override def create(album: AlbumId, chapter: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): Db[ChapterRepository.CreateResult] =
-        unexpected
-      override def update(command: ChapterRepository.Update): Db[ChapterRepository.UpdateResult] = unexpected
+        failUnexpected
+      override def update(command: ChapterRepository.Update): Db[ChapterRepository.UpdateResult] = failUnexpected
     PhotoInventory.make[IO, Db](photos, placements, chapters)
-  // scalafix:on DisableSyntax.defaultArgs
 
-  private def unexpected[A]: Db[A] = Kleisli.liftF[IO, Unit, A](new AssertionError("Unexpected operation").raiseError[IO, A])
+  private def failUnexpected[A]: Db[A] = Kleisli.liftF[IO, Unit, A](new AssertionError("Unexpected operation").raiseError[IO, A])

@@ -8,6 +8,7 @@ import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.{IdGenerator, Transaction}
+import photography.capabilities.Transaction.{WritePlan, WriteResult}
 import photography.domain.album.{AlbumId, ChapterId, PhotoId, InteriorSpreadCount}
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository
@@ -32,26 +33,86 @@ class CoverManagerComponentTest extends CatsEffectSuite:
   private val adjusted      = PhotoTransform(Shift(x = 20.0, y = -10.0), mirrored = true, zoom = 4.0)
   private val first         = CoverPlacement(fresh, cover.front.id, photo, adjusted)
   private val second        = CoverPlacement(otherId, cover.back.id, otherPhoto, initial)
-  private val specification = CoverSpecification.from(pageLimit = 30, width = 10000, height = 3000, spine = 200).fold(fail(_), identity)
-  private val dimensions    = CoverDimensions.forSpreads(spreads = 0, NonEmptyVector.one(specification))
-  private val empty         = Composition(cover, placements = Vector.empty[CoverPlacement], dimensions = dimensions)
+  private val specification =
+    CoverSpecification.from(pageLimit = 30, width = 10000, height = 3000, spine = 200).fold(reason => fail(reason.description), identity)
+  private val dimensions = CoverDimensions.fromSpecification(spreads = 0, specification)
+  private val empty      = Composition(cover, placements = Vector.empty[CoverPlacement], dimensions = dimensions)
 
   test("should select cover dimensions from the current interior count and saved sizing catalog"):
-    val expanded = CoverSpecification.from(pageLimit = 36, width = 10100, height = 3000, spine = 250).fold(fail(_), identity)
-    val catalog  = NonEmptyVector.of(expanded, specification)
-    val cases    = Vector[InteriorSpreadCount](0, 15, 16, 65)
+    val small =
+      CoverSpecification.from(pageLimit = 30, width = 10382, height = 3402, spine = 142).fold(reason => fail(reason.description), identity)
+    val large =
+      CoverSpecification.from(pageLimit = 130, width = 10557, height = 3402, spine = 366).fold(reason => fail(reason.description), identity)
+    val catalog         = NonEmptyVector.of(large, small)
+    val smallFrontOwned = (
+      front = CoverPhotoFrame(x = 1228.8, width = 1262.88, height = 816.48),
+      back = CoverPhotoFrame(x = 0.0, width = 1228.8, height = 816.48)
+    )
+    val smallBackOwned = (
+      front = CoverPhotoFrame(x = 1262.88, width = 1228.8, height = 816.48),
+      back = CoverPhotoFrame(x = 0.0, width = 1262.88, height = 816.48)
+    )
+    val largeFrontOwned = (
+      front = CoverPhotoFrame(x = 1222.92, width = 1310.76, height = 816.48),
+      back = CoverPhotoFrame(x = 0.0, width = 1222.92, height = 816.48)
+    )
+    val largeBackOwned = (
+      front = CoverPhotoFrame(x = 1310.76, width = 1222.92, height = 816.48),
+      back = CoverPhotoFrame(x = 0.0, width = 1310.76, height = 816.48)
+    )
+    val smallFrames = (frontOwned = smallFrontOwned, backOwned = smallBackOwned)
+    val largeFrames = (frontOwned = largeFrontOwned, backOwned = largeBackOwned)
+    val smallSize   = (specification = small, width = 2491.68, spineWidth = 34.08, spineStart = 1228.8, frames = smallFrames)
+    val largeSize   = (specification = large, width = 2533.68, spineWidth = 87.84, spineStart = 1222.92, frames = largeFrames)
+    val cases       = Vector(
+      (count = 0: InteriorSpreadCount, size = smallSize, pageCount = 0L),
+      (count = 15: InteriorSpreadCount, size = smallSize, pageCount = 30L),
+      (count = 16: InteriorSpreadCount, size = largeSize, pageCount = 32L),
+      (count = 65: InteriorSpreadCount, size = largeSize, pageCount = 130L),
+      (count = 66: InteriorSpreadCount, size = largeSize, pageCount = 132L)
+    )
 
-    cases.traverse_ { count =>
-      val refs = Refs()
+    cases.traverse_ { row =>
+      val refs       = Refs()
+      val dimensions = CoverDimensions.fromSpecification(spreads = row.count, row.size.specification)
+      val frames     = Vector(
+        dimensions.frontFrame(SpineOwner.Front) -> row.size.frames.frontOwned.front,
+        dimensions.backFrame(SpineOwner.Front)  -> row.size.frames.frontOwned.back,
+        dimensions.frontFrame(SpineOwner.Back)  -> row.size.frames.backOwned.front,
+        dimensions.backFrame(SpineOwner.Back)   -> row.size.frames.backOwned.back
+      )
 
       for
-        manager <- buildManager(refs, read = buildRead(empty, interiorSpreads = count, specifications = catalog))
+        manager <- buildManager(refs, read = buildRead(empty, interiorSpreads = row.count, specifications = catalog))
         result  <- manager.read(cover.album)
       yield
-        val selected = if count <= 15 then specification else expanded
-        val expected = empty.copy(dimensions = CoverDimensions.forSpreads(count, NonEmptyVector.one(selected)))
-        assertEquals(result, ReadResult.Found(expected))
+        assertEquals(result, ReadResult.Found(empty.copy(dimensions = dimensions)))
+        assertEquals(dimensions.pageCount, row.pageCount)
+        assertEqualsDouble(dimensions.width, row.size.width, 0.000001)
+        assertEqualsDouble(dimensions.height, 816.48, 0.000001)
+        assertEqualsDouble(dimensions.spineWidth, row.size.spineWidth, 0.000001)
+        assertEqualsDouble(dimensions.spineStart, row.size.spineStart, 0.000001)
+        frames.foreach: (actual, expected) =>
+          assertEqualsDouble(actual.x, expected.x, 0.000001)
+          assertEqualsDouble(actual.width, expected.width, 0.000001)
+          assertEqualsDouble(actual.height, expected.height, 0.000001)
     }
+
+  final private case class InvalidSpecification(pageLimit: Int, width: Int, height: Int, spine: Int, rejection: CoverSpecification.Rejection)
+
+  import CoverSpecification.Rejection
+
+  Vector(
+    InvalidSpecification(pageLimit = 0, width = 100, height = 50, spine = 10, Rejection.NonPositivePageLimit),
+    InvalidSpecification(pageLimit = 30, width = 0, height = 50, spine = 10, Rejection.NonPositiveWidth),
+    InvalidSpecification(pageLimit = 30, width = 100, height = 0, spine = 10, Rejection.NonPositiveHeight),
+    InvalidSpecification(pageLimit = 30, width = 100, height = 50, spine = 0, Rejection.NonPositiveSpine),
+    InvalidSpecification(pageLimit = 30, width = 100, height = 50, spine = 100, Rejection.SpineNotNarrowerThanArtwork)
+  ).foreach: scenario =>
+    test(s"should reject invalid persisted cover specification $scenario"):
+      val specificationResult = CoverSpecification.from(scenario.pageLimit, scenario.width, scenario.height, scenario.spine)
+
+      assertEquals(specificationResult, scenario.rejection.asLeft[CoverSpecification])
 
   test("should change either spine owner without changing either photograph or its framing"):
     val occupied = empty.copy(placements = Vector(first, second))
@@ -116,13 +177,13 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val occupied = empty.copy(placements = Vector(first))
     val stale    = CoverSlotId(new UUID(0L, 99L))
     val requests = Vector(
-      Edit.Place(stale, otherPhoto)                -> Failure.SlotNotFound,
-      Edit.Remove(otherId)                         -> Failure.PlacementNotFound,
-      Edit.Move(otherId, cover.back.id)            -> Failure.PlacementNotFound,
-      Edit.Move(fresh, stale)                      -> Failure.SlotNotFound,
-      Edit.Adjust(otherId, initial)                -> Failure.PlacementNotFound,
-      Edit.Adjust(fresh, initial.copy(zoom = 0.5)) -> Failure.InvalidTransform,
-      Edit.Adjust(fresh, initial.copy(zoom = 6.0)) -> Failure.InvalidTransform
+      Edit.Place(stale, otherPhoto)                -> PlacementRejection.SlotNotFound,
+      Edit.Remove(otherId)                         -> PlacementRejection.PlacementNotFound,
+      Edit.Move(otherId, cover.back.id)            -> PlacementRejection.PlacementNotFound,
+      Edit.Move(fresh, stale)                      -> PlacementRejection.SlotNotFound,
+      Edit.Adjust(otherId, initial)                -> PlacementRejection.PlacementNotFound,
+      Edit.Adjust(fresh, initial.copy(zoom = 0.5)) -> PlacementRejection.InvalidTransform,
+      Edit.Adjust(fresh, initial.copy(zoom = 6.0)) -> PlacementRejection.InvalidTransform
     )
 
     requests.traverse_ { case (request, failure) =>
@@ -139,9 +200,9 @@ class CoverManagerComponentTest extends CatsEffectSuite:
 
   test("should reject wrong-owner, missing and already-used photos before persistence"):
     val responses = Vector(
-      PhotoPlacementRepository.InspectResult.Found(inCollection = false, placed = false) -> Failure.PhotoNotInCollection,
-      PhotoPlacementRepository.InspectResult.NotFound                                    -> Failure.PhotoNotInCollection,
-      PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = true)   -> Failure.PhotoAlreadyUsed
+      PhotoPlacementRepository.InspectResult.Found(inCollection = false, placed = false) -> PlacementRejection.PhotoNotInCollection,
+      PhotoPlacementRepository.InspectResult.NotFound                                    -> PlacementRejection.PhotoNotInCollection,
+      PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = true)   -> PlacementRejection.PhotoAlreadyUsed
     )
     responses.traverse_ { case (response, failure) =>
       val refs = Refs()
@@ -158,11 +219,12 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should read and inspect before writing and preserve an already-used photo rejection"):
-    val refs      = Refs()
-    val responses = Ref.unsafe[IO, List[PhotoPlacementRepository.InspectResult]](List(
+    val refs                = Refs()
+    val inspectionResponses = List(
       PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = false),
       PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = true)
-    ))
+    )
+    val responses = Ref.unsafe[IO, List[PhotoPlacementRepository.InspectResult]](inspectionResponses)
     val inspected = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected inspection")))
 
     for
@@ -172,44 +234,52 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       events   <- refs.events.get
     yield
       val saved       = outcomes.count { case Result.Saved(_) => true; case _ => false }
-      val alreadyUsed = outcomes.count { case Result.Rejected(Failure.PhotoAlreadyUsed) => true; case _ => false }
+      val alreadyUsed = outcomes.count { case Result.Rejected(PlacementRejection.PhotoAlreadyUsed) => true; case _ => false }
       assertEquals(saved, 1)
       assertEquals(alreadyUsed, 1)
       assertEquals(writes.map(_.placements.map(_.photo)), Vector(Vector(photo)))
       assertEquals(events, Vector("read", "inspect", "replace", "read", "inspect"))
 
-  test("should distinguish missing cover and read, inspection or write failures without empty success"):
+  test("should distinguish missing cover, check failures and uncertain writes without empty success"):
     val absent       = AlbumId(new UUID(0L, 99L))
     val refs         = Refs()
     val readFailure  = new IllegalStateException("read failed").raiseError[IO, CoverRepository.ReadResult]
     val writeFailure = new IllegalStateException("write failed")
 
-    for
-      manager       <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
-      absentManager <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
-      broken        <- buildManager(refs, read = readFailure)
-      uninspectable <-
-        buildManager(refs, inspected = new IllegalStateException("inspection failed").raiseError[IO, PhotoPlacementRepository.InspectResult])
-      unwritable <- buildManager(
+    def buildWithInspectionFailure =
+      buildManager(refs, inspected = new IllegalStateException("inspection failed").raiseError[IO, PhotoPlacementRepository.InspectResult])
+
+    def buildWithWriteFailure =
+      buildManager(
         refs,
         replaced = writeFailure.raiseError[IO, CoverRepository.ReplaceResult],
         ownerWrite = writeFailure.raiseError[IO, CoverRepository.SetSpineOwnerResult]
       )
-      vanished <- buildManager(
+
+    def buildWithMissingCover =
+      buildManager(
         refs,
         replaced = CoverRepository.ReplaceResult.NotFound.pure[IO],
         ownerWrite = CoverRepository.SetSpineOwnerResult.NotFound.pure[IO]
       )
+
+    for
+      manager          <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
+      absentManager    <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
+      broken           <- buildManager(refs, read = readFailure)
+      uninspectable    <- buildWithInspectionFailure
+      unwritable       <- buildWithWriteFailure
+      vanished         <- buildWithMissingCover
       absentRead       <- manager.read(absent)
       absentEdit       <- absentManager.edit(absent, Edit.Place(cover.front.id, photo))
       failedRead       <- broken.read(cover.album)
       failedEdit       <- broken.edit(cover.album, Edit.Place(cover.front.id, photo))
       failedInspection <- uninspectable.edit(cover.album, Edit.Place(cover.front.id, photo))
-      failedWrite      <- unwritable.edit(cover.album, Edit.Place(cover.front.id, photo))
+      uncertainEdit    <- unwritable.edit(cover.album, Edit.Place(cover.front.id, photo))
       vanishedWrite    <- vanished.edit(cover.album, Edit.Place(cover.front.id, photo))
       absentOwner      <- manager.setSpineOwner(absent, SpineOwner.Front)
       failedOwnerRead  <- broken.setSpineOwner(cover.album, SpineOwner.Front)
-      failedOwnerWrite <- unwritable.setSpineOwner(cover.album, SpineOwner.Front)
+      uncertainOwner   <- unwritable.setSpineOwner(cover.album, SpineOwner.Front)
       vanishedOwner    <- vanished.setSpineOwner(cover.album, SpineOwner.Front)
     yield
       assertEquals(absentRead, ReadResult.CoverNotFound)
@@ -217,11 +287,11 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       assertEquals(failedRead, ReadResult.Failed)
       assertEquals(failedEdit, Result.Failed)
       assertEquals(failedInspection, Result.Failed)
-      assertEquals(failedWrite, Result.Failed)
+      assertEquals(uncertainEdit, Result.Uncertain)
       assertEquals(vanishedWrite, Result.CoverNotFound)
       assertEquals(absentOwner, SetSpineOwnerResult.CoverNotFound)
       assertEquals(failedOwnerRead, SetSpineOwnerResult.Failed)
-      assertEquals(failedOwnerWrite, SetSpineOwnerResult.Failed)
+      assertEquals(uncertainOwner, SetSpineOwnerResult.Uncertain)
       assertEquals(vanishedOwner, SetSpineOwnerResult.CoverNotFound)
 
   final private case class Refs():
@@ -231,7 +301,6 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val replacements: Ref[IO, Vector[(album: AlbumId, placements: Vector[CoverPlacement])]]        = Ref.unsafe(Vector.empty)
     val inspections: Ref[IO, Vector[(album: AlbumId, chapter: Option[ChapterId], photo: PhotoId)]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       read: IO[CoverRepository.ReadResult] = buildRead(empty),
@@ -256,9 +325,15 @@ class CoverManagerComponentTest extends CatsEffectSuite:
           inspected
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = fresh.value.pure[IO]
-    given Transaction[IO, IO] with
-      override def run[A](program: IO[A]): IO[A]     = program
-      override def resolve[A](program: IO[A]): IO[A] = program
+    given Transaction.Checked[IO, IO] with
+      override def run[A](program: IO[A]): IO[A]                                       = program
+      override def resolve[A](program: IO[A]): IO[A]                                   = program
+      override def runCheckedWrite[A](check: IO[WritePlan[IO, A]]): IO[WriteResult[A]] =
+        check.attempt.flatMap:
+          case Left(cause)                     => WriteResult.Failed[A](cause).pure[IO]
+          case Right(WritePlan.Skip(outcome))  => WriteResult.Completed(outcome).pure[IO]
+          case Right(WritePlan.Proceed(write)) =>
+            write.attempt.map(_.fold(WriteResult.Uncertain[A](_), WriteResult.Completed(_)))
     CoverManager.make[IO, IO](repository, photos).pure[IO]
 
   private def buildRead(
@@ -267,7 +342,6 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       specifications: NonEmptyVector[CoverSpecification] = NonEmptyVector.one(specification)
   ) =
     CoverRepository.ReadResult.Found(CoverRepository.Stored(composition.cover, composition.placements, interiorSpreads, specifications)).pure[IO]
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildReads(compositions: List[Composition]) =
     val responses = Ref.unsafe[IO, List[Composition]](compositions)

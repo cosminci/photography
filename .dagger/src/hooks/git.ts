@@ -1,6 +1,5 @@
 import { type Container, dag, type Directory } from "@dagger.io/dagger";
-
-const GIT_IMAGE = "alpine/git:latest";
+import { GIT_IMAGE } from "../buildEnv";
 
 function buildGitContainer(source: Directory): Container {
   return dag.container().from(GIT_IMAGE).withMountedDirectory("/repo", source).withWorkdir("/repo");
@@ -14,12 +13,6 @@ export async function readChangedPaths(source: Directory, base: string): Promise
   const script =
     'git diff --name-only "$(git merge-base "$1" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -1)" HEAD';
   return buildGitContainer(source).withExec(["sh", "-c", script, "sh", ref]).stdout();
-}
-
-export async function describeRevision(source: Directory): Promise<string> {
-  return buildGitContainer(source)
-    .withExec(["git", "describe", "--tags", "--always", "--dirty"])
-    .stdout();
 }
 
 export async function readHeadSha(source: Directory): Promise<string> {

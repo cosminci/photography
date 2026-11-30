@@ -7,21 +7,18 @@ import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
 import photography.usecases.editing.EditingAccess.Protection
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
 import photography.domain.album.*
 import photography.usecases.photo.{ChapterPhotoImport, ChapterPhotoInventory, PhotoManager, PhotoWriteRecovery}
 import photography.usecases.photo.ChapterPhotoInventory.{Snapshot as ChapterPhotos, Result as ChapterResult}
 import photography.usecases.photo.PhotoManager.SaveCaptionResult
 
-trait PhotosApi[F[_]] extends Routes[F]
-
 object PhotosApi:
-  def make[F[_]: Async](inventories: ChapterPhotoInventory[F], photos: PhotoManager[F]): PhotosApi[F] =
+  def make[F[_]: Async](inventories: ChapterPhotoInventory[F], photos: PhotoManager[F]): Routes[F] =
     new LivePhotosApi(inventories, photos)
 
   final private class LivePhotosApi[F[_]: Async](inventories: ChapterPhotoInventory[F], photos: PhotoManager[F])
-      extends PhotosApi[F] with Http4sDsl[F]:
+      extends Routes[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "photos" / CanonicalId(photo) =>
         Route.public(readPhoto(PhotoId(photo)))
@@ -33,11 +30,12 @@ object PhotosApi:
         saveCaption(ChapterId(chapter), PhotoId(photo), request)
       case PUT -> Root / "api" / "chapters" / CanonicalId(_) / "photos" / _ / "caption" =>
         Route.public(NotFound(body = Map("code" -> "photo_not_found")))
-      case request if invalidChapter(request) =>
-        Route.public(NotFound(body = Map("code" -> "chapter_not_found")))
     }
 
-    private def invalidChapter(request: Request[F]) = request.pathInfo.segments.toList match
+    override def rejectMalformedPath: PartialFunction[Request[F], Routes.MissingPath] =
+      case request if hasInvalidChapter(request) => Routes.MissingPath.JsonCode("chapter_not_found")
+
+    private def hasInvalidChapter(request: Request[F]) = request.pathInfo.segments.toList match
       case api :: chapters :: chapter :: photos :: _ =>
         api.decoded() === "api" && chapters.decoded() === "chapters" && photos.decoded() === "photos" &&
         CanonicalId.unapply(chapter.decoded()).isEmpty
@@ -56,8 +54,8 @@ object PhotosApi:
         case ChapterResult.Failed          => InternalServerError(body = Map("code" -> "service_failure"))
 
     private def saveCaption(chapter: ChapterId, photo: PhotoId, request: Request[F]) =
-      val decode = request.attemptAs[String](using jsonOf[F, String](using Async[F], JsonBody.text)).value
-        .flatMap(_.fold(_ => BadRequest(Map("message" -> "Supply a text string")).map(_.asLeft[String]), _.asRight[Response[F]].pure[F]))
+      val decode = JsonBody.decodeText(request)
+        .flatMap(_.fold(message => BadRequest(Map("message" -> message)).map(_.asLeft[String]), _.asRight[Response[F]].pure[F]))
       Route(
         Routes.Access.Editor(Protection.OwnPhotoSpread(chapter, photo)),
         decode,
@@ -75,7 +73,7 @@ object PhotosApi:
       Json.obj(
         "photos"         -> Json.arr(inventory.photos.map(encodePhoto)*),
         "placedPhotoIds" -> Json.arr(inventory.placed.toVector.sortBy(_.value.toString).map(photo => Json.fromString(photo.value.toString))*),
-        "counts"         -> Json.obj("unplaced" -> Json.fromInt(inventory.countUnplaced), "total" -> Json.fromInt(inventory.total)),
+        "counts"         -> Json.obj("unplaced" -> Json.fromInt(inventory.unplacedCount), "total" -> Json.fromInt(inventory.total)),
         "processing"     -> encodeProcessing(snapshot)
       )
 
@@ -106,11 +104,15 @@ object PhotosApi:
         case ChapterPhotoInventory.ProcessingState.Failed    => "failed"
       val issues = execution.status match
         case ChapterPhotoImport.Status.Finished(result) => result.issues
-        case _                                          => Vector.empty[PhotoManager.Issue]
+        case ChapterPhotoImport.Status.Idle | ChapterPhotoImport.Status.Queued | ChapterPhotoImport.Status.Running |
+            ChapterPhotoImport.Status.LaunchFailed | ChapterPhotoImport.Status.Uncertain =>
+          Vector.empty[PhotoManager.Issue]
       val scheduling = execution.status match
         case ChapterPhotoImport.Status.LaunchFailed => Vector(encodeIssue(stage = "scheduling", code = "scheduling_failed", maybeFilename = None))
         case ChapterPhotoImport.Status.Uncertain    => Vector(encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None))
-        case _                                      => Vector.empty[Json]
+        case ChapterPhotoImport.Status.Idle | ChapterPhotoImport.Status.Queued | ChapterPhotoImport.Status.Running |
+            _: ChapterPhotoImport.Status.Finished =>
+          Vector.empty[Json]
       val failures = issues.map(encodeImportIssue) ++ execution.retirementIssues.map(encodeRetirementIssue) ++ scheduling
       Json.obj(
         "state"            -> Json.fromString(state),
@@ -127,11 +129,13 @@ object PhotosApi:
       case PhotoManager.Issue.Unstable(filename)    => encodeIssue(stage = "read", code = "unstable", maybeFilename = filename.some)
       case PhotoManager.Issue.Storage               => encodeIssue(stage = "storage", code = "storage_failed", maybeFilename = None)
       case PhotoManager.Issue.Finalization(cause)   => encodeRetirementIssue(cause)
-      case _                                        => encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None)
+      case PhotoManager.Issue.Persistence | PhotoManager.Issue.Unexpected =>
+        encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None)
 
     private def encodeRetirementIssue(issue: PhotoWriteRecovery.Issue) = issue match
       case _: PhotoWriteRecovery.Issue.Cleanup => encodeIssue(stage = "cleanup", code = "cleanup_failed", maybeFilename = None)
-      case _                                   => encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None)
+      case PhotoWriteRecovery.Issue.Listing | _: PhotoWriteRecovery.Issue.References | _: PhotoWriteRecovery.Issue.Completion =>
+        encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None)
 
     private def encodeIssue(stage: String, code: String, maybeFilename: Option[PhotoFilename]) =
       Json.obj("stage" -> Json.fromString(stage), "code" -> Json.fromString(code), "filename" -> maybeFilename.fold(Json.Null)(Json.fromString))

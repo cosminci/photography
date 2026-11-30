@@ -16,7 +16,7 @@ object ChapterPhotoInventory:
     override def read(chapter: ChapterId): F[Result] =
       photos.listChapter(chapter).flatMap:
         case PhotoInventory.ListResult.Listed(inventory) =>
-          imports.status(chapter).map(execution => Result.Found(Snapshot(inventory, execution)))
+          imports.readStatus(chapter).map(execution => Result.Found(Snapshot(inventory, execution)))
         case PhotoInventory.ListResult.ChapterNotFound => Result.ChapterNotFound.pure[F]
         case PhotoInventory.ListResult.Failed          => Result.Failed.pure[F]
 

@@ -39,13 +39,13 @@ describe("canonical photo selection and chronological whole-image rows", () => {
     const combined = derivePhotos(["z", "b", "a"], collections);
     const chapter = derivePhotos(["z"], collections);
 
-    expect(combined.photos.map((item) => [item.chapterId, item.photo.id])).toEqual(expectedOrder);
+    expect(combined.photos.map((chapterPhoto) => [chapterPhoto.chapterId, chapterPhoto.photo.id])).toEqual(expectedOrder);
     expect(combined.counts).toEqual({ unplaced: 2, total: 5 });
-    expect(chapter.photos.map((item) => item.photo.id)).toEqual(["later", "undated"]);
+    expect(chapter.photos.map((chapterPhoto) => chapterPhoto.photo.id)).toEqual(["later", "undated"]);
     expect(derivePhotos([], {})).toEqual({ photos: [], counts: { unplaced: 0, total: 0 } });
   });
 
-  it.each([200, 320, 320.5, 440.5])("should position every %ipx row without reordering, cropping or a second wrapping interpretation", (width) => {
+  describe.each([200, 320, 320.5, 440.5])("rows at %ipx", (width) => {
     const dimensions: readonly (readonly [number, number])[] = [
       [600, 400],
       [400, 600],
@@ -58,24 +58,68 @@ describe("canonical photo selection and chronological whole-image rows", () => {
       photo: { ...photo, id: String(index), thumbnail: { ...photo.thumbnail, width: sourceWidth, height: sourceHeight } },
     }));
 
-    const layout = derivePhotoRows(photos, width);
-    const rows = layout.rows;
+    it("should keep the photo order", () => {
+      const layout = derivePhotoRows(photos, width);
 
-    expect(rows.flatMap((row) => row.items.map((item) => item.photo.photo.id))).toEqual(photos.map((item) => item.photo.id));
-    for (const row of rows) {
-      expect(row.items.reduce((sum, item) => sum + item.width, 0) + (row.items.length - 1) * 3).toBeCloseTo(width);
-      expect(row.items[0]?.left).toBe(0);
-      const last = row.items.at(-1);
-      expect((last?.left ?? 0) + (last?.width ?? 0)).toBeCloseTo(width);
-      for (const item of row.items) {
-        expect(item.width / item.height).toBeCloseTo(item.photo.photo.thumbnail.width / item.photo.photo.thumbnail.height);
-        expect(item.top).toBeGreaterThanOrEqual(row.top);
-        expect(item.top + item.height).toBeLessThanOrEqual(row.top + row.height + 0.000001);
-      }
+      expect(listTiles(layout).map(({ photoTile }) => photoTile.photo.photo.id)).toEqual(photos.map((chapterPhoto) => chapterPhoto.photo.id));
+    });
+
+    it("should fill every row edge to edge with fixed gaps", () => {
+      const layout = derivePhotoRows(photos, width);
+
+      const extents = layout.rows.map((row) => {
+        const last = row.photoTiles.at(-1);
+        return {
+          filled: row.photoTiles.reduce((sum, photoTile) => sum + photoTile.width, 0) + (row.photoTiles.length - 1) * 3,
+          left: row.photoTiles[0]?.left,
+          right: (last?.left ?? 0) + (last?.width ?? 0),
+        };
+      });
+
+      expect(extents).toEqual(
+        extents.map(() => ({ filled: expect.closeTo(width, 2) as unknown, left: 0, right: expect.closeTo(width, 2) as unknown })),
+      );
+    });
+
+    it("should preserve every source aspect ratio without cropping", () => {
+      const layout = derivePhotoRows(photos, width);
+
+      const ratios = listTiles(layout).map(({ photoTile }) => photoTile.width / photoTile.height);
+
+      expect(ratios).toEqual(
+        listTiles(layout).map(
+          ({ photoTile }) => expect.closeTo(photoTile.photo.photo.thumbnail.width / photoTile.photo.photo.thumbnail.height, 2) as unknown,
+        ),
+      );
+    });
+
+    it("should place every tile inside its row", () => {
+      const layout = derivePhotoRows(photos, width);
+
+      const outside = listTiles(layout).filter(
+        ({ row, photoTile }) => photoTile.top < row.top || photoTile.top + photoTile.height > row.top + row.height + 0.000001,
+      );
+
+      expect(outside).toEqual([]);
+    });
+
+    it("should end the layout at the last row", () => {
+      const layout = derivePhotoRows(photos, width);
+
+      const lastRow = layout.rows.at(-1);
+
+      expect(layout.height).toBeCloseTo((lastRow?.top ?? 0) + (lastRow?.height ?? 0));
+    });
+
+    it("should lay out no photos as an empty layout", () => {
+      const layout = derivePhotoRows([], width);
+
+      expect(layout).toEqual({ height: 0, rows: [] });
+    });
+
+    function listTiles(layout: ReturnType<typeof derivePhotoRows>) {
+      return layout.rows.flatMap((row) => row.photoTiles.map((photoTile) => ({ row, photoTile })));
     }
-    const lastRow = rows.at(-1);
-    expect(layout.height).toBeCloseTo((lastRow?.top ?? 0) + (lastRow?.height ?? 0));
-    expect(derivePhotoRows([], width)).toEqual({ height: 0, rows: [] });
   });
 
   it("should give mixed-row portraits modest emphasis and bound workspace-local pane width", () => {
@@ -85,14 +129,14 @@ describe("canonical photo selection and chronological whole-image rows", () => {
     ];
 
     const rows = derivePhotoRows(photos, 300).rows;
-    const heights = rows.flatMap((row) => row.items.map((item) => item.height));
+    const heights = rows.flatMap((row) => row.photoTiles.map((photoTile) => photoTile.height));
     const boundedWidths = [limitPhotoWidth(100, 1000), limitPhotoWidth(440, 1000), limitPhotoWidth(900, 1000), limitPhotoWidth(320, 300)];
 
     expect(heights[1]).toBeCloseTo((heights[0] ?? 0) * (1.12 / 0.96));
     expect(boundedWidths).toEqual([200, 440, 628, 200]);
   });
 
-  it("filters authoritative used identities but retains canonical collection metadata", () => {
+  it("should filter authoritative used identities but retain canonical collection metadata", () => {
     const used = { ...inventory, placedPhotoIds: [photo.id] };
 
     const selected = derivePhotos(["chapter", "missing"], { chapter: used });

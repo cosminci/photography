@@ -1,16 +1,15 @@
 package photography.usecases.gear
 
 import cats.effect.kernel.MonadCancelThrow
-import cats.effect.std.Mutex
 import cats.syntax.all.*
-import photography.capabilities.{IdGenerator, Transaction}
+import photography.capabilities.{IdGenerator, MutationLock, Transaction}
 import org.typelevel.log4cats.Logger
 import photography.domain.gear.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.usecases.gear.GearManager.*
 
-trait GearManager[F[_]]:
+trait GearManager[F[_]] extends GearManager.SelectionCheck[F]:
   def createCamera(code: CameraExifCode, name: CameraName, kind: CameraKind): F[CameraCreateResult]
   def updateCamera(camera: Camera): F[CameraUpdateResult]
   def deleteCamera(id: CameraId): F[CameraDeleteResult]
@@ -20,14 +19,22 @@ trait GearManager[F[_]]:
   def readCatalog: F[CatalogResult]
 
 object GearManager:
-  def make[F[_]: MonadCancelThrow: Mutex: IdGenerator: Logger, Db[_]](repository: GearRepository[F], chapters: ChapterRepository[Db])(using
+  trait SelectionCheck[F[_]]:
+    def checkSelection(entries: Vector[CameraSelection]): F[SelectionResult]
+
+  def make[F[_]: MonadCancelThrow: IdGenerator: Logger, Db[_]](
+      repository: GearRepository[F],
+      chapters: ChapterRepository[Db],
+      mutationLock: MutationLock[F]
+  )(using
       Transaction[Db, F]
   ): GearManager[F] =
-    new LiveGearManager(repository, chapters)
+    new LiveGearManager(repository, chapters, mutationLock)
 
-  final private class LiveGearManager[F[_]: MonadCancelThrow: Mutex: IdGenerator: Logger, Db[_]](
+  final private class LiveGearManager[F[_]: MonadCancelThrow: IdGenerator: Logger, Db[_]](
       repository: GearRepository[F],
-      chapters: ChapterRepository[Db]
+      chapters: ChapterRepository[Db],
+      mutationLock: MutationLock[F]
   )(using Transaction[Db, F]) extends GearManager[F]:
     override def createCamera(code: CameraExifCode, name: CameraName, kind: CameraKind): F[CameraCreateResult] =
       IdGenerator[F].generateId.flatMap: id =>
@@ -39,7 +46,7 @@ object GearManager:
           case GearRepository.CameraCreateResult.Uncertain => CameraCreateResult.Uncertain
 
     override def updateCamera(camera: Camera): F[CameraUpdateResult] =
-      summon[Mutex[F]].lock.surround:
+      mutationLock.runExclusive:
         MonadCancelThrow[F].uncancelable: _ =>
           repository.readCatalog.flatMap:
             case GearRepository.CatalogReadResult.Failed         => CameraUpdateResult.Failed.pure[F]
@@ -53,7 +60,7 @@ object GearManager:
                     else CameraUpdateResult.InvalidatesSelection.pure[F]
 
     override def deleteCamera(id: CameraId): F[CameraDeleteResult] =
-      summon[Mutex[F]].lock.surround:
+      mutationLock.runExclusive:
         MonadCancelThrow[F].uncancelable: _ =>
           repository.deleteCamera(id).map:
             case GearRepository.CameraDeleteResult.Deleted   => CameraDeleteResult.Deleted
@@ -72,7 +79,7 @@ object GearManager:
           case GearRepository.LensCreateResult.Uncertain => LensCreateResult.Uncertain
 
     override def updateLens(lens: Lens): F[LensUpdateResult] =
-      summon[Mutex[F]].lock.surround:
+      mutationLock.runExclusive:
         MonadCancelThrow[F].uncancelable: _ =>
           repository.readCatalog.flatMap:
             case GearRepository.CatalogReadResult.Failed         => LensUpdateResult.Failed.pure[F]
@@ -86,7 +93,7 @@ object GearManager:
                     else LensUpdateResult.InvalidatesSelection.pure[F]
 
     override def deleteLens(id: LensId): F[LensDeleteResult] =
-      summon[Mutex[F]].lock.surround:
+      mutationLock.runExclusive:
         MonadCancelThrow[F].uncancelable: _ =>
           repository.deleteLens(id).map:
             case GearRepository.LensDeleteResult.Deleted   => LensDeleteResult.Deleted
@@ -100,14 +107,21 @@ object GearManager:
         case GearRepository.CatalogReadResult.Found(current) => CatalogResult.Found(current)
         case GearRepository.CatalogReadResult.Failed         => CatalogResult.Failed
 
+    override def checkSelection(entries: Vector[CameraSelection]): F[SelectionResult] =
+      repository.readCatalog.map:
+        case GearRepository.CatalogReadResult.Failed         => SelectionResult.Failed
+        case GearRepository.CatalogReadResult.Found(catalog) =>
+          GearSelection.from(entries).flatTap(_.entries.traverse_(entry => checkCamera(catalog, entry)))
+            .fold(SelectionResult.Rejected(_), SelectionResult.Accepted(_))
+
     private def preservesCameraSelections(catalog: GearCatalog, camera: Camera, saved: Vector[ChapterGearSelection]) =
       val updated  = catalog.copy(cameras = catalog.cameras.map(current => if current.id.value === camera.id.value then camera else current))
-      val selected = saved.flatMap(_.selection).filter(_.camera.value === camera.id.value)
+      val selected = saved.flatMap(_.selection.entries).filter(_.camera.value === camera.id.value)
       preservesSelections(updated, selections = selected)
 
     private def preservesLensSelections(catalog: GearCatalog, lens: Lens, saved: Vector[ChapterGearSelection]) =
       val updated  = catalog.copy(lenses = catalog.lenses.map(current => if current.id.value === lens.id.value then lens else current))
-      val selected = saved.flatMap(_.selection).filter: entry =>
+      val selected = saved.flatMap(_.selection.entries).filter: entry =>
         entry.use match
           case CameraUse.FixedLens               => false
           case CameraUse.Interchangeable(lenses) => lenses.exists(_.value === lens.id.value)
@@ -130,7 +144,19 @@ object GearManager:
         case GearRepository.LensUpdateResult.Uncertain => LensUpdateResult.Uncertain
 
     private def preservesSelections(catalog: GearCatalog, selections: Vector[CameraSelection]) =
-      selections.forall(entry => catalog.validateSelection(Vector(entry)).isRight)
+      selections.forall(entry => checkCamera(catalog, entry).isRight)
+
+    private def checkCamera(catalog: GearCatalog, entry: CameraSelection): Either[GearSelection.Failure, Unit] =
+      catalog.cameras.find(_.id.value === entry.camera.value).toRight(GearSelection.Failure.UnknownCamera).flatMap: camera =>
+        (camera.kind, entry.use) match
+          case (CameraKind.FixedLens, CameraUse.FixedLens)                                 => ().asRight[GearSelection.Failure]
+          case (kind: CameraKind.InterchangeableLens, CameraUse.Interchangeable(selected)) => selected.traverse_(checkLens(catalog, kind, _))
+          case _                                                                           => GearSelection.Failure.CameraKindMismatch.asLeft[Unit]
+
+    private def checkLens(catalog: GearCatalog, kind: CameraKind.InterchangeableLens, id: LensId) =
+      catalog.lenses.find(_.id.value === id.value).toRight(GearSelection.Failure.UnknownLens).flatMap: lens =>
+        val compatible = kind.mount === lens.mount && (kind.sensor === SensorFormat.ApsC || lens.coverage === SensorFormat.FullFrame)
+        Either.cond(compatible, right = (), GearSelection.Failure.IncompatibleLens)
 
     private def readSavedSelections =
       Transaction[Db, F].run(chapters.readSelections).handleErrorWith: error =>
@@ -152,4 +178,8 @@ object GearManager:
     case Deleted, NotFound, Used, Failed, Uncertain
   enum CatalogResult:
     case Found(catalog: GearCatalog)
+    case Failed
+  enum SelectionResult:
+    case Accepted(selection: GearSelection)
+    case Rejected(reason: GearSelection.Failure)
     case Failed

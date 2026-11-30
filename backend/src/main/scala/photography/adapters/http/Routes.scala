@@ -13,8 +13,13 @@ import photography.domain.editing.GrantId
 
 trait Routes[F[_]]:
   def routes: PartialFunction[Request[F], Routes.Route[F, ?]]
+  def rejectMalformedPath: PartialFunction[Request[F], Routes.MissingPath] = PartialFunction.empty
 
 object Routes:
+  enum MissingPath:
+    case Empty
+    case JsonCode(code: String)
+
   enum Access:
     case Public
     case Editor(protection: Protection)
@@ -29,15 +34,15 @@ object Routes:
 
   def make[F[_]: Monad](access: EditingAccess[F])(definitions: Routes[F]): HttpRoutes[F] =
     def serve[A](request: Request[F], route: Route[F, A]): F[Response[F]] =
-      def decoded: F[Response[F]] = route.decode.flatMap(_.fold(_.pure[F], route.handle))
+      def decodeAndHandle = route.decode.flatMap(_.fold(_.pure[F], route.handle))
       route.access match
-        case Access.Public             => decoded
+        case Access.Public             => decodeAndHandle
         case Access.Editor(protection) =>
           val grantIdResult = protection match
             case Protection.ActiveTab                                                                      => none[GrantId].asRight[String]
             case _: Protection.OwnSpread | _: Protection.OwnAlbumOpening | _: Protection.OwnChapterOpening =>
-              requiredId(request, "X-Editor-Grant").map(value => GrantId(value).some)
-            case _: Protection.ChangeSpreads | _: Protection.OwnPhotoSpread => optionalId(request, "X-Editor-Grant").map(_.map(GrantId(_)))
+              parseRequiredId(request, "X-Editor-Grant").map(value => GrantId(value).some)
+            case _: Protection.ChangeSpreads | _: Protection.OwnPhotoSpread => parseOptionalId(request, "X-Editor-Grant").map(_.map(GrantId(_)))
           (readConnection(request), grantIdResult).tupled match
             case Left(message)                   => Response[F](Status.BadRequest).withEntity(Map("code" -> message)).pure[F]
             case Right((connection, maybeGrant)) =>
@@ -64,8 +69,18 @@ object Routes:
                           "alias"   -> alias
                         )
                       }
-    val routes: HttpRoutes[F] = Kleisli(request => OptionT(definitions.routes.lift(request).traverse(route => serve(request, route))))
-    val uncached              = preventCaching(routes)
+    def rejectPath(missing: MissingPath): Response[F] =
+      val notFound = Response[F](Status.NotFound)
+      missing match
+        case MissingPath.Empty          => notFound
+        case MissingPath.JsonCode(code) => notFound.withEntity(Map("code" -> code))
+
+    val routes: HttpRoutes[F] = Kleisli { request =>
+      definitions.routes.lift(request) match
+        case Some(route) => OptionT.liftF(serve(request, route))
+        case None        => OptionT.fromOption[F](definitions.rejectMalformedPath.lift(request).map(rejectPath))
+    }
+    val uncached = preventCaching(routes)
     Kleisli(request => if request.pathInfo.segments.headOption.exists(_.decoded() === "api") then uncached(request) else routes(request))
 
   def preventCaching[F[_]: Functor](routes: HttpRoutes[F]): HttpRoutes[F] = StaticHeaders(Headers("Cache-Control" -> "no-store"))(routes)

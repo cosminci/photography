@@ -16,4 +16,4 @@ object PublicRoutes:
           maybeGrant: Option[GrantId]
       )(write: IO[A]): IO[EditingAccess.Result[A]] =
         new AssertionError("Unexpected editor-protected route").raiseError[IO, EditingAccess.Result[A]]
-    Routes.make(forbidden)(definitions)
+    OpenApiContract.buildCheckedRoutes(definitions, forbidden)

@@ -1,15 +1,17 @@
 import "../../../../../scripts/indesign/gear.js";
 
-export const gearMounts = [
-  { id: "sony_e", name: "Sony E" },
-  { id: "nikon_z", name: "Nikon Z" },
-] as const;
-export const sensorFormats = [
-  { id: "aps_c", name: "APS-C" },
-  { id: "full_frame", name: "Full frame" },
-] as const;
-export type GearMount = (typeof gearMounts)[number]["id"];
-export type SensorFormat = (typeof sensorFormats)[number]["id"];
+const mountLabels = {
+  sony_e: { id: "sony_e", name: "Sony E" },
+  nikon_z: { id: "nikon_z", name: "Nikon Z" },
+} as const;
+const formatLabels = {
+  aps_c: { id: "aps_c", name: "APS-C" },
+  full_frame: { id: "full_frame", name: "Full frame" },
+} as const;
+export type GearMount = keyof typeof mountLabels;
+export type SensorFormat = keyof typeof formatLabels;
+export const gearMounts: readonly (typeof mountLabels)[GearMount][] = Object.values(mountLabels);
+export const sensorFormats: readonly (typeof formatLabels)[SensorFormat][] = Object.values(formatLabels);
 export type CameraDetails = { readonly code: string; readonly name: string } & (
   { readonly kind: "fixed_lens" } | { readonly kind: "interchangeable_lens"; readonly mount: GearMount; readonly sensorFormat: SensorFormat }
 );
@@ -30,9 +32,16 @@ export interface CameraSelection {
   readonly lensIds: readonly string[];
 }
 export interface GearClient {
-  readonly gearCatalog: (signal?: AbortSignal) => Promise<GearCatalog>;
-  readonly chapterGear: (albumId: string, chapterId: string, signal?: AbortSignal) => Promise<readonly CameraSelection[]>;
-  readonly saveChapterGear: (albumId: string, chapterId: string, cameras: readonly CameraSelection[]) => Promise<void>;
+  readonly readGearCatalog: (signal?: AbortSignal) => Promise<GearCatalog>;
+  readonly readChapterGear: (
+    request: { readonly albumId: string; readonly chapterId: string },
+    signal?: AbortSignal,
+  ) => Promise<readonly CameraSelection[]>;
+  readonly saveChapterGear: (request: {
+    readonly albumId: string;
+    readonly chapterId: string;
+    readonly cameras: readonly CameraSelection[];
+  }) => Promise<void>;
   readonly createCamera: (details: CameraDetails) => Promise<Camera>;
   readonly updateCamera: (id: string, details: CameraDetails) => Promise<void>;
   readonly deleteCamera: (id: string) => Promise<void>;
@@ -46,15 +55,13 @@ export function isLensCompatible(camera: Camera, lens: Lens): boolean {
 }
 
 export function describeCompatibility(mount: GearMount, format: SensorFormat): string {
-  const mountName = mount === "sony_e" ? "Sony E" : "Nikon Z";
-  const formatName = format === "aps_c" ? "APS-C" : "Full frame";
-  return `${mountName} · ${formatName}`;
+  return `${mountLabels[mount].name} · ${formatLabels[format].name}`;
 }
 
 export function validateGear(selected: readonly CameraSelection[], catalog: GearCatalog): string | undefined {
   if (new Set(selected.map((row) => row.cameraId)).size !== selected.length) return "Choose each camera once.";
   for (const row of selected) {
-    const camera = catalog.cameras.find((item) => item.id === row.cameraId);
+    const camera = catalog.cameras.find((candidateCamera) => candidateCamera.id === row.cameraId);
     if (camera === undefined) return "A selected camera is no longer available.";
     if (new Set(row.lensIds).size !== row.lensIds.length) return "Choose each lens once per camera.";
     if (camera.kind === "fixed_lens") {
@@ -62,7 +69,7 @@ export function validateGear(selected: readonly CameraSelection[], catalog: Gear
     } else {
       if (row.lensIds.length === 0) return "Choose at least one lens for each interchangeable-lens camera.";
       for (const id of row.lensIds) {
-        const lens = catalog.lenses.find((item) => item.id === id);
+        const lens = catalog.lenses.find((candidateLens) => candidateLens.id === id);
         if (lens === undefined || !isLensCompatible(camera, lens)) return "Choose compatible lenses for each camera.";
       }
     }
@@ -70,15 +77,15 @@ export function validateGear(selected: readonly CameraSelection[], catalog: Gear
   return undefined;
 }
 
-export function sameGear(left: readonly CameraSelection[], right: readonly CameraSelection[]): boolean {
+export function isSameGear(left: readonly CameraSelection[], right: readonly CameraSelection[]): boolean {
   return (
     left.length === right.length &&
     left.every((row, index) => {
-      const other = right[index];
+      const rightSelection = right[index];
       return (
-        row.cameraId === other?.cameraId &&
-        row.lensIds.length === other.lensIds.length &&
-        row.lensIds.every((id, lensIndex) => id === other.lensIds[lensIndex])
+        row.cameraId === rightSelection?.cameraId &&
+        row.lensIds.length === rightSelection.lensIds.length &&
+        row.lensIds.every((id, lensIndex) => id === rightSelection.lensIds[lensIndex])
       );
     })
   );

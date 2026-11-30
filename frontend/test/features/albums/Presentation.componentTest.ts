@@ -29,9 +29,22 @@ describe("album presentation rules", () => {
     [new Error("Internal details"), false, "The request could not be completed. Please try again."],
     [new AlbumRequestError(404, "Missing album"), true, "Missing album"],
     [new AlbumRequestError(400, "Use a title"), false, "Use a title"],
+    [new AlbumRequestError(500, undefined, "service_failure"), false, "The request could not be completed. Please try again."],
   ])("should classify visible request failures", (error, missing, message) => {
     expect(isMissingAlbum(error)).toBe(missing);
     expect(describeFailure(error)).toBe(message);
+  });
+
+  it.each([
+    ["editor_unavailable", "Reconnect this browser before saving. Your draft is retained."],
+    ["spread_not_found", "This spread could not be found. Reload the workspace and try again."],
+    ["composition_changed", "This chapter's composition changed. Reload saved workspace before choosing the action again."],
+    ["catalog_conflict", "This catalog entry conflicts with an existing entry."],
+    ["invalidates_selection", "This change would invalidate saved chapter gear."],
+    ["camera_used", "This camera is used by a chapter and cannot be deleted."],
+    ["lens_used", "This lens is used by a chapter and cannot be deleted."],
+  ])("should give actionable feedback for %s", (code, message) => {
+    expect(describeFailure(new AlbumRequestError(409, undefined, code))).toBe(message);
   });
 
   it.each([

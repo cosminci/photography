@@ -19,7 +19,9 @@ flowchart TB
       Book & Photos --> Repositories
       Photos --> OriginalsPort & GeneratorPort & ThumbnailsPort
     end
-    HTTP -->|Reads and independent commands| Book
+    HTTP -->|Book operations| Book
+    HTTP -->|Metadata, membership and catalogs| Repositories
+    HTTP -->|Read derived thumbnails| ThumbnailsPort
     HTTP --> Access
     Repositories --> SQLite["SQLite adapters"]
     OriginalsPort --> Files["Original-file adapter"]
@@ -32,6 +34,8 @@ flowchart TB
 ```
 
 [External protocols and formats](contracts.md).
+
+HTTP adapters use read-only ports for saved data and thumbnail delivery when no application policy applies. Usecases own book changes and decisions, and editing admission controls access to workspace writes.
 
 ## Book model
 
@@ -53,13 +57,15 @@ flowchart TB
 
 **Invariants**
 
-- Album years are unique and immutable; author selections are nonempty and supply Cover credits.
-- Home covers its album's whole year, remains last and cannot change into another chapter type; an album has at most one Home.
-- A source folder belongs to at most one chapter in an album.
-- The interior begins with Synopsis, followed by chapter blocks whose openings cannot be deleted or reordered behind photo spreads; it contains at most 65 spreads, excluding Cover.
-- Chapter placements use that chapter's collection; Synopsis and Cover can use the album collection. A photo can occupy only one placement across interior and Cover.
+- Album years are unique and cannot change; author selections are not empty and supply Cover credits.
+- The type of each chapter is Home or vacation. An album has a maximum of one Home.
+- The Home period is the full year of its album; Home stays the last chapter and cannot change its type.
+- A source folder belongs to a maximum of one chapter in an album.
+- The interior starts with Synopsis, then chapter blocks. You cannot delete a chapter opening or move it behind photo spreads.
+- The interior contains a maximum of 65 spreads; this number does not include Cover.
+- Chapter placements use that chapter's collection; Synopsis and Cover can use the album collection. A photo can be in only one placement in the interior and Cover together.
 - Removing a photo spread releases placements without deleting collection photos or photo-owned captions.
-- Camera and lens lifecycles are independent; catalog edits must preserve every affected saved selection, and referenced entries cannot be deleted.
+- The camera lifecycle and the lens lifecycle are isolated from each other. Catalog edits must keep each saved selection that they change, and you cannot delete entries that have references.
 
 ## Layout geometry
 
@@ -77,7 +83,7 @@ flowchart TD
 
 **Invariants**
 
-- Bleed changes edges, not template geometry or placement identities; mixed saved directions remain readable without automatic normalization.
+- Bleed changes edges, not template geometry or placement identities; mixed saved directions stay readable without automatic normalization.
 - Cover sizing, editor and Reader use the same saved transforms and authoritative frames.
 
 ## Chapter planning and source changes
@@ -124,10 +130,10 @@ sequenceDiagram
 
 **Invariants**
 
-- Scheduling failure does not undo a committed chapter. An unchanged source schedules no import; Refresh requests processing without rewriting chapter metadata.
-- Chapter metadata and gear selection have separate commits; a partial save preserves the completed owner.
-- Reordering compares the observed order with current membership before replacing it; stale observations cannot overwrite newer order.
-- Template changes and deletion of occupied photo spreads require confirmation before releasing placements.
+- A scheduling failure does not undo a committed chapter. A source that did not change schedules no import; Refresh schedules processing and does not write chapter metadata again.
+- Chapter metadata and gear selection have different commits; if only one save completes, the owner of that save keeps its change.
+- Before reordering replaces a chapter sequence, it compares the sequence that the caller saw with current membership. A stale sequence cannot overwrite a more recent sequence.
+- Template changes and deletion of photo spreads with placed photos must have confirmation before they release placements.
 
 ## Protected mutation admission
 
@@ -164,15 +170,19 @@ sequenceDiagram
 
 **Invariants**
 
-- One browser profile binds one application tab; one session owns at most one interior spread or the full Cover. Other sessions retain saved-state reads and cannot force takeover.
-- Session liveness, exact-generation tab binding and target grants have separate lifetimes. Unbinding does not end a live session/grant; target release does not end the session.
-- Accepted heartbeats renew the session lease; accepted target renewals renew the grant lease. Rejected requests extend neither.
-- Backend restart clears volatile authority, not saved books or remembered browser identity.
-- Synopsis, chapter-opening description, placed-photo caption, composition, template change and spread deletion require their current target's authority. Album title, chapter name/countries/dates/source, gear/catalogs, authors and nondestructive insertion/reordering remain independent of target locks.
-- Failed relationship acquisition is a failure, never an empty affected set. A write admitted while authority is live may finish across expiry; later acquisition observes its completion.
-- Original-file reading and image generation stay outside the shared mutation interval.
+- One browser profile binds one application tab; one session owns a maximum of one interior spread or the full Cover. Other sessions keep saved-state reads and cannot remove ownership from the owner.
+- Session liveness, exact-generation tab binding and target grants have different lifetimes. Unbinding does not end a live session/grant; target release does not end the session.
+- Accepted heartbeats extend the session lease, and accepted target renewals extend the grant lease. Rejected requests do not extend a lease.
+- A backend restart clears the authority that is only in memory, not saved books or remembered browser identity.
+- Editing admission owns the shared mutation lock through the write. An admitted operation must not get the lock again.
+- Synopsis, chapter-opening description, placed-photo caption, placement edits, bleed, spine ownership and template changes must have the authority of the current target. Spread removal checks the related locks and rejects ownership by a different editor.
+- A target lock is not necessary for album title, chapter name, countries, dates, source, gear, authors and nondestructive insertion or reordering.
+- A relationship acquisition error is a failure, not an empty set of relationships. A write that admission accepted while authority was live can finish after expiry; a subsequent acquisition sees the completed write.
+- Original-file reading and image generation are not in the shared mutation interval.
 
-Outside Reader, opening a spread or Cover requests its edit lock automatically. The canvas stays read-only and the spread toolbar disables its edit controls until the server grants ownership. Reacquiring a lock does not submit retained drafts.
+If the user is not in Reader and opens a spread or Cover, the editor automatically sends a request for its edit lock. Until the server grants ownership, the canvas stays read-only and the spread toolbar disables its edit controls.
+
+When the editor gets a lock again, it does not send the kept drafts.
 
 ## Photo processing
 
@@ -197,10 +207,12 @@ flowchart TD
 **Invariants**
 
 - Only the current source generation can publish a coordinated database mutation.
-- Refresh preserves photo identity and authored caption when replacing that photo's metadata/thumbnail; individual read or generation failures retain the previous usable photo.
-- An unchanged photo hash and selected thumbnail quality reuse the current thumbnail.
+- When Refresh replaces the metadata/thumbnail of a photo, it keeps the photo identity and authored caption. A read or generation failure for one photo keeps the previous usable photo.
+- If the photo hash and selected thumbnail quality do not change, processing uses the current thumbnail again.
 
-The photo browser marks Refresh as busy while import is queued or running. The inventory reports activity, not percentage completion. Routine import diagnostics stay out of the browser; Refresh can retry failed inventory reads.
+While import is queued or active, the photo browser shows Refresh as busy. The inventory shows if import is active; it does not show a percentage of the import that is complete.
+
+The browser does not show usual import diagnostics. After an inventory read failure, Refresh can read the inventory again.
 
 ## Thumbnail publication and recovery
 
@@ -244,23 +256,24 @@ sequenceDiagram
 sequenceDiagram
   participant Caller
   participant Export as Book export
-  participant Saved as Saved owners
-  participant Schema as Handoff schema
+  participant Saved as Saved book snapshot
+  participant Handoff as InDesign handoff
   participant InDesign
   Caller->>Export: Export album
-  Export->>Saved: Read album/chapter metadata<br/>composition / Cover<br/>gear / photo records
+  Export->>Saved: Read album/chapter metadata<br/>composition / Cover<br/>gear / photo records in one transaction
   Saved-->>Export: Saved facts
   break Missing or incoherent owners / opening order
     Export-->>Caller: Not found / failed<br/>No partial handoff
   end
-  Export->>Export: Keep referenced photos<br/>Check readiness<br/>Project saved content / frames
+  Export->>Export: Keep referenced photos<br/>Check readiness
+  Export->>Handoff: Encode saved content and frames
   break Invalid projection
     Export-->>Caller: Failed<br/>No partial handoff
   end
   alt Blocking issues
     Export-->>Caller: Located issues<br/>No artifact
   else No blocking issues
-    Export->>Schema: Validate projected JSON<br/>including warnings
+    Export->>Handoff: Validate JSON against the handoff schema
     alt Invalid schema
       Export-->>Caller: Failed<br/>No artifact
     else Valid schema
@@ -275,9 +288,9 @@ sequenceDiagram
 
 **Invariants**
 
-- Empty Synopsis, chapter descriptions or photo slots block export; empty photo captions are valid.
-- Effective resolution below 300 DPI is a warning, not a blocker.
-- Export reads saved facts without reading original files and assumes editing has stopped; original availability and final print fidelity are checked in InDesign.
+- Empty Synopsis, chapter descriptions or photo slots are blocking issues for export; empty photo captions are permitted.
+- An effective resolution below 300 DPI causes a warning, not a blocking issue.
+- Export reads one transactional snapshot of saved facts and does not read original files. InDesign checks original availability and the print fidelity of the result.
 
 ## Presentation at the backend boundary
 
@@ -294,7 +307,7 @@ flowchart LR
 
 **Invariants**
 
-- Older in-flight reads cannot replace acknowledged saved state. Ownership/reconnection events never grant authority or replay drafts automatically.
-- Navigation and Reader retain browser history; album exit, reload or unexpected access loss ends it.
-- Compensation preserves unrelated saved work and follows regenerated identities. Interrupted compensation retains progress; a blocked or uncertain newest action stops traversal.
-- Chapter creation and source replacement establish history boundaries; shared-catalog changes remain outside book history.
+- An in-flight read that started before a write was acknowledged cannot replace the saved state of that write. Ownership and reconnection events do not grant authority and do not automatically send drafts again.
+- Navigation and Reader keep browser history; album exit, reload or an unplanned access loss ends it.
+- Compensation keeps saved work that is not related and follows regenerated identities. If compensation stops before it completes, it keeps the completed steps; a blocked or uncertain most recent action stops traversal.
+- Chapter creation and source replacement make history boundaries; shared-catalog changes stay out of book history.

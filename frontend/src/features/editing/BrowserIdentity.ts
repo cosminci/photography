@@ -94,3 +94,6 @@ export function readBrowserIdentity(factory: IDBFactory, generate: () => string)
     };
   });
 }
+export function isBrowserReload(navigationEntries: readonly PerformanceEntry[]): boolean {
+  return navigationEntries.some((navigationEntry) => "type" in navigationEntry && navigationEntry.type === "reload");
+}

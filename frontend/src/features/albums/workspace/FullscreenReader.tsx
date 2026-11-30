@@ -45,10 +45,10 @@ export function FullscreenReader(props: {
     }
   });
   document.addEventListener("fullscreenchange", syncFullscreen);
-  document.addEventListener("keydown", handleKeyDown);
+  document.addEventListener("keydown", exitOrTrapFocusByKey);
   onCleanup(() => {
     document.removeEventListener("fullscreenchange", syncFullscreen);
-    document.removeEventListener("keydown", handleKeyDown);
+    document.removeEventListener("keydown", exitOrTrapFocusByKey);
   });
 
   async function enter() {
@@ -73,7 +73,7 @@ export function FullscreenReader(props: {
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent) {
+  function exitOrTrapFocusByKey(event: KeyboardEvent) {
     if (!active()) return;
     if (event.key === "Escape") {
       event.preventDefault();
@@ -91,7 +91,7 @@ export function FullscreenReader(props: {
     }
   }
 
-  const entry = (
+  const readerControl = (
     <div class="reader-entry-control">
       <button
         ref={(element) => {
@@ -127,8 +127,8 @@ export function FullscreenReader(props: {
         <Show when={props.label !== ""}>
           <h2 classList={{ "control-help": props.entryMount !== undefined }}>{props.label}</h2>
         </Show>
-        <Show when={props.entryMount} fallback={entry}>
-          {(mount) => <Portal mount={mount()}>{entry}</Portal>}
+        <Show when={props.entryMount} fallback={readerControl}>
+          {(mount) => <Portal mount={mount()}>{readerControl}</Portal>}
         </Show>
       </div>
       <div

@@ -1,31 +1,19 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { createBrowserIdentity, readBrowserIdentity, suggestBrowserAlias } from "../../../src/features/editing/BrowserIdentity";
+import { createBrowserIdentity, isBrowserReload, readBrowserIdentity, suggestBrowserAlias } from "../../../src/features/editing/BrowserIdentity";
 
 const identity = "00000000-0000-4000-8000-000000000001";
 
-async function seed(factory: IDBFactory, value: unknown, version = 1, store = "identity") {
-  await new Promise<void>((resolve, reject) => {
-    const opening = factory.open("photography.editor", version);
-    opening.onerror = () => {
-      reject(new Error("Test database could not be seeded.", { cause: opening.error }));
-    };
-    opening.onupgradeneeded = () => {
-      opening.result.createObjectStore(store);
-    };
-    opening.onsuccess = () => {
-      const database = opening.result;
-      const transaction = database.transaction(store, "readwrite");
-      transaction.objectStore(store).put(value, "browser");
-      transaction.oncomplete = () => {
-        database.close();
-        resolve();
-      };
-    };
-  });
-}
-
 describe("remembered browser identity", () => {
+  const navigation = { name: "/", entryType: "navigation", startTime: 0, duration: 0, toJSON: () => ({}) };
+
+  it.each([
+    { entries: "no navigation entry", navigationEntries: [], reload: false },
+    { entries: "an untyped entry and a first load", navigationEntries: [navigation, { ...navigation, type: "navigate" }], reload: false },
+    { entries: "a browser reload", navigationEntries: [{ ...navigation, type: "reload" }], reload: true },
+  ])("should pass reload admission only for a navigation entry that reports a browser reload: $entries", ({ navigationEntries, reload }) => {
+    expect(isBrowserReload(navigationEntries)).toBe(reload);
+  });
   it("should suggest a stable playful name independently of browser sessions", () => {
     expect(suggestBrowserAlias(identity)).toBe("Nasty rabbit");
     expect(suggestBrowserAlias("ff" + identity.slice(2))).toBe("Mighty squirrel");
@@ -53,7 +41,7 @@ describe("remembered browser identity", () => {
 
   it.each([null, {}, 1, "", "invalid"])("should reject invalid retained identity %s without replacing it", async (saved) => {
     const factory = new IDBFactory();
-    await seed(factory, saved);
+    await seedBrowserIdentity(factory, saved);
     const generate = vi.fn(() => identity);
 
     await expect(readBrowserIdentity(factory, generate)).rejects.toThrow("Browser identification could not be retained.");
@@ -63,14 +51,14 @@ describe("remembered browser identity", () => {
 
   it("should report an incompatible persisted schema rather than leave application opening pending", async () => {
     const factory = new IDBFactory();
-    await seed(factory, identity, 1, "other");
+    await seedBrowserIdentity(factory, identity, 1, "other");
 
     await expect(readBrowserIdentity(factory, createBrowserIdentity)).rejects.toThrow("Browser identification storage is invalid.");
   });
 
   it("should report a storage opening failure", async () => {
     const factory = new IDBFactory();
-    await seed(factory, identity, 2);
+    await seedBrowserIdentity(factory, identity, 2);
 
     await expect(readBrowserIdentity(factory, createBrowserIdentity)).rejects.toThrow("Browser identification storage could not be opened.");
   });
@@ -87,3 +75,24 @@ describe("remembered browser identity", () => {
     expect(await readBrowserIdentity(factory, () => identity)).toBe(identity);
   });
 });
+
+async function seedBrowserIdentity(factory: IDBFactory, value: unknown, version = 1, store = "identity") {
+  await new Promise<void>((resolve, reject) => {
+    const opening = factory.open("photography.editor", version);
+    opening.onerror = () => {
+      reject(new Error("Test database could not be seeded.", { cause: opening.error }));
+    };
+    opening.onupgradeneeded = () => {
+      opening.result.createObjectStore(store);
+    };
+    opening.onsuccess = () => {
+      const database = opening.result;
+      const transaction = database.transaction(store, "readwrite");
+      transaction.objectStore(store).put(value, "browser");
+      transaction.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+    };
+  });
+}

@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createResource, createSignal } from "solid-js";
 import type { AlbumClient } from "../model/Album";
 import type { SpreadContext, SpreadTemplate } from "../model/Workspace";
 import { describeFailure } from "../model/Presentation";
@@ -7,45 +7,25 @@ import { SpreadThumbnail } from "./ChapterOutline";
 export function TemplateSelector(props: {
   context: SpreadContext;
   appliedTemplateId: string;
-  load: AlbumClient["templates"];
+  load: AlbumClient["readTemplates"];
   unavailable: string | undefined;
   onChange: (templateId: string, opener: HTMLButtonElement) => void;
 }) {
-  const [templates, setTemplates] = createSignal<readonly SpreadTemplate[]>([]);
-  const [error, setError] = createSignal<string>();
-  const [loading, setLoading] = createSignal(false);
-  const [retry, setRetry] = createSignal(0);
-  const [category, setCategory] = createSignal<number>();
-  const selectedContext = createMemo(() => props.context);
-  const categories = createMemo(() => [...new Set(templates().map(templateCategory))].sort((a, b) => a - b));
-  const unavailable = createMemo(() => props.unavailable ?? (loading() ? "Loading templates. Please wait." : undefined));
-  createEffect(
-    on([selectedContext, retry], ([context]) => {
-      let active = true;
-      setTemplates([]);
-      setError(undefined);
-      setLoading(true);
-      void props
-        .load(context)
-        .then(
-          (catalog) => {
-            if (active) setTemplates(catalog);
-          },
-          (failure: unknown) => {
-            if (active) setError(describeFailure(failure));
-          },
-        )
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-      onCleanup(() => {
-        active = false;
-      });
-    }),
+  const [catalog, { refetch: rereadTemplates }] = createResource(
+    () => props.context,
+    (context) => props.load(context),
   );
+  const [category, setCategory] = createSignal<number>();
+  const templates = createMemo(() => (catalog.state === "ready" ? catalog() : []));
+  const error = createMemo(() => (catalog.state === "errored" ? describeFailure(catalog.error) : undefined));
+  const loading = createMemo(() => catalog.loading);
+  const categories = createMemo(() =>
+    [...new Set(templates().map(categorizeTemplate))].sort((leftCategory, rightCategory) => leftCategory - rightCategory),
+  );
+  const unavailable = createMemo(() => props.unavailable ?? (loading() ? "Loading templates. Please wait." : undefined));
   createEffect(() => {
     const applied = templates().find((template) => template.id === props.appliedTemplateId);
-    setCategory(applied === undefined ? categories()[0] : templateCategory(applied));
+    setCategory(applied === undefined ? categories()[0] : categorizeTemplate(applied));
   });
   return (
     <section class="template-selector" aria-label="Spread template selector" aria-busy={loading()}>
@@ -54,7 +34,7 @@ export function TemplateSelector(props: {
         {(message) => (
           <p role="alert">
             {message()}{" "}
-            <button type="button" onClick={() => setRetry((value) => value + 1)}>
+            <button type="button" onClick={() => void rereadTemplates()}>
               Retry templates
             </button>
           </p>
@@ -71,7 +51,7 @@ export function TemplateSelector(props: {
         </Index>
       </div>
       <div class="template-strip" role="group" aria-label="Templates">
-        <For each={templates().filter((template) => templateCategory(template) === category())}>
+        <For each={templates().filter((template) => categorizeTemplate(template) === category())}>
           {(template) => (
             <button
               type="button"
@@ -101,6 +81,6 @@ export function TemplateSelector(props: {
   );
 }
 
-export function templateCategory(template: Pick<SpreadTemplate, "slots">): number {
+export function categorizeTemplate(template: Pick<SpreadTemplate, "slots">): number {
   return Math.min(10, template.slots.filter((slot) => slot.kind === "photo").length);
 }

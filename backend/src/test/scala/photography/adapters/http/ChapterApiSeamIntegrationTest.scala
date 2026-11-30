@@ -33,7 +33,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   private val photo    = SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 7L)), box, bleed = Set.empty)
   private val template = SpreadTemplateId(new UUID(0L, 4L))
   private val chapter  =
-    val destination = Destination(name = "Coast", countries = NonEmptyList.one(country))
+    val destination = Destination(ChapterLabel.Vacation("Coast"), countries = NonEmptyList.one(country))
     val opening     =
       Spread.ChapterStart(SpreadId(new UUID(0L, 3L)), template, photoSlots = Vector(photo), text, placements = Vector.empty[SpreadPlacement])
     val photos =
@@ -43,7 +43,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       destination,
       VisitPeriod(LocalDate.of(2024, 2, 29), days = 2),
       description = "Sea air",
-      gear = Vector.empty[CameraSelection],
+      gear = GearSelection.empty,
       sourceFolder = "/photos/coast",
       opening,
       spreads = Vector(photos)
@@ -170,7 +170,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val savedMetadata      = AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, description)
     val server             = buildApi(refs, metadataResult = AlbumRepository.ChaptersResult.Found(Vector(savedMetadata)))
     val encodedDescription = Json.fromString(value = description).noSpaces
-    val expected           = json(
+    val expected           = parseJson(
       s"""{"chapters":[{"id":"${chapter.id.value}","kind":"vacation","name":"Coast","countries":["${country.id.value}"],
          "start":"2024-02-29","end":"2024-03-01","sourceFolder":"/photos/coast","description":$encodedDescription}]}"""
     )
@@ -191,16 +191,16 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       failure <- send(failed, Method.GET, s"$albumPath/chapters")
       invalid <- send(failed, Method.GET, "/api/albums/bad/chapters")
     yield
-      assertEquals(absent, ApiResponse(Status.NotFound, json("""{"code":"album_not_found"}""")))
+      assertEquals(absent, ApiResponse(Status.NotFound, parseJson("""{"code":"album_not_found"}""")))
       assertEquals(invalid, absent)
-      assertEquals(failure, ApiResponse(Status.InternalServerError, json("""{"code":"service_failure"}""")))
+      assertEquals(failure, ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}""")))
 
   test("should decode vacation and Home creation and type-specific updates into minimal manager inputs"):
     val refs             = Refs()
     val server           = buildApi(refs)
     val homeServer       = buildApi(refs)
-    val createdId        = json(s"""{"id":"${chapter.id.value}","scheduling":"queued"}""")
-    val updatedId        = json(s"""{"id":"${chapter.id.value}","scheduling":"not-requested"}""")
+    val createdId        = parseJson(s"""{"id":"${chapter.id.value}","scheduling":"queued"}""")
+    val updatedId        = parseJson(s"""{"id":"${chapter.id.value}","scheduling":"not-requested"}""")
     val expectedVacation = s"Coast|Dates(${chapter.period})|/photos/coast|${country.id.value}"
     val expectedHome     = s"Home|AlbumYear|/photos/Home|${country.id.value}"
     val createPrefix     = s"create:${album.id.value}:"
@@ -226,12 +226,12 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(calls, expectedCalls)
 
   test("should preserve inclusive same-day and cross-year vacation periods"):
-    val periods = Vector(("2024-02-29", "2024-02-29", 1L), ("2023-12-31", "2024-01-02", 3L))
+    val periods = Vector((start = "2024-02-29", end = "2024-02-29", days = 1L), (start = "2023-12-31", end = "2024-01-02", days = 3L))
 
-    periods.traverse_ { case (start, end, days) =>
+    periods.traverse_ { row =>
       val refs     = Refs()
-      val body     = vacation.replace("2024-02-29", start).replace("2024-03-01", end)
-      val period   = VisitPeriod(LocalDate.parse(start), days = days.refineUnsafe)
+      val body     = vacation.replace("2024-02-29", row.start).replace("2024-03-01", row.end)
+      val period   = VisitPeriod(LocalDate.parse(row.start), days = row.days.refineUnsafe)
       val expected = s"create:${album.id.value}:Coast|Dates($period)|/photos/coast|${country.id.value}"
 
       for
@@ -280,8 +280,8 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val missingAlbum   = buildApi(refs, updateResult = UpdateResult.AlbumNotFound)
     val foreignChapter = buildApi(refs, updateResult = UpdateResult.ChapterNotFound)
     val normal         = buildApi(refs)
-    val albumError     = json("""{"code":"album_not_found"}""")
-    val chapterError   = json("""{"code":"chapter_not_found"}""")
+    val albumError     = parseJson("""{"code":"album_not_found"}""")
+    val chapterError   = parseJson("""{"code":"chapter_not_found"}""")
 
     for
       missingUpdate    <- send(missingAlbum, Method.PUT, chapterPath, vacation)
@@ -310,9 +310,10 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(Vector(created.status, updated.status), Vector.fill(2)(Status.BadRequest))
         assert(hasFeedback(created.body) && hasFeedback(updated.body))
     } *> Vector(
-      (CreateResult.AlbumNotFound, UpdateResult.AlbumNotFound, Status.NotFound, "album_not_found"),
-      (CreateResult.Failed, UpdateResult.Failed, Status.InternalServerError, "service_failure")
-    ).traverse_ { case (createResult, updateResult, status, code) =>
+      (createResult = CreateResult.AlbumNotFound, updateResult = UpdateResult.AlbumNotFound, status = Status.NotFound, code = "album_not_found"),
+      (createResult = CreateResult.Failed, updateResult = UpdateResult.Failed, status = Status.InternalServerError, code = "service_failure"),
+      (createResult = CreateResult.Uncertain, updateResult = UpdateResult.Uncertain, status = Status.InternalServerError, code = "mutation_uncertain")
+    ).traverse_ { case (createResult = createResult, updateResult = updateResult, status = status, code = code) =>
       val server   = buildApi(refs, createResult = createResult, updateResult = updateResult)
       val expected = ApiResponse(status, Json.obj("code" -> Json.fromString(code)))
 
@@ -328,14 +329,14 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val refs         = Refs()
     val server       = buildApi(refs, updateResult = UpdateResult.Failed)
     val disappeared  = buildApi(refs, updateResult = UpdateResult.ChapterNotFound)
-    val serviceError = ApiResponse(Status.InternalServerError, json("""{"code":"service_failure"}"""))
+    val serviceError = ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
 
     for
       update  <- send(server, Method.PUT, chapterPath, vacation)
       missing <- send(disappeared, Method.PUT, chapterPath, vacation)
     yield
       assertEquals(update, serviceError)
-      assertEquals(missing, ApiResponse(Status.NotFound, json("""{"code":"chapter_not_found"}""")))
+      assertEquals(missing, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
 
   test("should adapt Refresh with explicit missing and failure outcomes"):
     val scenarios = Vector(
@@ -355,7 +356,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         malformed <- send(server, Method.PUT, "/api/chapters/bad/photo-import")
       yield
         assertEquals(scheduled.status, postStatus)
-        assertEquals(malformed, ApiResponse(Status.NotFound, json("""{"code":"chapter_not_found"}""")))
+        assertEquals(malformed, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
     }
 
   test("should preserve saved scheduling outcomes"):
@@ -383,9 +384,10 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     savedSelections.traverse_ { case SavedSelection(values, json) =>
-      val refs   = Refs()
-      val server =
-        buildApi(refs, gearReadResult = GearReadResult.Found(selection = values).pure[IO], gearReplaceResult = GearReplaceResult.Saved.pure[IO])
+      val refs      = Refs()
+      val savedGear = GearSelection.from(values).fold(reason => fail(s"Invalid gear fixture: $reason"), identity)
+      val server    =
+        buildApi(refs, gearReadResult = GearReadResult.Found(selection = savedGear).pure[IO], gearReplaceResult = GearReplaceResult.Saved.pure[IO])
 
       for
         read       <- sendRaw(server, Method.GET, path = gearPath, body = "")
@@ -436,7 +438,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(otherCalls, expected = Vector.empty[String])
         assertEquals(calls, expected = Vector(GearCall.Replace(album.id, chapter.id, selection = selection)))
   }
-  GearCatalog.Failure.values.foreach { reason =>
+  GearSelection.Failure.values.foreach { reason =>
     test(s"should translate chapter gear rejection $reason"):
       val refs         = Refs()
       val server       = buildApi(refs, gearReplaceResult = GearReplaceResult.Rejected(reason).pure[IO])
@@ -460,6 +462,38 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["$id"]}]}""",
         message = "DecodingFailure at .cameras[0].lensIds[0]: Gear IDs must be canonical UUIDs"
       )
+    val missingLensIds = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${fixed.value}"}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds: Missing required field"
+    )
+    val nullLensIds = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":null}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds: Got value 'null' with wrong type, expecting array"
+    )
+    val stringLensIds = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":"bad"}]}""",
+      message = """DecodingFailure at .cameras[0].lensIds: Got value '"bad"' with wrong type, expecting array"""
+    )
+    val numericCameraId = InvalidSelection(
+      body = """{"cameras":[{"cameraId":1,"lensIds":[]}]}""",
+      message = "DecodingFailure at .cameras[0].cameraId: Got value '1' with wrong type, expecting string"
+    )
+    val shortenedCameraId = InvalidSelection(
+      body = """{"cameras":[{"cameraId":"1-1-1-1-1","lensIds":[]}]}""",
+      message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
+    )
+    val uppercaseCameraId = InvalidSelection(
+      body = """{"cameras":[{"cameraId":"00000000-0000-0000-0000-00000000000A","lensIds":[]}]}""",
+      message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
+    )
+    val nullLensId = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":[null]}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds[0]: Got value 'null' with wrong type, expecting string"
+    )
+    val malformedLensId = InvalidSelection(
+      body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["bad"]}]}""",
+      message = "DecodingFailure at .cameras[0].lensIds[0]: Gear IDs must be canonical UUIDs"
+    )
     val malformed = invalidLenses ++ Vector(
       InvalidSelection(body = "{", message = "Supply a valid JSON gear selection"),
       InvalidSelection(body = "[]", message = "DecodingFailure at .cameras: Missing required field"),
@@ -468,41 +502,18 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       InvalidSelection(body = """{"cameras":null}""", message = "DecodingFailure at .cameras: Got value 'null' with wrong type, expecting array"),
       InvalidSelection(body = """{"cameras":{}}""", message = "DecodingFailure at .cameras: Got value '{}' with wrong type, expecting array"),
       InvalidSelection(body = """{"cameras":[null]}""", message = "DecodingFailure at .cameras[0].cameraId: Missing required field"),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${fixed.value}"}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds: Missing required field"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":null}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds: Got value 'null' with wrong type, expecting array"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${fixed.value}","lensIds":"bad"}]}""",
-        message = """DecodingFailure at .cameras[0].lensIds: Got value '"bad"' with wrong type, expecting array"""
-      ),
-      InvalidSelection(
-        body = """{"cameras":[{"cameraId":1,"lensIds":[]}]}""",
-        message = "DecodingFailure at .cameras[0].cameraId: Got value '1' with wrong type, expecting string"
-      ),
-      InvalidSelection(
-        body = """{"cameras":[{"cameraId":"1-1-1-1-1","lensIds":[]}]}""",
-        message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
-      ),
-      InvalidSelection(
-        body = """{"cameras":[{"cameraId":"00000000-0000-0000-0000-00000000000A","lensIds":[]}]}""",
-        message = "DecodingFailure at .cameras[0].cameraId: Gear IDs must be canonical UUIDs"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":[null]}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds[0]: Got value 'null' with wrong type, expecting string"
-      ),
-      InvalidSelection(
-        body = s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["bad"]}]}""",
-        message = "DecodingFailure at .cameras[0].lensIds[0]: Gear IDs must be canonical UUIDs"
-      )
+      missingLensIds,
+      nullLensIds,
+      stringLensIds,
+      numericCameraId,
+      shortenedCameraId,
+      uppercaseCameraId,
+      nullLensId,
+      malformedLensId
     )
     val refs          = Refs()
-    val server        = buildApi(refs, gearReplaceResult = GearReplaceResult.Saved.pure[IO])
+    val rejection     = GearSelection.Failure.DuplicateCamera
+    val server        = buildApi(refs, gearReplaceResult = GearReplaceResult.Rejected(rejection).pure[IO])
     val duplicate     = Vector.fill(n = 2)(CameraSelection(body, CameraUse.Interchangeable(lenses = NonEmptyVector.of(lens, lens))))
     val duplicateJson =
       s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["${lens.value}","${lens.value}"]},""" +
@@ -524,7 +535,8 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     yield
       assertEquals(otherCalls, expected = Vector.empty[String])
       assertEquals(before, expected = Vector.empty[GearCall])
-      assertEquals(forwarded, (Status.NoContent, "", None, "no-store".some))
+      val rejectionBody = Json.obj("message" -> Json.fromString(value = explain(rejection))).noSpaces
+      assertEquals(forwarded, (Status.BadRequest, rejectionBody, MediaType.application.json.some, "no-store".some))
       assertEquals(after, expected = Vector(GearCall.Replace(album.id, chapter.id, selection = duplicate)))
 
   test("should forward independent album and chapter scopes and reject malformed route identities"):
@@ -535,9 +547,9 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val malformedIds = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A")
 
     val checkOtherScope = Vector(Method.GET, Method.PUT).traverse_ { method =>
-      sendRaw(server, method, path = otherPath, body = selectedJson).map(response =>
+      sendRaw(server, method, path = otherPath, body = selectedJson).map { response =>
         assertEquals(response, encodeErrorResponse(Status.NotFound, code = "chapter_not_found"))
-      )
+      }
     }
     val checkMalformedScopes = malformedIds.traverse_ { id =>
       Vector(Method.GET, Method.PUT).traverse_ { method =>
@@ -564,19 +576,19 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(calls, expectedCalls)
 
   test("should bind description writes to their chapter opening and retain public metadata and gear routes"):
-    val api         = buildApi(Refs())
-    val description = api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(s"$chapterPath/description"))).map(_.access)
+    val api              = buildApi(Refs())
+    val maybeDescription = api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(s"$chapterPath/description"))).map(_.access)
 
-    assertEquals(description, Routes.Access.Editor(EditingAccess.Protection.OwnChapterOpening(album.id, chapter.id)).some)
+    assertEquals(maybeDescription, Routes.Access.Editor(EditingAccess.Protection.OwnChapterOpening(album.id, chapter.id)).some)
     Vector(chapterPath, gearPath).foreach: path =>
       assertEquals(api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access), Routes.Access.Public.some)
 
   private enum GearCall:
     case Read(album: AlbumId, chapter: ChapterId)
-    case Replace(album: AlbumId, chapter: ChapterId, selection: GearSelection)
+    case Replace(album: AlbumId, chapter: ChapterId, selection: Vector[CameraSelection])
 
   final private case class InvalidSelection(body: String, message: String)
-  final private case class SavedSelection(selection: GearSelection, body: String)
+  final private case class SavedSelection(selection: Vector[CameraSelection], body: String)
   final private case class ReadScenario(result: GearReadResult, status: Status, code: String)
   final private case class ReplacementScenario(result: GearReplaceResult, status: Status, code: String)
   final private case class DescriptionCall(album: AlbumId, chapter: ChapterId, text: String)
@@ -592,20 +604,16 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class ApiResponse(status: Status, body: Json)
   final private case class Api(definition: Routes[IO], app: HttpApp[IO])
 
-  // scalafix:off DisableSyntax.defaultArgs
+  private def buildSavedChapterMetadata =
+    val metadata = AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, chapter.description)
+    AlbumRepository.ChaptersResult.Found(Vector(metadata))
+
   private def buildApi(
       refs: Refs,
       createResult: CreateResult = CreateResult.Created(chapter.id, Scheduling.Queued),
       updateResult: UpdateResult = UpdateResult.Updated(Scheduling.NotRequested),
       refreshResult: ChapterMetadataManager.RefreshResult = ChapterMetadataManager.RefreshResult.Failed,
-      metadataResult: AlbumRepository.ChaptersResult =
-        AlbumRepository.ChaptersResult.Found(Vector(AlbumRepository.ChapterMetadata(
-          chapter.id,
-          chapter.destination,
-          chapter.period,
-          chapter.sourceFolder,
-          chapter.description
-        ))),
+      metadataResult: AlbumRepository.ChaptersResult = buildSavedChapterMetadata,
       gearReadResult: IO[GearReadResult] = new AssertionError("Unexpected gear read").raiseError[IO, GearReadResult],
       gearReplaceResult: IO[GearReplaceResult] = new AssertionError("Unexpected gear replacement").raiseError[IO, GearReplaceResult],
       descriptionResult: IO[ChapterMetadataManager.SaveDescriptionResult] =
@@ -616,39 +624,38 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         refs.descriptions.update(_ :+ DescriptionCall(album, chapter, text = text)) >> descriptionResult
       override def refresh(chapter: ChapterId): IO[ChapterMetadataManager.RefreshResult] =
         refs.calls.update(_ :+ s"refresh:${chapter.value}").as(refreshResult)
-      override def create(id: AlbumId, name: DestinationName, countries: NonEmptyList[CountryId], period: Period, folder: PhotoSource) =
-        refs.calls.update(_ :+ s"create:${id.value}:$name|$period|$folder|${countries.toList.map(_.value).mkString(",")}").as(createResult)
+      override def create(id: AlbumId, label: ChapterLabel, countries: NonEmptyList[CountryId], period: Period, folder: PhotoSource) =
+        refs.calls.update(
+          _ :+ s"create:${id.value}:${label.displayName}|$period|$folder|${countries.toList.map(_.value).mkString(",")}"
+        ).as(createResult)
       override def update(
           id: AlbumId,
           target: ChapterId,
-          name: DestinationName,
+          label: ChapterLabel,
           countries: NonEmptyList[CountryId],
           period: Period,
           folder: PhotoSource
       ) =
-        val call = s"update:${id.value}:${target.value}:$name|$period|$folder|${countries.toList.map(_.value).mkString(",")}"
+        val call = s"update:${id.value}:${target.value}:${label.displayName}|$period|$folder|${countries.toList.map(_.value).mkString(",")}"
         refs.calls.update(_ :+ call).as(updateResult)
     val metadata = new AlbumRepository.ChapterRead[IO]:
-      override def chapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
+      override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
         refs.calls.update(_ :+ s"chapters:${id.value}").as(metadataResult)
     val gear = new ChapterManager[IO]:
       override def readGear(album: AlbumId, chapter: ChapterId): IO[GearReadResult] =
         refs.gearCalls.update(_ :+ GearCall.Read(album, chapter)) >> gearReadResult
-      override def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): IO[GearReplaceResult] =
+      override def replaceGear(album: AlbumId, chapter: ChapterId, selection: Vector[CameraSelection]): IO[GearReplaceResult] =
         refs.gearCalls.update(_ :+ GearCall.Replace(album, chapter, selection = selection)) >> gearReplaceResult
     val definitions = ChapterApi.make(chapters, metadata, gear)
     val access      = new EditingAccess[IO]:
       override def run[A](editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])(write: IO[A]) =
         refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
-    Api(definitions, Routes.make(access)(definitions).orNotFound)
-  // scalafix:on DisableSyntax.defaultArgs
+    Api(definitions, OpenApiContract.buildCheckedRoutes(definitions, access).orNotFound)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def send(server: Api, method: Method, path: String, body: String = "") =
     sendRaw(server, method, path = path, body = body).map { case (status, content, _, _) =>
-      ApiResponse(status, json(content))
+      ApiResponse(status, parseJson(content))
     }
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def sendRaw(server: Api, method: Method, path: String, body: String) =
     val request = Request[IO](method, Uri.unsafeFromString(s = path)).withEntity(b = body).putHeaders(
@@ -672,14 +679,14 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   private def encodeErrorResponse(status: Status, code: String) =
     (status, Json.obj("code" -> Json.fromString(value = code)).noSpaces, MediaType.application.json.some, "no-store".some)
 
-  private def explain(reason: GearCatalog.Failure) = reason match
-    case GearCatalog.Failure.DuplicateCamera    => "Select each camera only once"
-    case GearCatalog.Failure.UnknownCamera      => "Select a camera from the current catalog"
-    case GearCatalog.Failure.CameraKindMismatch => "Select lenses only for interchangeable cameras"
-    case GearCatalog.Failure.DuplicateLens      => "Select each lens only once per camera"
-    case GearCatalog.Failure.UnknownLens        => "Select a lens from the current catalog"
-    case GearCatalog.Failure.IncompatibleLens   => "Select lenses with a compatible mount and coverage"
+  private def explain(reason: GearSelection.Failure) = reason match
+    case GearSelection.Failure.DuplicateCamera    => "Select each camera only once"
+    case GearSelection.Failure.UnknownCamera      => "Select a camera from the current catalog"
+    case GearSelection.Failure.CameraKindMismatch => "Select lenses only for interchangeable cameras"
+    case GearSelection.Failure.DuplicateLens      => "Select each lens only once per camera"
+    case GearSelection.Failure.UnknownLens        => "Select a lens from the current catalog"
+    case GearSelection.Failure.IncompatibleLens   => "Select lenses with a compatible mount and coverage"
 
-  private def json(value: String)     = parse(value).fold(error => fail(error.message), identity)
-  private def hasFeedback(body: Json) =
+  private def parseJson(value: String) = parse(value).fold(error => fail(error.message), identity)
+  private def hasFeedback(body: Json)  =
     body.asObject.exists(_.keys.toSet === Set("message")) && body.hcursor.get[String]("message").toOption.exists(_.nonEmpty)

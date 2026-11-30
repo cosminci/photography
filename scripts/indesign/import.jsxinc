@@ -48,7 +48,7 @@ var PhotographyImport = (function () {
                     seen["$"+country.code] = country.flag;
                 }
             }
-            countries.sort(function (a,b) { return a.code < b.code ? -1 : (a.code > b.code ? 1 : 0); });
+            countries.sort(function (a,b) { return a.code < b.code ? -1 : Number(a.code > b.code); });
             paths = []; names = [];
             for (i = 0; i < countries.length; i++) {
                 var path = countries[i].flag, slash = path.lastIndexOf("/");
@@ -130,7 +130,6 @@ var PhotographyImport = (function () {
         rect.place(file);
         var image = rect.images.item(0);
         var crop = PhotographyBook.crop(photo,{width:frame.widthPt,height:frame.heightPt},placement.transform);
-        if (!crop) fail("Invalid saved crop for photo " + photo.id);
         if (placement.transform.mirrored) image.flip = Flip.HORIZONTAL;
         image.geometricBounds = [frame.yPt+y+crop.top,frame.xPt+x+crop.left,frame.yPt+y+crop.top+crop.height,frame.xPt+x+crop.left+crop.width];
     }

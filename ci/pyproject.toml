@@ -1,0 +1,48 @@
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+  "A",
+  "B",
+  "BLE",
+  "C4",
+  "E",
+  "ERA",
+  "F",
+  "I",
+  "N",
+  "PERF",
+  "PIE",
+  "PL",
+  "PTH",
+  "RET",
+  "RUF",
+  "S",
+  "SIM",
+  "TRY",
+  "UP",
+  "W",
+]
+ignore = ["S603", "S607", "TRY003"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/scripts/local.py" = ["S104", "S310"]
+"**/scripts/test_local.py" = ["S104"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
+
+[tool.coverage.run]
+branch = true
+source = ["scripts"]
+omit = ["scripts/test_*.py"]
+
+[tool.coverage.report]
+fail_under = 100
+exclude_also = ['if __name__ == "__main__":']
+show_missing = true
+skip_covered = true

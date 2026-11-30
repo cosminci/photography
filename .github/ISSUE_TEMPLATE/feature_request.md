@@ -7,8 +7,8 @@ labels: enhancement
 
 ## Problem
 
-What's missing or awkward today?
+What is missing or not easy to use?
 
 ## Proposed solution
 
-## Alternatives considered
+## Alternatives that you examined

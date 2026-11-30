@@ -21,7 +21,7 @@ export function GearCatalogDialog(props: {
   let status!: HTMLDivElement;
   let active = true;
   let maybeReceipt: Camera | Lens | undefined;
-  const save: ContentSave<CatalogCommand, Camera | Lens | undefined> = createContentSave({
+  const catalogSave: ContentSave<CatalogCommand, Camera | Lens | undefined> = createContentSave({
     save: async (command) => {
       if (command.operation === "delete") {
         if (command.kind === "camera") await props.client.deleteCamera(command.id);
@@ -34,21 +34,21 @@ export function GearCatalogDialog(props: {
       return undefined;
     },
     read: async (command) => {
-      const current = await props.client.gearCatalog(controller.signal);
+      const current = await props.client.readGearCatalog(controller.signal);
       if (!active) throw new Error("Catalog editor is closed");
       setCatalog(current);
       props.onChanged(current);
       const id = command.operation === "delete" ? command.id : (maybeReceipt?.id ?? command.maybeId);
-      const entries: readonly (Camera | Lens)[] = command.kind === "camera" ? current.cameras : current.lenses;
-      const entry =
+      const gearEntries: readonly (Camera | Lens)[] = command.kind === "camera" ? current.cameras : current.lenses;
+      const savedGear =
         id === undefined && command.operation === "save"
-          ? entries.find((item) => item.code === command.details.code)
-          : entries.find((item) => item.id === id);
-      if (entry === undefined && command.operation === "save" && save.recovery() === "acknowledged")
+          ? gearEntries.find((gear) => gear.code === command.details.code)
+          : gearEntries.find((gear) => gear.id === id);
+      if (savedGear === undefined && command.operation === "save" && catalogSave.recovery() === "acknowledged")
         throw new AlbumRequestError(404, "The saved catalog entry could not be found. Read saved gear again.");
-      return entry;
+      return savedGear;
     },
-    equal: matchesCatalogCommand,
+    matchesSaved: matchesCatalogCommand,
     onSaved: () => {
       setEdit(undefined);
       setDeleting(false);
@@ -58,10 +58,10 @@ export function GearCatalogDialog(props: {
       });
     },
   });
-  const reason = createMemo(() => (loading() ? "Loading saved gear." : save.unavailable()));
+  const reason = createMemo(() => (loading() ? "Loading saved gear." : catalogSave.unavailable()));
   createEffect(() => {
-    const failure = error() ?? save.error();
-    if (failure !== undefined && !loading() && !save.pending()) status.focus();
+    const failure = error() ?? catalogSave.error();
+    if (failure !== undefined && !loading() && !catalogSave.pending()) status.focus();
   });
   onMount(() => {
     dialog.showModal();
@@ -77,7 +77,7 @@ export function GearCatalogDialog(props: {
     setLoading(true);
     setError(undefined);
     try {
-      const current = await props.client.gearCatalog(controller.signal);
+      const current = await props.client.readGearCatalog(controller.signal);
       if (active) {
         setCatalog(current);
         props.onChanged(current);
@@ -91,7 +91,7 @@ export function GearCatalogDialog(props: {
   function choose(value: CatalogEdit) {
     setDeleting(false);
     setError(undefined);
-    save.cancel();
+    catalogSave.cancel();
     setEdit(value);
     queueMicrotask(() => {
       dialog.querySelector<HTMLInputElement>("input")?.focus();
@@ -101,7 +101,7 @@ export function GearCatalogDialog(props: {
     if (reason() !== undefined) return;
     if (edit() === undefined) props.onClose();
     else {
-      save.cancel();
+      catalogSave.cancel();
       setEdit(undefined);
       setDeleting(false);
       setError(undefined);
@@ -118,8 +118,8 @@ export function GearCatalogDialog(props: {
       setError(command);
       return;
     }
-    save.begin(command);
-    void save.commit();
+    catalogSave.begin(command);
+    void catalogSave.commit();
   }
   return (
     <dialog
@@ -376,15 +376,15 @@ export function GearCatalogDialog(props: {
             </p>
           )}
         </Show>
-        <Show when={error() ?? save.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
-        <Show when={save.recovery() !== undefined || (catalog() === undefined && !loading())}>
+        <Show when={error() ?? catalogSave.error()}>{(message) => <p role="alert">{message()}</p>}</Show>
+        <Show when={catalogSave.recovery() !== undefined || (catalog() === undefined && !loading())}>
           <button
             type="button"
-            disabled={loading() || save.pending()}
+            disabled={loading() || catalogSave.pending()}
             aria-describedby="gear-feedback"
             onClick={() => {
-              if (save.recovery() === undefined) void load();
-              else void save.reconcile();
+              if (catalogSave.recovery() === undefined) void load();
+              else void catalogSave.reconcile();
             }}
           >
             Reload saved gear

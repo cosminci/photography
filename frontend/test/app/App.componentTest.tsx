@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { render, screen, waitFor } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import type { ComponentProps } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/app/App";
+import { dispatchNativeLinkClick } from "../NativeLink";
 import { AlbumDashboard } from "../../src/features/albums/dashboard/AlbumDashboard";
 import { AlbumOpen } from "../../src/features/albums/open/AlbumOpen";
 import type { AlbumPhotoEvents } from "../../src/features/albums/model/Photo";
@@ -41,19 +43,26 @@ describe("App", () => {
     vi.clearAllMocks();
   });
 
-  it("should retain the catalog until the opened album is ready, then focus the workspace", async () => {
+  it("should retain the catalog while the opened album loads", async () => {
+    const user = userEvent.setup();
     const select = vi.fn().mockResolvedValue(true);
     render(() => <App client={client} events={events} session={{ ...editingSession, select }} />);
 
-    fireEvent.click(screen.getByRole("link", { name: "Open album" }));
+    await user.click(screen.getByRole("link", { name: "Open album" }));
 
     expect(window.location.pathname).toBe("/albums/album");
     expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("heading", { name: "Album dashboard" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Opened album", hidden: true })).not.toBeVisible();
     expect(select).toHaveBeenCalledWith(null);
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Finish opening", hidden: true }));
+  it("should replace the catalog and focus the workspace once the opened album is ready", async () => {
+    const user = userEvent.setup();
+    render(() => <App client={client} events={events} session={{ ...editingSession, select: vi.fn().mockResolvedValue(true) }} />);
+    await user.click(screen.getByRole("link", { name: "Open album" }));
+
+    await user.click(screen.getByRole("button", { name: "Finish opening", hidden: true }));
 
     expect(screen.queryByRole("heading", { name: "Album dashboard" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Opened album" })).toBeVisible();
@@ -63,6 +72,7 @@ describe("App", () => {
 
   it("should forward the addressed album, collaborators and history limit without exercising editing", () => {
     window.history.replaceState(null, "", "/albums/album/");
+
     render(() => <App client={client} events={events} session={editingSession} historyLimit={1} />);
 
     expect(screen.getByRole("heading", { name: "Opened album" })).toBeVisible();
@@ -74,8 +84,15 @@ describe("App", () => {
       id: "album",
       historyLimit: 1,
     });
-    expect(typeof vi.mocked(AlbumOpen).mock.lastCall?.[0].onReady).toBe("function");
-    fireEvent.click(screen.getByRole("button", { name: "Finish opening" }));
+  });
+
+  it("should mark a directly addressed album idle once it finishes opening", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/albums/album/");
+    render(() => <App client={client} events={events} session={editingSession} />);
+
+    await user.click(screen.getByRole("button", { name: "Finish opening" }));
+
     expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "false");
   });
 
@@ -95,6 +112,17 @@ describe("App", () => {
     expect(vi.mocked(AlbumDashboard).mock.lastCall?.[0]).toEqual({ client });
   });
 
+  it("should ignore clicks that do not originate from a link", () => {
+    render(() => <App client={client} events={events} session={editingSession} />);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+
+    document.dispatchEvent(click);
+
+    expect(click.defaultPrevented).toBe(false);
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "false");
+  });
+
   it.each([
     { name: "Open album", event: { ctrlKey: true } },
     { name: "Open album", event: { metaKey: true } },
@@ -107,11 +135,10 @@ describe("App", () => {
     { name: "Settings", event: {} },
   ])("should leave native navigation alone for $name with $event", ({ name, event }) => {
     render(() => <App client={client} events={events} session={editingSession} />);
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...event });
 
-    screen.getByRole("link", { name }).dispatchEvent(click);
+    const wasPrevented = dispatchNativeLinkClick(screen.getByRole("link", { name }), event);
 
-    expect(click.defaultPrevented).toBe(false);
+    expect(wasPrevented).toBe(false);
     expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "false");
   });
 });

@@ -7,6 +7,21 @@
   },
   "servers": [{ "url": "/" }],
   "paths": {
+    "/health": {
+      "get": {
+        "operationId": "readReadiness",
+        "summary": "Check HTTP readiness",
+        "responses": {
+          "200": {
+            "description": "The HTTP service is ready.",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["status"], "additionalProperties": false,
+              "properties": { "status": { "const": "ok" } }
+            } } }
+          }
+        }
+      }
+    },
     "/api/albums/{id}/indesign-export": {
       "get": {
         "operationId": "exportSavedBook",
@@ -146,6 +161,25 @@
               "X-Accel-Buffering": { "schema": { "const": "no" } }
             },
             "content": { "text/event-stream": { "schema": { "type": "string" },
+              "x-event-schemas": {
+                "bound": {
+                  "type": "object", "required": ["sessionId", "tabId", "generation"], "additionalProperties": false,
+                  "properties": {
+                    "sessionId": { "type": "string", "format": "uuid" },
+                    "tabId": { "type": "string", "format": "uuid" },
+                    "generation": { "type": "string", "format": "uuid" }
+                  }
+                },
+                "tab_blocked": {
+                  "type": "object", "required": ["ownerId", "alias"], "additionalProperties": false,
+                  "properties": { "ownerId": { "type": "string", "format": "uuid" }, "alias": { "type": "string" } }
+                },
+                "session_lost": {
+                  "type": "object", "required": ["code"], "additionalProperties": false,
+                  "properties": { "code": { "enum": ["stale_session", "obsolete_connection", "stale_transition", "stale_grant"] } }
+                },
+                "ownership_changed": { "type": "object", "additionalProperties": false }
+              },
               "example": "event: bound\ndata: {\"sessionId\":\"00000000-0000-0000-0000-000000000001\",\"tabId\":\"00000000-0000-0000-0000-000000000002\",\"generation\":\"00000000-0000-0000-0000-000000000003\"}\n\n: heartbeat\n\n"
             } }
           },
@@ -559,7 +593,9 @@
         "parameters": [{ "name": "photoId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {
           "200": { "description": "Saved photograph", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Photo" } } } },
-          "404": { "description": "Missing or noncanonical photo identity; code photo_not_found" },
+          "404": { "description": "Missing or noncanonical photo identity", "content": { "application/json": { "schema": {
+            "type": "object", "required": ["code"], "additionalProperties": false, "properties": { "code": { "const": "photo_not_found" } }
+          } } } },
           "500": { "$ref": "#/components/responses/ServiceFailure" }
         }
       }
@@ -579,10 +615,17 @@
         } } } },
         "responses": {
           "200": { "description": "Acknowledged saved spread", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpreadPlacements" } } } },
-          "400": { "$ref": "#/components/responses/ValidationFailure" },
-          "404": { "description": "Missing album or spread; code album_not_found or spread_not_found" },
-          "409": { "description": "No eligible slots (bleed_unavailable), or current editing ownership rejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "400": { "$ref": "#/components/responses/TargetEditInvalid" },
+          "404": { "$ref": "#/components/responses/SpreadTargetNotFound" },
+          "409": { "description": "No eligible slots or current editing ownership rejected", "content": { "application/json": { "schema": {
+            "oneOf": [
+              { "$ref": "#/components/responses/TargetEditRejected/content/application~1json/schema" },
+              { "type": "object", "required": ["code", "message"], "additionalProperties": false, "properties": {
+                "code": { "const": "bleed_unavailable" }, "message": { "type": "string" }
+              } }
+            ]
+          } } } },
+          "500": { "$ref": "#/components/responses/SpreadMutationFailure" }
         }
       }
     },
@@ -601,10 +644,12 @@
         } } } },
         "responses": {
           "200": { "description": "Acknowledged saved cover", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CoverPlacements" } } } },
-          "400": { "$ref": "#/components/responses/ValidationFailure" },
-          "404": { "description": "Missing cover; code cover_not_found" },
-          "409": { "$ref": "#/components/responses/EditorSessionConflict" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "400": { "$ref": "#/components/responses/TargetEditInvalid" },
+          "404": { "description": "Missing cover", "content": { "application/json": { "schema": {
+            "type": "object", "required": ["code"], "additionalProperties": false, "properties": { "code": { "const": "cover_not_found" } }
+          } } } },
+          "409": { "$ref": "#/components/responses/TargetEditRejected" },
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -623,7 +668,7 @@
         "responses": {
           "200": { "description": "Saved spread", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpreadPlacements" } } } },
           "400": { "$ref": "#/components/responses/TargetEditInvalid" }, "404": { "$ref": "#/components/responses/PlacementNotFound" },
-          "409": { "$ref": "#/components/responses/TargetEditRejected" }, "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "409": { "$ref": "#/components/responses/TargetEditRejected" }, "500": { "$ref": "#/components/responses/SpreadMutationFailure" }
         }
       },
       "delete": {
@@ -632,7 +677,7 @@
           "200": { "description": "Saved spread; removed photo is available again", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpreadPlacements" } } } },
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/PlacementNotFound" }, "409": { "$ref": "#/components/responses/TargetEditRejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/SpreadMutationFailure" }
         }
       }
     },
@@ -653,7 +698,7 @@
         "responses": {
           "200": { "description": "Saved cover", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CoverPlacements" } } } },
           "400": { "$ref": "#/components/responses/TargetEditInvalid" }, "404": { "$ref": "#/components/responses/PlacementNotFound" },
-          "409": { "$ref": "#/components/responses/TargetEditRejected" }, "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "409": { "$ref": "#/components/responses/TargetEditRejected" }, "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       },
       "delete": {
@@ -662,7 +707,7 @@
           "200": { "description": "Saved cover; removed photo is available again", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CoverPlacements" } } } },
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/PlacementNotFound" }, "409": { "$ref": "#/components/responses/TargetEditRejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -684,7 +729,7 @@
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/PlacementNotFound" },
           "409": { "$ref": "#/components/responses/TargetEditRejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/SpreadMutationFailure" }
         }
       }
     },
@@ -720,7 +765,7 @@
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/PlacementNotFound" },
           "409": { "$ref": "#/components/responses/TargetEditRejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -816,7 +861,7 @@
           "200": { "$ref": "#/components/responses/AlbumSummary" },
           "400": { "$ref": "#/components/responses/ValidationFailure" },
           "404": { "$ref": "#/components/responses/AlbumNotFound" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -980,7 +1025,7 @@
           "201": { "$ref": "#/components/responses/ChapterIdentity" },
           "400": { "$ref": "#/components/responses/ValidationFailure" },
           "404": { "$ref": "#/components/responses/AlbumNotFound" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -1031,7 +1076,7 @@
               }
             }
           },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -1071,7 +1116,7 @@
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/AddSpreadTargetNotFound" },
           "409": { "description": "Rejected before mutation; reconcile current session/tab authority", "content": { "application/json": { "schema": { "type": "object", "required": ["code"], "additionalProperties": false, "properties": { "code": { "enum": ["stale_session", "obsolete_connection"] } } } } } },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -1087,7 +1132,7 @@
           { "$ref": "#/components/parameters/EditorSession" }, { "$ref": "#/components/parameters/EditorTab" },
           { "$ref": "#/components/parameters/EditorGeneration" }
         ],
-        "description": "Requires a live bound connection, not a target grant; target locks do not block reordering or lose their authority when spreads move. Retains the opening first and every existing spread exactly once, preserving identities, content and placements. expectedSpreadIds is the order the browser observed. A concurrent change returns 409 without writing. Admission, comparison and replacement share backend mutation coordination; a live-admitted write may finish across expiry before waiting acquisitions proceed. Replacement commits in a database transaction. Waiting for coordination remains cancellable. Failed pre-write acquisition returns service_failure. Uncertain acknowledgement returns write_uncertain; reread before retrying. Every matched response is no-store.",
+        "description": "Requires a live bound connection, not a target grant; target locks do not block reordering or lose their authority when spreads move. Retains the opening first and every existing spread exactly once, preserving identities, content and placements. expectedSpreadIds is the order the browser observed. A concurrent change returns 409 without writing. Admission, comparison and replacement share backend mutation coordination; a live-admitted write may finish across expiry before waiting acquisitions proceed. Replacement commits in a database transaction. Waiting for coordination remains cancellable. Every matched response is no-store.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1108,7 +1153,7 @@
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/ChapterNotFound" },
           "409": { "description": "Composition changed since the supplied expected order, or session/tab authority is stale; reconcile without replaying", "content": { "application/json": { "schema": { "type": "object", "required": ["code"], "additionalProperties": false, "properties": { "code": { "enum": ["composition_changed", "stale_session", "obsolete_connection"] } } } } } },
-          "500": { "description": "Pre-write acquisition failed, or write acknowledgement is uncertain; uncertain writes require rereading before retrying", "content": { "application/json": { "schema": { "type": "object", "required": ["code"], "properties": { "code": { "enum": ["service_failure", "write_uncertain"] } } } } } }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -1165,7 +1210,7 @@
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/SpreadTargetNotFound" },
           "409": { "$ref": "#/components/responses/SpreadMutationRejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -1181,7 +1226,7 @@
         "responses": {
           "200": { "description": "Current spread resource", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpreadPlacements" } } } },
           "404": { "$ref": "#/components/responses/PlacementNotFound" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/SpreadResponseFailure" }
         }
       },
       "delete": {
@@ -1198,7 +1243,7 @@
           "400": { "$ref": "#/components/responses/TargetEditInvalid" },
           "404": { "$ref": "#/components/responses/SpreadTargetNotFound" },
           "409": { "$ref": "#/components/responses/SpreadMutationRejected" },
-          "500": { "$ref": "#/components/responses/ServiceFailure" }
+          "500": { "$ref": "#/components/responses/ContentMutationFailure" }
         }
       }
     },
@@ -1268,6 +1313,13 @@
             "content": {
               "text/event-stream": {
                 "schema": { "type": "string" },
+                "x-event-schemas": {
+                  "subscribed": { "type": "object", "additionalProperties": false },
+                  "inventory-changed": {
+                    "type": "object", "required": ["chapterId"], "additionalProperties": false,
+                    "properties": { "chapterId": { "type": "string", "format": "uuid" } }
+                  }
+                },
                 "example": "event: subscribed\ndata: {}\n\nevent: inventory-changed\ndata: {\"chapterId\":\"6518a51c-bc7a-4015-b899-245c73a2103e\"}\n\n: heartbeat\n\n"
               }
             }
@@ -1868,6 +1920,26 @@
             }
           }
         }
+      },
+      "SpreadResponseFailure": {
+        "description": "Service failure or saved geometry that cannot be represented",
+        "content": { "application/json": { "schema": {
+          "oneOf": [
+            { "$ref": "#/components/responses/ServiceFailure/content/application~1json/schema" },
+            { "type": "object", "required": ["code", "message"], "additionalProperties": false, "properties": {
+              "code": { "const": "invalid_spread_geometry" }, "message": { "type": "string" }
+            } }
+          ]
+        } } }
+      },
+      "SpreadMutationFailure": {
+        "description": "Service failure, uncertain write, or saved geometry that cannot be represented. Read the saved spread before retrying an uncertain write.",
+        "content": { "application/json": { "schema": {
+          "anyOf": [
+            { "$ref": "#/components/responses/ContentMutationFailure/content/application~1json/schema" },
+            { "$ref": "#/components/responses/SpreadResponseFailure/content/application~1json/schema" }
+          ]
+        } } }
       },
       "ServiceFailure": {
         "description": "Infrastructure failure or incomplete persisted composition",

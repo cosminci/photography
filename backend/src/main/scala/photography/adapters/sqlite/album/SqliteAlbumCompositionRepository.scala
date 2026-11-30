@@ -29,14 +29,14 @@ object SqliteAlbumCompositionRepository:
 
   final private class LiveSqliteAlbumCompositionRepository[F[_]: MonadThrow: Logger](resolve: FunctionK[ConnectionIO, F])
       extends AlbumCompositionRepository[F] with AlbumCompositionRepository.MembershipRead[F]:
-    override def composition(album: AlbumId): F[CompositionResult] =
+    override def readComposition(album: AlbumId): F[CompositionResult] =
       val read = hasSavedAlbum(album).flatMap:
         case false => (CompositionResult.AlbumNotFound: CompositionResult).pure[ConnectionIO]
         case true  => loadMembership(album).map[CompositionResult](CompositionResult.Found(_))
       resolve(read).handleErrorWith: error =>
         Logger[F].error(error)("SQLite composition read failed").as(CompositionResult.Failed(Failure.Unavailable))
 
-    override def opening(album: AlbumId, maybeChapter: Option[ChapterId]): F[OpeningResult] =
+    override def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): F[OpeningResult] =
       val read = hasSavedAlbum(album).flatMap:
         case false => OpeningResult.AlbumNotFound.pure[ConnectionIO]
         case true  => maybeChapter match
@@ -51,22 +51,24 @@ object SqliteAlbumCompositionRepository:
 
     private def loadMembership(album: AlbumId) =
       for
-        opening  <- loadOpeningMember(album)
-        chapters <- sql"SELECT id FROM chapter WHERE album_id = ${album.value} ORDER BY position".query[UUID].to[Vector]
-        members  <- chapters.traverse(id => loadChapterMembers(album, ChapterId(id)))
-      yield NonEmptyList(opening, tail = members.flatten.toList)
+        opening <- loadOpeningMember(album)
+        members <- loadChapterMembers(album)
+      yield NonEmptyList(opening, tail = members)
 
     private def loadOpeningMember(album: AlbumId) =
       sql"SELECT id, kind, position FROM spread WHERE album_id = ${album.value}".query[(UUID, String, Int)].to[List].flatMap:
         case (id, "album_start", 0) :: Nil => Member(SpreadId(id), maybeChapter = None).pure[ConnectionIO]
         case _                             => new IllegalArgumentException("Album must have exactly one opening").raiseError[ConnectionIO, Member]
 
-    private def loadChapterMembers(album: AlbumId, chapter: ChapterId) =
-      loadChapterOrder(album, chapter).flatMap:
-        case Some(order) => order.toList.toVector.map(id => Member(id, maybeChapter = chapter.some)).pure[ConnectionIO]
-        // $COVERAGE-OFF$
-        case None => new IllegalArgumentException("Missing chapter composition").raiseError[ConnectionIO, Vector[Member]]
-        // $COVERAGE-ON$
+    private def loadChapterMembers(album: AlbumId) =
+      val select = sql"""SELECT c.position, c.id, s.id, s.kind, s.position
+        FROM chapter c LEFT JOIN spread s ON c.id = s.chapter_id
+        WHERE c.album_id = ${album.value} ORDER BY c.position, s.position"""
+      select.query[(Int, UUID, ChapterSpreadRow)].to[List].flatMap: rows =>
+        rows.groupMap { case (position, chapter, _) => (position, chapter) } { case (_, _, spread) => spread }
+          .toList.sortBy { case ((position, _), _) => position }.traverse { case ((_, chapter), spreads) =>
+            decodeOrder(spreads).map(order => order.toList.map(id => Member(id, maybeChapter = ChapterId(chapter).some)))
+          }.map(_.flatten).liftTo[ConnectionIO]
 
     override def hasAlbum(album: AlbumId): F[Boolean] = resolve(hasSavedAlbum(album))
 
@@ -74,7 +76,7 @@ object SqliteAlbumCompositionRepository:
       sql"SELECT EXISTS(SELECT 1 FROM album WHERE id = ${album.value})".query[Boolean].unique
 
     override def countInteriorSpreads(album: AlbumId): F[Int] =
-      resolve(SqliteAlbumQueries.interiorSpreadCount(album).query[Int].unique)
+      resolve(SqliteAlbumQueries.selectInteriorSpreadCount(album).query[Int].unique)
 
     override def findSpread(album: AlbumId, spread: SpreadId): F[SpreadResult] =
       val scope =
@@ -87,16 +89,16 @@ object SqliteAlbumCompositionRepository:
     private def loadChapterOrder(album: AlbumId, chapter: ChapterId) =
       val select = sql"""SELECT s.id, s.kind, s.position FROM chapter c LEFT JOIN spread s ON c.id = s.chapter_id
                         WHERE c.album_id = ${album.value} AND c.id = ${chapter.value} ORDER BY s.position"""
-      select.query[(Option[UUID], Option[String], Option[Int])].to[List].flatMap(rows => decodeOrder(rows = rows).liftTo[ConnectionIO])
+      select.query[ChapterSpreadRow].to[List].flatMap: rows =>
+        NonEmptyList.fromList(rows).traverse(order => decodeOrder(order.toList)).liftTo[ConnectionIO]
 
-    private def decodeOrder(rows: List[(Option[UUID], Option[String], Option[Int])]) = rows match
-      case Nil                                                       => none[NonEmptyList[SpreadId]].asRight[IllegalArgumentException]
+    private def decodeOrder(rows: List[ChapterSpreadRow]) = rows match
       case (Some(opening), Some("chapter_start"), Some(0)) :: photos =>
         photos.zipWithIndex.traverse:
           case ((Some(id), Some("photos_only"), Some(position)), index) if position === index + 1 => SpreadId(id).asRight[IllegalArgumentException]
           case _ => new IllegalArgumentException("Invalid chapter order").asLeft[SpreadId]
-        .map(ids => NonEmptyList(SpreadId(opening), tail = ids).some)
-      case _ => new IllegalArgumentException("Chapter must begin with its opening").asLeft[Option[NonEmptyList[SpreadId]]]
+        .map(ids => NonEmptyList(SpreadId(opening), tail = ids))
+      case _ => new IllegalArgumentException("Chapter must begin with its opening").asLeft[NonEmptyList[SpreadId]]
 
     private def locateSpread(row: SpreadRow) =
       val missingChapter = new IllegalArgumentException("Missing chapter")
@@ -119,11 +121,11 @@ object SqliteAlbumCompositionRepository:
       val id             = row.id
       val template       = row.template
       val selectExpected = sql"SELECT kind, x, y, width, height FROM spread_template_slot WHERE template_id = $template ORDER BY id"
-      val selectStored   = sql"""SELECT id, 'photo', x, y, width, height FROM spread_photo_slot WHERE spread_id = $id
-                            UNION ALL SELECT id, 'text', x, y, width, height FROM spread_text_slot WHERE spread_id = $id"""
+      val selectStored   = sql"""SELECT id, 1, x, y, width, height FROM spread_photo_slot WHERE spread_id = $id
+                            UNION ALL SELECT id, 0, x, y, width, height FROM spread_text_slot WHERE spread_id = $id"""
       for
         expectedSlots <- selectExpected.query[(String, SlotBox)].to[List]
-        storedSlots   <- selectStored.query[(UUID, String, SlotBox)].to[List]
+        storedSlots   <- selectStored.query[(UUID, Boolean, SlotBox)].to[List]
         ordered       <- orderSlots(expected = expectedSlots, stored = storedSlots).leftMap(new IllegalArgumentException(_)).liftTo[ConnectionIO]
         slots         <- ordered.traverse(loadSlot)
         placements    <- loadPlacements(id)
@@ -134,8 +136,9 @@ object SqliteAlbumCompositionRepository:
       val duplicateIdentities = "Duplicate spread slot identities"
       val slotMatchResult     = expected.traverse { case (kind, box) =>
         stored.find { slot =>
-          val storedBox = slot.box
-          kind === slot.kind && (box.x: Double, box.y: Double, box.width: Double, box.height: Double) ===
+          val storedBox  = slot.box
+          val storedKind = if slot.isPhoto then "photo" else "text"
+          kind === storedKind && (box.x: Double, box.y: Double, box.width: Double, box.height: Double) ===
             (storedBox.x: Double, storedBox.y: Double, storedBox.width: Double, storedBox.height: Double)
         }.toRight("Missing required spread slot")
       }
@@ -148,14 +151,10 @@ object SqliteAlbumCompositionRepository:
     private def loadSlot(row: SlotRow) =
       val id  = row.id
       val box = row.box
-      row.kind match
-        case "photo" =>
-          sql"SELECT edge FROM spread_photo_slot_bleed WHERE slot_id = $id".query[SpreadEdge].to[List]
-            .map(edges => SpreadSlot.Photo(PhotoSpreadSlotId(id), box, bleed = edges.toSet): SpreadSlot)
-        case "text" => (SpreadSlot.Text(TextSpreadSlotId(id), box): SpreadSlot).pure[ConnectionIO]
-        // $COVERAGE-OFF$
-        case other => new IllegalArgumentException(s"Unknown slot kind $other").raiseError[ConnectionIO, SpreadSlot]
-        // $COVERAGE-ON$
+      if row.isPhoto then
+        sql"SELECT edge FROM spread_photo_slot_bleed WHERE slot_id = $id".query[SpreadEdge].to[List]
+          .map(edges => SpreadSlot.Photo(PhotoSpreadSlotId(id), box, bleed = edges.toSet): SpreadSlot)
+      else (SpreadSlot.Text(TextSpreadSlotId(id), box): SpreadSlot).pure[ConnectionIO]
 
     private def decodeSpread(row: SpreadRow, slots: Vector[SpreadSlot], placements: Vector[SpreadPlacement]) =
       val (id, template, kind, maybeAlbum, maybeChapter, position, maybeTemplateKind) = row
@@ -178,9 +177,9 @@ object SqliteAlbumCompositionRepository:
       sql"""SELECT p.id, p.spread_photo_slot_id, p.photo_id, p.shift_x, p.shift_y, p.mirrored, p.zoom, p.caption_corner
           FROM placement p JOIN spread_photo_slot s ON s.id = p.spread_photo_slot_id
           WHERE s.spread_id = $spreadId ORDER BY p.id""".query[PlacementRow].to[Vector].map:
-        _.map { case (id, slot, photo, x, y, mirrored, zoom, corner) =>
-          val transform = PhotoTransform(Shift(x = x, y = y), mirrored = mirrored, zoom = zoom)
-          SpreadPlacement(SpreadPlacementId(id), PhotoSpreadSlotId(slot), PhotoId(photo), transform, corner)
+        _.map { row =>
+          val transform = PhotoTransform(Shift(x = row.shiftX, y = row.shiftY), mirrored = row.mirrored, zoom = row.zoom)
+          SpreadPlacement(SpreadPlacementId(row.id), PhotoSpreadSlotId(row.slot), PhotoId(row.photo), transform, row.captionCorner)
         }
 
   private type SpreadRow = (
@@ -192,5 +191,15 @@ object SqliteAlbumCompositionRepository:
       position: Int,
       maybeTemplateKind: Option[String]
   )
-  private type SlotRow      = (id: UUID, kind: String, box: SlotBox)
-  private type PlacementRow = (UUID, UUID, UUID, InDesignPoints, InDesignPoints, Boolean, Zoom, CaptionCorner)
+  private type SlotRow          = (id: UUID, isPhoto: Boolean, box: SlotBox)
+  private type ChapterSpreadRow = (Option[UUID], Option[String], Option[Int])
+  final private case class PlacementRow(
+      id: UUID,
+      slot: UUID,
+      photo: UUID,
+      shiftX: InDesignPoints,
+      shiftY: InDesignPoints,
+      mirrored: Boolean,
+      zoom: Zoom,
+      captionCorner: CaptionCorner
+  )

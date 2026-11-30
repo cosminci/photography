@@ -15,7 +15,7 @@ export function buildContentSave<T>() {
     error,
     unavailable,
     begin: vi.fn<ContentSave<T>["begin"]>(),
-    change: vi.fn<ContentSave<T>["change"]>(),
+    changeDraft: vi.fn<ContentSave<T>["changeDraft"]>(),
     cancel: vi.fn<ContentSave<T>["cancel"]>(),
     commit: vi.fn<ContentSave<T>["commit"]>().mockResolvedValue(undefined),
     reconcile: vi.fn<ContentSave<T>["reconcile"]>().mockResolvedValue(undefined),

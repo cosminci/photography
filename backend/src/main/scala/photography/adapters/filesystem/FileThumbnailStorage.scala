@@ -9,9 +9,8 @@ import org.typelevel.log4cats.Logger
 import photography.domain.album.*
 import photography.ports.photo.ThumbnailStorage
 import photography.ports.photo.ThumbnailStorage.*
-import photography.syntax.SyncSyntax.*
 import java.nio.channels.FileChannel
-import java.nio.file.{Files, NoSuchFileException, Path, StandardCopyOption, StandardOpenOption}
+import java.nio.file.{FileAlreadyExistsException, Files, NoSuchFileException, Path, StandardCopyOption, StandardOpenOption}
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -25,29 +24,30 @@ object FileThumbnailStorage:
       val target  = root.resolve(s"${location.value}.jpg")
       val write   =
         for
-          bytes  <- image.bytes.toArray.blocking[F]
+          bytes  <- Async[F].blocking(image.bytes.toArray)
           _      <- checkRoot().liftTo[F]
-          _      <- Files.createDirectories(root).blocking[F]
-          exists <- Files.exists(target).blocking[F]
-          _      <- Async[F].raiseWhen(exists)(new IllegalArgumentException("requirement failed: Thumbnail location already exists"))
-          _      <- Files.write(partial, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).blocking[F]
-          _      <- force(partial, StandardOpenOption.WRITE)
-          _      <- Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE).blocking[F]
-          _      <- force(root, StandardOpenOption.READ)
-          digest <- computeVersion(bytes).blocking[F]
+          _      <- Async[F].blocking(Files.createDirectories(root))
+          exists <- Async[F].blocking(Files.exists(target))
+          _      <- Async[F].raiseWhen(exists)(new FileAlreadyExistsException(target.toString))
+          _      <- Async[F].blocking(Files.write(partial, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
+          _      <- flushToDisk(partial, StandardOpenOption.WRITE)
+          _      <- Async[F].blocking(Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE))
+          _      <- flushToDisk(root, StandardOpenOption.READ)
+          digest <- Async[F].blocking(computeVersion(bytes))
         yield digest
       write.map: version =>
         StoreResult.Stored(Thumbnail(location, version = version, image.metadata))
-      .handleError(error => StoreResult.Failed(error))
+      .handleErrorWith(error => Logger[F].error(error)(s"Thumbnail ${location.value} storage failed").as(StoreResult.Failed))
 
     override def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): F[ReadResult] =
-      val read = checkRoot().liftTo[F] >> resolveThumbnail(location).flatMap:
+      val oversizedLength = valueOf[ThumbnailByteLimit].toLong + 1L
+      val read            = checkRoot().liftTo[F] >> resolveThumbnail(location).flatMap:
         case None       => ReadResult.NotFound.pure[F]
         case Some(path) =>
-          StreamFiles.forAsync[F].readAll(StreamPath.fromNioPath(path)).take(300001).compile.toVector.flatMap: bytes =>
+          StreamFiles.forAsync[F].readAll(StreamPath.fromNioPath(path)).take(oversizedLength).compile.toVector.flatMap: bytes =>
             val sizeCheckResult = bytes.refineEither[ThumbnailBytesConstraint].leftMap(new IllegalStateException(_))
             sizeCheckResult.liftTo[F].flatMap: content =>
-              computeVersion(content.toArray).blocking[F].map: actualVersion =>
+              Async[F].blocking(computeVersion(content.toArray)).map: actualVersion =>
                 if (actualVersion: String) === (version: String) then ReadResult.Read(content) else ReadResult.NotFound
       read.recoverWith:
         case _: NoSuchFileException => ReadResult.NotFound.pure[F]
@@ -57,16 +57,16 @@ object FileThumbnailStorage:
       val remove =
         for
           _      <- checkRoot().liftTo[F]
-          _      <- Files.deleteIfExists(root.resolve(s"${location.value}.jpg")).blocking[F]
-          _      <- Files.deleteIfExists(root.resolve(s"${location.value}.tmp")).blocking[F]
-          exists <- Files.exists(root).blocking[F]
-          _      <- if exists then force(root, StandardOpenOption.READ) else ().pure[F]
+          _      <- Async[F].blocking(Files.deleteIfExists(root.resolve(s"${location.value}.jpg")))
+          _      <- Async[F].blocking(Files.deleteIfExists(root.resolve(s"${location.value}.tmp")))
+          exists <- Async[F].blocking(Files.exists(root))
+          _      <- if exists then flushToDisk(root, StandardOpenOption.READ) else ().pure[F]
         yield RemoveResult.Removed
-      remove.handleError(error => RemoveResult.Failed(error))
+      remove.handleErrorWith(error => Logger[F].error(error)(s"Thumbnail ${location.value} removal failed").as(RemoveResult.Failed))
 
-    private def force(path: Path, access: StandardOpenOption) =
-      Resource.fromAutoCloseable(FileChannel.open(path, access).blocking[F])
-        .use(channel => channel.force(true).blocking[F])
+    private def flushToDisk(path: Path, access: StandardOpenOption) =
+      Resource.fromAutoCloseable(Async[F].blocking(FileChannel.open(path, access)))
+        .use(channel => Async[F].blocking(channel.force(true)))
 
     private def resolveThumbnail(location: ThumbnailLocation) =
       Async[F].blocking:

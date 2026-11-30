@@ -7,7 +7,7 @@ import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import photography.capabilities.IdGenerator
+import photography.capabilities.{IdGenerator, MutationLock}
 import photography.domain.editing.*
 import photography.domain.album.AlbumId
 import photography.domain.layout.SpreadId
@@ -29,36 +29,44 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     test(s"should notify waiting browsers of acquisition and $transition through the ownership stream"):
       TestControl.executeEmbed {
         val target = EditingTarget.Spread(SpreadId(new UUID(0L, 10L)))
+
+        def observeOwnershipChanges(
+            manager: EditorSessionManager[IO],
+            writer: EditorConnection,
+            viewer: EditorConnection,
+            events: Queue[IO, OwnershipChangeResult]
+        ) =
+          def changeOwnership(lock: EditingLock) = transition match
+            case "release" => manager.release(writer, TargetRevision.initial.next, lock.grant).void
+            case "rename"  => manager.rename(writer, alias = "Nasty rabbit").void
+            case "switch"  =>
+              manager.select(writer, TargetRevision.initial.next, EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))).void
+            case _ =>
+              IO.defer(manager.recordHeartbeat(writer)).delayBy(20.seconds) >> manager.recordHeartbeat(viewer) >> IO.sleep(10.seconds)
+
+          manager.subscribeToOwnershipChanges(viewer).evalMap(events.offer).compile.drain.background.use { _ =>
+            for
+              initial  <- events.take
+              lock     <- manager.select(writer, TargetRevision.initial, target).flatMap(requireLock)
+              acquired <- events.take
+              _        <- changeOwnership(lock)
+              changed  <- events.take
+            yield Vector(initial, acquired, changed)
+          }
+
         for
           manager  <- buildManager()
           writer   <- registerConnection(manager, owner, tab)
           viewer   <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
           events   <- Queue.unbounded[IO, OwnershipChangeResult]
-          observed <- manager.ownershipChanges(viewer).evalMap(events.offer).compile.drain.background.use { _ =>
-            for
-              initial  <- events.take
-              lock     <- manager.select(writer, TargetRevision.initial, target).flatMap(requireLock)
-              acquired <- events.take
-              _        <- transition match
-                case "release" => manager.release(writer, TargetRevision.initial.next, lock.grant).void
-                case "rename"  => manager.rename(writer, alias = "Nasty rabbit").void
-                case "switch"  =>
-                  manager.select(writer, TargetRevision.initial.next, EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))).void
-                case _ =>
-                  IO.sleep(20.seconds) >> manager.heartbeat(writer) >> manager.heartbeat(viewer) >> IO.sleep(10.seconds)
-              changed <- events.take
-            yield Vector(initial, acquired, changed)
-          }
+          observed <- observeOwnershipChanges(manager, writer, viewer, events)
         yield assertEquals(observed, Vector.fill(3)(OwnershipChangeResult.Changed))
       }
   }
 
   test("should close an obsolete ownership subscription without affecting its successor binding"):
-    for
-      manager    <- buildManager()
-      connection <- registerConnection(manager, owner, tab)
-      events     <- Queue.unbounded[IO, OwnershipChangeResult]
-      observed   <- manager.ownershipChanges(connection).evalMap(events.offer).compile.drain.background.use { _ =>
+    def observeReplacement(manager: EditorSessionManager[IO], connection: EditorConnection, events: Queue[IO, OwnershipChangeResult]) =
+      manager.subscribeToOwnershipChanges(connection).evalMap(events.offer).compile.drain.background.use { _ =>
         for
           initial     <- events.take
           replacement <- manager.bind(connection.session, tab).flatMap(requireConnection)
@@ -66,6 +74,12 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
           alive       <- manager.authorizeConnection(replacement)
         yield (Vector(initial, lost), alive)
       }
+
+    for
+      manager    <- buildManager()
+      connection <- registerConnection(manager, owner, tab)
+      events     <- Queue.unbounded[IO, OwnershipChangeResult]
+      observed   <- observeReplacement(manager, connection, events)
     yield
       val (notifications, authorization) = observed
       assertEquals(notifications, Vector(OwnershipChangeResult.Changed, OwnershipChangeResult.Rejected(Failure.ObsoleteConnection)))
@@ -143,12 +157,12 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         first           <- manager.bind(session.id, tab).flatMap(requireConnection)
         _               <- IO.sleep(20.seconds)
         second          <- manager.bind(session.id, tab).flatMap(requireConnection)
-        oldHeartbeat    <- manager.heartbeat(first)
+        oldHeartbeat    <- manager.recordHeartbeat(first)
         oldCleanup      <- manager.unbind(first)
         duplicateResult <- manager.bind(session.id, duplicate)
         current         <- manager.read(second)
         _               <- IO.sleep(10.seconds)
-        expired         <- manager.heartbeat(second)
+        expired         <- manager.recordHeartbeat(second)
       yield
         assertNotEquals(first.generation.value, second.generation.value)
         assertEquals(oldHeartbeat, HeartbeatResult.Rejected(Failure.ObsoleteConnection))
@@ -171,9 +185,9 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _          <- IO.sleep(5.seconds)
         reloaded   <- manager.bind(session.id, duplicate).flatMap(requireConnection)
         current    <- manager.read(reloaded)
-        old        <- manager.heartbeat(connection)
+        old        <- manager.recordHeartbeat(connection)
         _          <- IO.sleep(5.seconds)
-        expired    <- manager.heartbeat(reloaded)
+        expired    <- manager.recordHeartbeat(reloaded)
       yield
         assertEquals(released, UnbindResult.Released)
         assertEquals(resumed, RegisterResult.Ready(session.copy(maybeConnection = None)))
@@ -191,7 +205,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
           session    <- requireSession(registered)
           connection <- manager.bind(session.id, tab).flatMap(requireConnection)
           _          <- IO.sleep(elapsed)
-          result     <- manager.heartbeat(connection)
+          result     <- manager.recordHeartbeat(connection)
         yield
           if elapsed < 30.seconds then
             val renewed = session.copy(lastHeartbeat = elapsed, expiresAt = elapsed + 30.seconds, maybeConnection = connection.some)
@@ -208,11 +222,11 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         session     <- requireSession(registered)
         connection  <- manager.bind(session.id, tab).flatMap(requireConnection)
         _           <- IO.sleep(20.seconds)
-        renewed     <- manager.heartbeat(connection)
+        renewed     <- manager.recordHeartbeat(connection)
         _           <- IO.sleep(20.seconds)
         alive       <- manager.read(connection)
         _           <- IO.sleep(10.seconds)
-        expired     <- manager.heartbeat(connection)
+        expired     <- manager.recordHeartbeat(connection)
         replacement <- manager.register(owner, alias, maybeSession = session.id.some).flatMap(requireSession)
         oldCleanup  <- manager.unbind(connection)
       yield
@@ -300,18 +314,10 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         manager    <- buildCoordinatedManager(mutex, IdGenerator.make[IO])
         registered <- manager.register(owner, alias, maybeSession = None)
         session    <- requireSession(registered)
-        canceled   <- mutex.lock.use { _ =>
-          for
-            pending <- (submitted.complete(()).void *> manager.bind(session.id, tab)).start
-            _       <- submitted.get
-            _       <- IO.cede
-            _       <- pending.cancel
-            outcome <- pending.join
-          yield outcome
-        }
-        retained <- manager.register(owner, alias, maybeSession = session.id.some)
-        accepted <- manager.bind(session.id, duplicate).flatMap(requireConnection)
-        current  <- manager.read(accepted)
+        canceled   <- cancelBeforeAdmission(mutex, submitted, manager.bind(session.id, tab))
+        retained   <- manager.register(owner, alias, maybeSession = session.id.some)
+        accepted   <- manager.bind(session.id, duplicate).flatMap(requireConnection)
+        current    <- manager.read(accepted)
       yield
         assertEquals(canceled, Outcome.Canceled[IO, Throwable, BindResult]())
         assertEquals(retained, RegisterResult.Ready(session))
@@ -320,58 +326,65 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
   test("should release shared coordination when connection identity generation is canceled"):
     TestControl.executeEmbed {
-      for
-        mutex      <- Mutex[IO]
-        generating <- Deferred[IO, Unit]
-        calls      <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-            case 0 => new UUID(0L, 101L).pure[IO]
-            case 1 => generating.complete(()).void *> IO.never[UUID]
-            case _ => new UUID(0L, 102L).pure[IO]
+      Mutex[IO].flatMap { mutex =>
+        Deferred[IO, Unit].flatMap { generating =>
+          Ref.of[IO, Int](0).flatMap { calls =>
+            val identity = new IdGenerator[IO]:
+              override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+                case 0 => new UUID(0L, 101L).pure[IO]
+                case 1 => generating.complete(()).void *> IO.never[UUID]
+                case _ => new UUID(0L, 102L).pure[IO]
+              }
+
+            for
+              manager    <- buildCoordinatedManager(mutex, identity)
+              registered <- manager.register(owner, alias, maybeSession = None)
+              session    <- requireSession(registered)
+              pending    <- manager.bind(session.id, tab).start
+              _          <- generating.get
+              _          <- pending.cancel
+              canceled   <- pending.join
+              _          <- mutex.lock.use(_ => IO.unit)
+              retained   <- manager.register(owner, alias, maybeSession = session.id.some)
+              accepted   <- manager.bind(session.id, duplicate).flatMap(requireConnection)
+              current    <- manager.read(accepted)
+            yield
+              val expected = EditorConnection(session.id, duplicate, ConnectionGeneration(new UUID(0L, 102L)))
+              assertEquals(canceled, Outcome.Canceled[IO, Throwable, BindResult]())
+              assertEquals(retained, RegisterResult.Ready(session))
+              assertEquals(accepted, expected)
+              assertEquals(current, ReadResult.Current(session.copy(maybeConnection = expected.some)))
           }
-        manager    <- buildCoordinatedManager(mutex, identity)
-        registered <- manager.register(owner, alias, maybeSession = None)
-        session    <- requireSession(registered)
-        pending    <- manager.bind(session.id, tab).start
-        _          <- generating.get
-        _          <- pending.cancel
-        canceled   <- pending.join
-        _          <- mutex.lock.use(_ => IO.unit)
-        retained   <- manager.register(owner, alias, maybeSession = session.id.some)
-        accepted   <- manager.bind(session.id, duplicate).flatMap(requireConnection)
-        current    <- manager.read(accepted)
-      yield
-        val expected = EditorConnection(session.id, duplicate, ConnectionGeneration(new UUID(0L, 102L)))
-        assertEquals(canceled, Outcome.Canceled[IO, Throwable, BindResult]())
-        assertEquals(retained, RegisterResult.Ready(session))
-        assertEquals(accepted, expected)
-        assertEquals(current, ReadResult.Current(session.copy(maybeConnection = expected.some)))
+        }
+      }
     }
 
   test("should retain unbound authority and release coordination when identity generation fails"):
     val unavailable = new RuntimeException("Identity generation unavailable")
 
-    for
-      mutex <- Mutex[IO]
-      calls <- Ref.of[IO, Int](0)
-      identity = new IdGenerator[IO]:
-        override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-          case 0 => new UUID(0L, 103L).pure[IO]
-          case 1 => unavailable.raiseError[IO, UUID]
-          case _ => new UUID(0L, 104L).pure[IO]
-        }
-      manager    <- buildCoordinatedManager(mutex, identity)
-      registered <- manager.register(owner, alias, maybeSession = None)
-      session    <- requireSession(registered)
-      failed     <- manager.bind(session.id, tab).attempt
-      _          <- mutex.lock.use(_ => IO.unit)
-      retained   <- manager.register(owner, alias, maybeSession = session.id.some)
-      accepted   <- manager.bind(session.id, duplicate).flatMap(requireConnection)
-    yield
-      assertEquals(failed, unavailable.asLeft[BindResult])
-      assertEquals(retained, RegisterResult.Ready(session))
-      assertEquals(accepted, EditorConnection(session.id, duplicate, ConnectionGeneration(new UUID(0L, 104L))))
+    Mutex[IO].flatMap { mutex =>
+      Ref.of[IO, Int](0).flatMap { calls =>
+        val identity = new IdGenerator[IO]:
+          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+            case 0 => new UUID(0L, 103L).pure[IO]
+            case 1 => unavailable.raiseError[IO, UUID]
+            case _ => new UUID(0L, 104L).pure[IO]
+          }
+
+        for
+          manager      <- buildCoordinatedManager(mutex, identity)
+          registered   <- manager.register(owner, alias, maybeSession = None)
+          session      <- requireSession(registered)
+          failedResult <- manager.bind(session.id, tab).attempt
+          _            <- mutex.lock.use(_ => IO.unit)
+          retained     <- manager.register(owner, alias, maybeSession = session.id.some)
+          accepted     <- manager.bind(session.id, duplicate).flatMap(requireConnection)
+        yield
+          assertEquals(failedResult, unavailable.asLeft[BindResult])
+          assertEquals(retained, RegisterResult.Ready(session))
+          assertEquals(accepted, EditorConnection(session.id, duplicate, ConnectionGeneration(new UUID(0L, 104L))))
+      }
+    }
 
   test("should sample heartbeat admission time after shared coordination crosses the expiry boundary"):
     TestControl.executeEmbed {
@@ -383,16 +396,9 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         session    <- requireSession(registered)
         connection <- manager.bind(session.id, tab).flatMap(requireConnection)
         _          <- IO.sleep(20.seconds)
-        pending    <- mutex.lock.use { _ =>
-          for
-            waiting <- (submitted.complete(()).void *> manager.heartbeat(connection)).start
-            _       <- submitted.get
-            _       <- IO.cede
-            _       <- IO.sleep(10.seconds)
-          yield waiting
-        }
-        result <- pending.joinWithNever
-        read   <- manager.read(connection)
+        pending    <- delayAdmission(mutex, submitted, manager.recordHeartbeat(connection))
+        result     <- pending.joinWithNever
+        read       <- manager.read(connection)
       yield
         assertEquals(result, HeartbeatResult.Rejected(Failure.StaleSession))
         assertEquals(read, ReadResult.Rejected(Failure.StaleSession))
@@ -402,21 +408,21 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     val lostAcknowledgement = new RuntimeException("Binding acknowledgement lost")
 
     for
-      manager     <- buildManager()
-      registered  <- manager.register(owner, alias, maybeSession = None)
-      session     <- requireSession(registered)
-      first       <- manager.bind(session.id, tab).flatMap(requireConnection)
-      uncertain   <- (manager.bind(session.id, tab) *> lostAcknowledgement.raiseError[IO, BindResult]).attempt
-      recovered   <- manager.register(owner, alias, maybeSession = session.id.some).flatMap(requireSession)
-      lost        <- recovered.maybeConnection.fold(new AssertionError("Expected retained binding").raiseError[IO, EditorConnection])(_.pure[IO])
-      reconciled  <- manager.read(lost)
-      blocked     <- manager.bind(session.id, duplicate)
-      successor   <- manager.bind(session.id, tab).flatMap(requireConnection)
-      oldCleanup  <- manager.unbind(first)
-      lostCleanup <- manager.unbind(lost)
-      current     <- manager.read(successor)
+      manager         <- buildManager()
+      registered      <- manager.register(owner, alias, maybeSession = None)
+      session         <- requireSession(registered)
+      first           <- manager.bind(session.id, tab).flatMap(requireConnection)
+      uncertainResult <- (manager.bind(session.id, tab) *> lostAcknowledgement.raiseError[IO, BindResult]).attempt
+      recovered       <- manager.register(owner, alias, maybeSession = session.id.some).flatMap(requireSession)
+      lost            <- recovered.maybeConnection.fold(new AssertionError("Expected retained binding").raiseError[IO, EditorConnection])(_.pure[IO])
+      reconciled      <- manager.read(lost)
+      blocked         <- manager.bind(session.id, duplicate)
+      successor       <- manager.bind(session.id, tab).flatMap(requireConnection)
+      oldCleanup      <- manager.unbind(first)
+      lostCleanup     <- manager.unbind(lost)
+      current         <- manager.read(successor)
     yield
-      assertEquals(uncertain, lostAcknowledgement.asLeft[BindResult])
+      assertEquals(uncertainResult, lostAcknowledgement.asLeft[BindResult])
       assertNotEquals(lost.generation, first.generation)
       assertNotEquals(successor.generation, lost.generation)
       assertEquals(reconciled, ReadResult.Current(session.copy(maybeConnection = lost.some)))
@@ -429,17 +435,17 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     val lostAcknowledgement = new RuntimeException("Release acknowledgement lost")
 
     for
-      manager     <- buildManager()
-      registered  <- manager.register(owner, alias, maybeSession = None)
-      session     <- requireSession(registered)
-      connection  <- manager.bind(session.id, tab).flatMap(requireConnection)
-      uncertain   <- (manager.unbind(connection) *> lostAcknowledgement.raiseError[IO, UnbindResult]).attempt
-      recovered   <- manager.register(owner, alias, maybeSession = session.id.some)
-      reloaded    <- manager.bind(session.id, duplicate).flatMap(requireConnection)
-      lateRelease <- manager.unbind(connection)
-      current     <- manager.read(reloaded)
+      manager         <- buildManager()
+      registered      <- manager.register(owner, alias, maybeSession = None)
+      session         <- requireSession(registered)
+      connection      <- manager.bind(session.id, tab).flatMap(requireConnection)
+      uncertainResult <- (manager.unbind(connection) *> lostAcknowledgement.raiseError[IO, UnbindResult]).attempt
+      recovered       <- manager.register(owner, alias, maybeSession = session.id.some)
+      reloaded        <- manager.bind(session.id, duplicate).flatMap(requireConnection)
+      lateRelease     <- manager.unbind(connection)
+      current         <- manager.read(reloaded)
     yield
-      assertEquals(uncertain, lostAcknowledgement.asLeft[UnbindResult])
+      assertEquals(uncertainResult, lostAcknowledgement.asLeft[UnbindResult])
       assertEquals(recovered, RegisterResult.Ready(session.copy(maybeConnection = None)))
       assertEquals(lateRelease, UnbindResult.Rejected(Failure.ObsoleteConnection))
       assertEquals(current, ReadResult.Current(session.copy(maybeConnection = reloaded.some)))
@@ -453,17 +459,19 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         val otherOwner              = EditorId(new UUID(0L, 4L))
         val otherAlias: EditorAlias = "Alice"
 
+        def acquireConcurrently(manager: EditorSessionManager[IO], first: EditorConnection, second: EditorConnection) =
+          val firstSelection  = manager.select(first, TargetRevision.initial, target)
+          val secondSelection = manager.select(second, TargetRevision.initial, target)
+          (firstSelection, secondSelection).parTupled
+
         for
           manager       <- buildManager()
           first         <- registerConnection(manager, owner, tab)
           secondSession <- manager.register(otherOwner, otherAlias, maybeSession = None).flatMap(requireSession)
           second        <- manager.bind(secondSession.id, duplicate).flatMap(requireConnection)
-          results       <- (
-            manager.select(first, TargetRevision.initial, target),
-            manager.select(second, TargetRevision.initial, target)
-          ).parTupled
-          firstState  <- manager.readTarget(first)
-          secondState <- manager.readTarget(second)
+          results       <- acquireConcurrently(manager, first, second)
+          firstState    <- manager.readTarget(first)
+          secondState   <- manager.readTarget(second)
         yield
           val revision = TargetRevision.initial.next
           results match
@@ -519,7 +527,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         connection <- registerConnection(manager, owner, tab)
         original   <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
-        _          <- manager.heartbeat(connection)
+        _          <- manager.recordHeartbeat(connection)
         _          <- IO.sleep(10.seconds)
         expired    <- manager.readTarget(connection)
         late       <- manager.select(connection, TargetRevision.initial.next, target)
@@ -595,26 +603,31 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     val target              = EditingTarget.Spread(SpreadId(new UUID(0L, 10L)))
     val lostAcknowledgement = new RuntimeException("Target acknowledgement lost")
 
+    def requireRetainedLock(reconciled: ReadTargetResult) = reconciled match
+      case ReadTargetResult.Current(_, Some(lock)) => lock.pure[IO]
+      case _                                       => new AssertionError("Expected retained acquisition").raiseError[IO, EditingLock]
+
+    def releaseWithoutAcknowledgement(manager: EditorSessionManager[IO], connection: EditorConnection, lock: EditingLock) =
+      val release = manager.release(connection, TargetRevision.initial.next, lock.grant)
+      (release *> lostAcknowledgement.raiseError[IO, ReleaseResult]).attempt
+
     for
-      manager    <- buildManager()
-      connection <- registerConnection(manager, owner, tab)
-      uncertain  <- (manager.select(connection, TargetRevision.initial, target) *> lostAcknowledgement.raiseError[IO, SelectResult]).attempt
-      reconciled <- manager.readTarget(connection)
-      lock       <- reconciled match
-        case ReadTargetResult.Current(_, Some(lock)) => lock.pure[IO]
-        case _                                       => new AssertionError("Expected retained acquisition").raiseError[IO, EditingLock]
-      replay         <- manager.select(connection, TargetRevision.initial, target)
-      unknownRelease <-
-      (manager.release(connection, TargetRevision.initial.next, lock.grant) *> lostAcknowledgement.raiseError[IO, ReleaseResult]).attempt
-      released    <- manager.readTarget(connection)
-      replacement <- manager.select(connection, TargetRevision.initial.next.next, target).flatMap(requireLock)
-      lateRelease <- manager.release(connection, TargetRevision.initial.next, lock.grant)
-      current     <- manager.readTarget(connection)
+      manager              <- buildManager()
+      connection           <- registerConnection(manager, owner, tab)
+      uncertainResult      <- (manager.select(connection, TargetRevision.initial, target) *> lostAcknowledgement.raiseError[IO, SelectResult]).attempt
+      reconciled           <- manager.readTarget(connection)
+      lock                 <- requireRetainedLock(reconciled)
+      replay               <- manager.select(connection, TargetRevision.initial, target)
+      unknownReleaseResult <- releaseWithoutAcknowledgement(manager, connection, lock)
+      released             <- manager.readTarget(connection)
+      replacement          <- manager.select(connection, TargetRevision.initial.next.next, target).flatMap(requireLock)
+      lateRelease          <- manager.release(connection, TargetRevision.initial.next, lock.grant)
+      current              <- manager.readTarget(connection)
     yield
-      assertEquals(uncertain, lostAcknowledgement.asLeft[SelectResult])
+      assertEquals(uncertainResult, lostAcknowledgement.asLeft[SelectResult])
       assertEquals(reconciled, ReadTargetResult.Current(TargetRevision.initial.next, lock.some))
       assertEquals(replay, SelectResult.Rejected(Failure.StaleTransition))
-      assertEquals(unknownRelease, lostAcknowledgement.asLeft[ReleaseResult])
+      assertEquals(unknownReleaseResult, lostAcknowledgement.asLeft[ReleaseResult])
       assertEquals(released, ReadTargetResult.Current(TargetRevision.initial.next.next, maybeLock = None))
       assertNotEquals(lock.grant, replacement.grant)
       assertEquals(lateRelease, ReleaseResult.Rejected(Failure.StaleTransition))
@@ -670,58 +683,56 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val target      = EditingTarget.Spread(SpreadId(new UUID(0L, 10L)))
       val destination = EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))
 
-      for
-        mutex      <- Mutex[IO]
-        generating <- Deferred[IO, Unit]
-        calls      <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-            case 3     => generating.complete(()).void *> IO.never[UUID]
-            case index => new UUID(0L, index.toLong + 100L).pure[IO]
+      Mutex[IO].flatMap { mutex =>
+        Deferred[IO, Unit].flatMap { generating =>
+          Ref.of[IO, Int](0).flatMap { calls =>
+            val identity = new IdGenerator[IO]:
+              override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+                case 3     => generating.complete(()).void *> IO.never[UUID]
+                case index => new UUID(0L, index.toLong + 100L).pure[IO]
+              }
+
+            for
+              manager    <- buildCoordinatedManager(mutex, identity)
+              connection <- registerConnection(manager, owner, tab)
+              lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
+              pending    <- manager.select(connection, TargetRevision.initial.next, destination).start
+              _          <- generating.get
+              _          <- pending.cancel
+              canceled   <- pending.join
+              _          <- mutex.lock.use(_ => IO.unit)
+              current    <- manager.readTarget(connection)
+              accepted   <- manager.select(connection, TargetRevision.initial.next, destination).flatMap(requireLock)
+            yield
+              assertEquals(canceled, Outcome.Canceled[IO, Throwable, SelectResult]())
+              assertEquals(current, ReadTargetResult.Current(TargetRevision.initial.next, lock.some))
+              assertEquals(accepted.target, destination)
+              assertNotEquals(accepted.grant, lock.grant)
           }
-        manager    <- buildCoordinatedManager(mutex, identity)
-        connection <- registerConnection(manager, owner, tab)
-        lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
-        pending    <- manager.select(connection, TargetRevision.initial.next, destination).start
-        _          <- generating.get
-        _          <- pending.cancel
-        canceled   <- pending.join
-        _          <- mutex.lock.use(_ => IO.unit)
-        current    <- manager.readTarget(connection)
-        accepted   <- manager.select(connection, TargetRevision.initial.next, destination).flatMap(requireLock)
-      yield
-        assertEquals(canceled, Outcome.Canceled[IO, Throwable, SelectResult]())
-        assertEquals(current, ReadTargetResult.Current(TargetRevision.initial.next, lock.some))
-        assertEquals(accepted.target, destination)
-        assertNotEquals(accepted.grant, lock.grant)
+        }
+      }
     }
 
   test("should sample target renewal and acquisition after waiting coordination crosses expiry"):
     TestControl.executeEmbed {
       val target = EditingTarget.Spread(SpreadId(new UUID(0L, 10L)))
 
+      def competeForGrant(manager: EditorSessionManager[IO], first: EditorConnection, second: EditorConnection, grant: GrantId) =
+        val renewal   = manager.renewTarget(first, grant)
+        val selection = manager.select(second, TargetRevision.initial, target)
+        (renewal, selection).parTupled
+
       for
-        mutex     <- Mutex[IO]
-        submitted <- Deferred[IO, Unit]
-        manager   <- buildCoordinatedManager(mutex, IdGenerator.make[IO])
-        first     <- registerConnection(manager, owner, tab)
-        second    <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
-        lock      <- manager.select(first, TargetRevision.initial, target).flatMap(requireLock)
-        _         <- IO.sleep(20.seconds)
-        _         <- manager.heartbeat(first)
-        _         <- manager.heartbeat(second)
-        pending   <- mutex.lock.use { _ =>
-          for
-            waiting <-
-            (submitted.complete(()).void *> (
-              manager.renewTarget(first, lock.grant),
-              manager.select(second, TargetRevision.initial, target)
-            ).parTupled).start
-            _ <- submitted.get
-            _ <- IO.cede
-            _ <- IO.sleep(10.seconds)
-          yield waiting
-        }
+        mutex         <- Mutex[IO]
+        submitted     <- Deferred[IO, Unit]
+        manager       <- buildCoordinatedManager(mutex, IdGenerator.make[IO])
+        first         <- registerConnection(manager, owner, tab)
+        second        <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
+        lock          <- manager.select(first, TargetRevision.initial, target).flatMap(requireLock)
+        _             <- IO.sleep(20.seconds)
+        _             <- manager.recordHeartbeat(first)
+        _             <- manager.recordHeartbeat(second)
+        pending       <- delayAdmission(mutex, submitted, competeForGrant(manager, first, second, lock.grant))
         results       <- pending.joinWithNever
         current       <- manager.readTarget(first)
         acquiredState <- manager.readTarget(second)
@@ -742,21 +753,24 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       val target = EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))
 
-      for
-        mutex <- Mutex[IO]
-        calls <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
-            val id = new UUID(0L, index.toLong + 100L)
-            if index === 2 then IO.sleep(30.seconds).as(id) else id.pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
-        connection <- registerConnection(manager, owner, tab)
-        result     <- manager.select(connection, TargetRevision.initial, target)
-        current    <- manager.readTarget(connection)
-      yield
-        assertEquals(result, SelectResult.Rejected(Failure.StaleSession))
-        assertEquals(current, ReadTargetResult.Rejected(Failure.StaleSession))
+      Mutex[IO].flatMap { mutex =>
+        Ref.of[IO, Int](0).flatMap { calls =>
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
+              val id = new UUID(0L, index.toLong + 100L)
+              if index === 2 then IO.sleep(30.seconds).as(id) else id.pure[IO]
+            }
+
+          for
+            manager    <- buildCoordinatedManager(mutex, identity)
+            connection <- registerConnection(manager, owner, tab)
+            result     <- manager.select(connection, TargetRevision.initial, target)
+            current    <- manager.readTarget(connection)
+          yield
+            assertEquals(result, SelectResult.Rejected(Failure.StaleSession))
+            assertEquals(current, ReadTargetResult.Rejected(Failure.StaleSession))
+        }
+      }
     }
 
   test("should fence a pending target switch if its prior grant expires during identity generation"):
@@ -764,24 +778,27 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val target      = EditingTarget.Spread(SpreadId(new UUID(0L, 10L)))
       val destination = EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))
 
-      for
-        mutex <- Mutex[IO]
-        calls <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
-            val id = new UUID(0L, index.toLong + 100L)
-            if index === 3 then IO.sleep(10.seconds).as(id) else id.pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
-        connection <- registerConnection(manager, owner, tab)
-        _          <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
-        _          <- IO.sleep(20.seconds)
-        _          <- manager.heartbeat(connection)
-        result     <- manager.select(connection, TargetRevision.initial.next, destination)
-        current    <- manager.readTarget(connection)
-      yield
-        assertEquals(result, SelectResult.Rejected(Failure.StaleTransition))
-        assertEquals(current, ReadTargetResult.Current(TargetRevision.initial.next.next, maybeLock = None))
+      Mutex[IO].flatMap { mutex =>
+        Ref.of[IO, Int](0).flatMap { calls =>
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap { index =>
+              val id = new UUID(0L, index.toLong + 100L)
+              if index === 3 then IO.sleep(10.seconds).as(id) else id.pure[IO]
+            }
+
+          for
+            manager    <- buildCoordinatedManager(mutex, identity)
+            connection <- registerConnection(manager, owner, tab)
+            _          <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
+            _          <- IO.sleep(20.seconds)
+            _          <- manager.recordHeartbeat(connection)
+            result     <- manager.select(connection, TargetRevision.initial.next, destination)
+            current    <- manager.readTarget(connection)
+          yield
+            assertEquals(result, SelectResult.Rejected(Failure.StaleTransition))
+            assertEquals(current, ReadTargetResult.Current(TargetRevision.initial.next.next, maybeLock = None))
+        }
+      }
     }
 
   test("should preserve the original target and error when replacement identity generation fails"):
@@ -790,28 +807,31 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val destination = EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))
       val unavailable = new RuntimeException("Target identity unavailable")
 
-      for
-        mutex <- Mutex[IO]
-        calls <- Ref.of[IO, Int](0)
-        identity = new IdGenerator[IO]:
-          override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
-            case 3     => unavailable.raiseError[IO, UUID]
-            case index => new UUID(0L, index.toLong + 100L).pure[IO]
-          }
-        manager    <- buildCoordinatedManager(mutex, identity)
-        connection <- registerConnection(manager, owner, tab)
-        lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
-        failed     <- manager.select(connection, TargetRevision.initial.next, destination).attempt
-        _          <- mutex.lock.use(_ => IO.unit)
-        retained   <- manager.readTarget(connection)
-        accepted   <- manager.select(connection, TargetRevision.initial.next, destination)
-        current    <- manager.readTarget(connection)
-      yield
-        val replacement = EditingLock(destination, connection.session, GrantId(new UUID(0L, 104L)), 30.seconds)
-        assertEquals(failed, unavailable.asLeft[SelectResult])
-        assertEquals(retained, ReadTargetResult.Current(TargetRevision.initial.next, lock.some))
-        assertEquals(accepted, SelectResult.Owned(replacement, TargetRevision.initial.next.next))
-        assertEquals(current, ReadTargetResult.Current(TargetRevision.initial.next.next, replacement.some))
+      Mutex[IO].flatMap { mutex =>
+        Ref.of[IO, Int](0).flatMap { calls =>
+          val identity = new IdGenerator[IO]:
+            override def generateId: IO[UUID] = calls.getAndUpdate(_ + 1).flatMap {
+              case 3     => unavailable.raiseError[IO, UUID]
+              case index => new UUID(0L, index.toLong + 100L).pure[IO]
+            }
+
+          for
+            manager      <- buildCoordinatedManager(mutex, identity)
+            connection   <- registerConnection(manager, owner, tab)
+            lock         <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
+            failedResult <- manager.select(connection, TargetRevision.initial.next, destination).attempt
+            _            <- mutex.lock.use(_ => IO.unit)
+            retained     <- manager.readTarget(connection)
+            accepted     <- manager.select(connection, TargetRevision.initial.next, destination)
+            current      <- manager.readTarget(connection)
+          yield
+            val replacement = EditingLock(destination, connection.session, GrantId(new UUID(0L, 104L)), 30.seconds)
+            assertEquals(failedResult, unavailable.asLeft[SelectResult])
+            assertEquals(retained, ReadTargetResult.Current(TargetRevision.initial.next, lock.some))
+            assertEquals(accepted, SelectResult.Owned(replacement, TargetRevision.initial.next.next))
+            assertEquals(current, ReadTargetResult.Current(TargetRevision.initial.next.next, replacement.some))
+        }
+      }
     }
 
   Vector(target, cover).foreach { destination =>
@@ -940,7 +960,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         connection <- registerConnection(manager, owner, tab)
         lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
-        _          <- manager.heartbeat(connection)
+        _          <- manager.recordHeartbeat(connection)
         _          <- IO.sleep(10.seconds)
         direct     <- mutex.lock.surround(manager.authorizeTarget(connection, target, lock.grant))
         stale      <- mutex.lock.surround(manager.authorizeAffected(connection, Set(target), lock.grant.some))
@@ -1003,10 +1023,31 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         assertEquals(expired, AuthorizationResult.Rejected(Failure.StaleSession))
     }
 
+  private def cancelBeforeAdmission[A](mutex: Mutex[IO], submitted: Deferred[IO, Unit], operation: => IO[A]) =
+    mutex.lock.use { _ =>
+      for
+        pending <- (submitted.complete(()).void *> operation).start
+        _       <- submitted.get
+        _       <- IO.cede
+        _       <- pending.cancel
+        outcome <- pending.join
+      yield outcome
+    }
+
+  private def delayAdmission[A](mutex: Mutex[IO], submitted: Deferred[IO, Unit], operation: => IO[A]) =
+    mutex.lock.use { _ =>
+      for
+        pending <- (submitted.complete(()).void *> operation).start
+        _       <- submitted.get
+        _       <- IO.cede
+        _       <- IO.sleep(10.seconds)
+      yield pending
+    }
+
   private def registerConnection(manager: EditorSessionManager[IO], editor: EditorId, document: TabId) =
-    manager.register(editor, alias, maybeSession = None).flatMap(requireSession).flatMap(session =>
+    manager.register(editor, alias, maybeSession = None).flatMap(requireSession).flatMap { session =>
       manager.bind(session.id, document).flatMap(requireConnection)
-    )
+    }
 
   private def requireLock(result: SelectResult) = result match
     case SelectResult.Owned(lock, _) => lock.pure[IO]
@@ -1016,9 +1057,9 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     Mutex[IO].flatMap(mutex => buildCoordinatedManager(mutex, IdGenerator.make[IO]))
 
   private def buildCoordinatedManager(mutex: Mutex[IO], identity: IdGenerator[IO]) =
-    given Mutex[IO]       = mutex
+    val mutationLock      = MutationLock.fromMutex(mutex)
     given IdGenerator[IO] = identity
-    EditorSessionManager.make[IO](lease = 30L)
+    EditorSessionManager.make[IO](lease = 30L, mutationLock)
 
   private def requireSession(result: RegisterResult) = result match
     case RegisterResult.Ready(session)     => session.pure[IO]
