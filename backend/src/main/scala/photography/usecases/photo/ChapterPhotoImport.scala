@@ -51,20 +51,20 @@ object ChapterPhotoImport:
       }.flatMap { case (request, changed) => invalidateInventory(album, chapter).whenA(changed).as(request) }
 
     override def launch(request: Request): F[Scheduling] =
-      val launch = summon[Mutex[F]].lock.surround:
+      val scheduleWorker = summon[Mutex[F]].lock.surround:
         state.get.flatMap: current =>
           current.get(request.chapter).flatMap(_.maybeEntry) match
             case Some(entry) if entry.request === request && entry.maybeWorker.isEmpty && isActive(entry.status) =>
-              supervisor.supervise(run(request)).flatMap: worker =>
-                val register = state.update: current =>
+              supervisor.supervise(runImport(request)).flatMap: worker =>
+                val registerWorker = state.update: current =>
                   current.updatedWith(request.chapter): maybeEntry =>
                     maybeEntry.map: feedback =>
                       val maybeEntry = feedback.maybeEntry.map(_.copy(maybeWorker = worker.some, previous = Vector.empty[Fiber[F, Throwable, Unit]]))
                       feedback.copy(maybeEntry = maybeEntry)
-                register.as((Scheduling.Queued, entry.previous))
+                registerWorker.as((Scheduling.Queued, entry.previous))
             case _ => (Scheduling.Coalesced, Vector.empty[Fiber[F, Throwable, Unit]]).pure[F]
       Async[F].uncancelable: _ =>
-        launch.flatMap { case (scheduling, previous) =>
+        scheduleWorker.flatMap { case (scheduling, previous) =>
           val cancelPrevious = previous.traverse_(worker => supervisor.supervise(worker.cancel).void)
           cancelPrevious.as(scheduling)
         }.handleErrorWith: error =>
@@ -88,15 +88,15 @@ object ChapterPhotoImport:
         val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]))
         ExecutionOutcome(feedback.maybeEntry.fold[Status](Status.Idle)(_.status), feedback.retirementIssues)
 
-    private def run(request: Request) =
-      val guarded = ImportTransaction.make(request)
-      val manager = buildManager(guarded)
-      val started = summon[Mutex[F]].lock.surround(recordStatus(request, Status.Running))
+    private def runImport(request: Request) =
+      val guarded     = ImportTransaction.make(request)
+      val manager     = buildManager(guarded)
+      val markRunning = summon[Mutex[F]].lock.surround(recordStatus(request, Status.Running))
       summon[Semaphore[F]].permit.use: _ =>
-        started.flatMap: current =>
-          manager.refresh(request.chapter, request.source).flatMap(result => finish(request, result)).void.whenA(current)
+        markRunning.flatMap: isCurrent =>
+          manager.refresh(request.chapter, request.source).flatMap(result => recordImportCompletion(request, result)).void.whenA(isCurrent)
 
-    private def finish(request: Request, result: PhotoManager.RefreshResult) =
+    private def recordImportCompletion(request: Request, result: PhotoManager.RefreshResult) =
       recordStatus(request, Status.Finished(result)).flatTap: changed =>
         Logger[F].warn(s"Photo import finished with issues for album ${request.album.value}, chapter ${request.chapter.value}: ${result.issues}")
           .whenA(changed && result.issues.nonEmpty)
