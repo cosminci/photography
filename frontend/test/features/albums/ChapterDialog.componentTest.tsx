@@ -1,10 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChapterDialog } from "../../../src/features/albums/workspace/ChapterDialog";
-import { CountryPicker } from "../../../src/features/albums/workspace/CountryPicker";
-import { ChapterGearFields } from "../../../src/features/albums/workspace/ChapterGearFields";
-import { GearCatalogDialog } from "../../../src/features/albums/workspace/GearCatalogDialog";
 import type { ContentSave, createContentSave } from "../../../src/features/albums/workspace/ContentSave";
 import type { ChapterDetails } from "../../../src/features/albums/model/Workspace";
 import type { CameraSelection } from "../../../src/features/albums/model/Gear";
@@ -12,10 +10,7 @@ import { AlbumRequestError } from "../../../src/features/albums/model/Album";
 import { buildAlbumClient } from "./AlbumClientStub";
 
 const saveFactory = vi.hoisted(() => vi.fn());
-vi.mock("../../../src/features/albums/workspace/ContentSave", () => ({ createContentSave: saveFactory }));
-vi.mock("../../../src/features/albums/workspace/CountryPicker", () => ({ CountryPicker: vi.fn(() => null) }));
-vi.mock("../../../src/features/albums/workspace/ChapterGearFields", () => ({ ChapterGearFields: vi.fn(() => null) }));
-vi.mock("../../../src/features/albums/workspace/GearCatalogDialog", () => ({ GearCatalogDialog: vi.fn(() => null) }));
+vi.mock(import("../../../src/features/albums/workspace/ContentSave"), () => ({ createContentSave: saveFactory }));
 
 type Props = Parameters<typeof ChapterDialog>[0];
 interface GearDraft {
@@ -34,10 +29,22 @@ const details: ChapterDetails = {
   sourceFolder: "/photos/Kyoto",
 };
 const chapter = { ...details, id: "chapter", description: "" };
-const countries = [{ id: "jp", name: "Japan", code: "JP" }];
+const japan = { id: "jp", name: "Japan", code: "JP" };
+const romania = { id: "ro", name: "Romania", code: "RO" };
+const countries = [japan, romania];
 const camera = { id: "camera", code: "Camera", name: "Camera", kind: "fixed_lens" as const };
 const selection = [{ cameraId: camera.id, lensIds: [] }];
 const catalog = { cameras: [camera], lenses: [] };
+const body = {
+  id: "body",
+  code: "body",
+  name: "Body",
+  kind: "interchangeable_lens" as const,
+  mount: "sony_e" as const,
+  sensorFormat: "aps_c" as const,
+};
+const lens = { id: "lens", code: "lens", name: "Lens", mount: "sony_e" as const, coverage: "aps_c" as const };
+const lensCatalog = { cameras: [body], lenses: [lens] };
 const receipt = { id: chapter.id, scheduling: "not-requested" as const };
 const nativeShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 const nativeClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
@@ -57,11 +64,11 @@ describe("ChapterDialog", () => {
       },
     });
   });
-  beforeEach(() => {
-    saveFactory.mockReset();
-    vi.mocked(CountryPicker).mockClear();
-    vi.mocked(ChapterGearFields).mockClear();
-    vi.mocked(GearCatalogDialog).mockClear();
+  beforeEach(async () => {
+    const { createContentSave: createRealContentSave } = await vi.importActual<{ createContentSave: typeof createContentSave }>(
+      "../../../src/features/albums/workspace/ContentSave",
+    );
+    saveFactory.mockReset().mockImplementation(createRealContentSave);
   });
   afterEach(cleanup);
   afterAll(() => {
@@ -71,57 +78,44 @@ describe("ChapterDialog", () => {
     else Object.defineProperty(HTMLDialogElement.prototype, "close", nativeClose);
   });
 
-  it("should forward saved resources and child selections and submit complete metadata before changed gear", async () => {
-    const pending = deferred<undefined>();
-    const authority = () => 7;
-    const built = build({ props: { maybeAuthority: authority } });
-    built.metadata.state.commit.mockReturnValue(pending.promise);
-    await ready();
-    const picker = required(vi.mocked(CountryPicker).mock.lastCall?.[0]);
-    const fields = required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]);
-
-    expect(picker.countries).toEqual(countries);
-    expect(picker.selected).toEqual(details.countries);
-    expect(picker.disabled).toBe(false);
-    expect(fields.catalog).toEqual(catalog);
-    expect(fields.selected).toEqual([]);
-    expect(fields.disabled).toBe(false);
-    picker.onChange(["jp"]);
-    fields.onChange(selection);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
-    expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith(details);
-    expect(built.metadata.state.commit).toHaveBeenCalledExactlyOnceWith(true);
-    expect(built.gear.state.begin).toHaveBeenCalledExactlyOnceWith({ chapterId: chapter.id, cameras: selection });
-    expect(built.gear.state.commit).not.toHaveBeenCalled();
-
-    const savedId = await built.metadata.options().save(details);
-    built.metadata.options().onCompleted?.(details, savedId);
-    built.metadata.options().onSaved(savedId, details);
-    pending.resolve(undefined);
-    await waitFor(() => {
-      expect(built.gear.state.commit).toHaveBeenCalledExactlyOnceWith(true);
+  it("should save country changes before saving selected gear", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<typeof receipt>();
+    const built = build({
+      realSaves: true,
+      props: { save: vi.fn().mockReturnValue(pending.promise) },
+      client: { readChapterGear: vi.fn().mockResolvedValueOnce([]).mockResolvedValue(selection) },
     });
-    await built.gear.options().save({ chapterId: chapter.id, cameras: selection });
-    built.gear.options().onCompleted?.({ chapterId: chapter.id, cameras: selection }, selection);
-    built.gear.options().onSaved(selection, { chapterId: chapter.id, cameras: selection });
+    await ready();
+    const edited = { ...details, countries: [romania.id] };
 
-    expect(built.props.save).toHaveBeenCalledExactlyOnceWith(details);
+    await user.click(screen.getByRole("button", { name: "Remove Japan" }));
+    await user.type(screen.getByRole("combobox", { name: "Search countries" }), "Romania{Enter}");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Camera" }));
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
+    expect(screen.getByRole("button", { name: "Remove Romania" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Manage catalog" })).toBeDisabled();
+    expect(built.props.save).toHaveBeenCalledExactlyOnceWith(edited);
+    expect(built.client.saveChapterGear).not.toHaveBeenCalled();
+    expect(built.props.onSaved).not.toHaveBeenCalled();
+
+    pending.resolve(receipt);
+    await waitFor(() => {
+      expect(built.props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
+    });
     expect(built.client.saveChapterGear).toHaveBeenCalledExactlyOnceWith("album", chapter.id, selection);
-    expect(built.props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
-    expect(built.props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
-    expect(built.metadata.options().maybeAuthority).toBe(authority);
-    expect(built.gear.options().maybeAuthority).toBe(authority);
-    expect(built.gear.options().equal(selection, { chapterId: chapter.id, cameras: selection })).toBe(true);
-    expect(built.gear.options().equal([], { chapterId: chapter.id, cameras: selection })).toBe(false);
+    expect(built.props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details: edited, gear: selection });
   });
 
   it.each([false, true])("should not start remaining gear after the editor is disposed with changedGear=%s", async (changedGear) => {
+    const user = userEvent.setup();
     const pending = deferred<undefined>();
     const built = build();
     built.metadata.state.commit.mockReturnValue(pending.promise);
     await ready();
-    if (changedGear) required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onChange(selection);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
+    if (changedGear) await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Camera" }));
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
     const savedId = await built.metadata.options().save(details);
     built.metadata.options().onSaved(savedId, details);
 
@@ -231,35 +225,41 @@ describe("ChapterDialog", () => {
     expect(built.props.save).not.toHaveBeenCalled();
   });
 
-  it("should validate selected gear before metadata and allow closing a rejected gear phase without another metadata write", async () => {
-    const body = {
-      id: "body",
-      code: "body",
-      name: "Body",
-      kind: "interchangeable_lens" as const,
-      mount: "sony_e" as const,
-      sensorFormat: "aps_c" as const,
-    };
-    const lens = { id: "lens", code: "lens", name: "Lens", mount: "sony_e" as const, coverage: "aps_c" as const };
-    const built = build({ client: { readGearCatalog: vi.fn().mockResolvedValue({ cameras: [body], lenses: [lens] }) } });
+  it("should reject a camera without a lens before saving metadata", async () => {
+    const user = userEvent.setup();
+    const built = build({ realSaves: true, client: { readGearCatalog: vi.fn().mockResolvedValue(lensCatalog) } });
     await ready();
-    const fields = required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]);
 
-    fields.onChange([{ cameraId: body.id, lensIds: [] }]);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Body" }));
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+
     expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one lens");
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    fields.onChange([{ cameraId: body.id, lensIds: [lens.id] }]);
-    fireEvent.click(screen.getByRole("button", { name: "Save chapter" }));
-    const savedId = await built.metadata.options().save(details);
-    built.metadata.options().onSaved(savedId, details);
-    built.gear.setError("Gear rejected.");
-    expect(screen.getByRole("alert")).toHaveTextContent("Chapter details are saved; gear remains unresolved. Gear rejected.");
-    fireEvent.click(within(screen.getByRole("form", { name: "Chapter details" })).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("combobox", { name: "Add lens for Body" })).toBeEnabled();
+    expect(built.props.save).not.toHaveBeenCalled();
+    expect(built.client.saveChapterGear).not.toHaveBeenCalled();
+  });
 
+  it("should allow closing a rejected gear phase without another metadata write", async () => {
+    const user = userEvent.setup();
+    const built = build({
+      realSaves: true,
+      client: {
+        readGearCatalog: vi.fn().mockResolvedValue(lensCatalog),
+        saveChapterGear: vi.fn().mockRejectedValue(new AlbumRequestError(409, "Gear rejected.")),
+      },
+    });
+    await ready();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Body" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Add lens for Body" }), screen.getByRole("option", { name: "Lens" }));
+
+    await user.click(screen.getByRole("button", { name: "Save chapter" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(screen.getByRole("form", { name: "Chapter details" })).getByRole("button", { name: "Close" }));
+
+    expect(alert).toHaveTextContent("Chapter details are saved; gear remains unresolved. Gear rejected.");
+    expect(built.client.saveChapterGear).toHaveBeenCalledExactlyOnceWith("album", chapter.id, [{ cameraId: body.id, lensIds: [lens.id] }]);
     expect(built.props.save).toHaveBeenCalledExactlyOnceWith(details);
     expect(built.props.onSaved).toHaveBeenCalledExactlyOnceWith(receipt);
-    expect(built.metadata.state.commit).toHaveBeenCalledOnce();
   });
 
   it("should record an unchanged source as a book edit and a changed source as a history boundary", async () => {
@@ -276,29 +276,68 @@ describe("ChapterDialog", () => {
     expect(built.props.onBookSaved).toHaveBeenCalledOnce();
   });
 
-  it("should retain a failed gear acquisition and metadata draft until retry and forward catalog management", async () => {
+  it("should retain the metadata draft when retrying failed gear acquisition", async () => {
+    const user = userEvent.setup();
     const gearCatalog = vi.fn().mockRejectedValueOnce(new Error("Catalog offline")).mockResolvedValue(catalog);
-    const built = build({ client: { readGearCatalog: gearCatalog } });
-    await screen.findByRole("alert");
-    fireEvent.input(screen.getByRole("textbox", { name: "Location / name" }), { target: { value: "Retained location" } });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    const built = build({ realSaves: true, client: { readGearCatalog: gearCatalog } });
+    const error = await screen.findByRole("alert");
+    const location = screen.getByRole("textbox", { name: "Location / name" });
+    await user.clear(location);
+    await user.type(location, "Retained location");
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Load saved chapter gear before saving.");
-    expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry gear" }));
+    expect(error).toHaveTextContent("The request could not be completed. Please try again.");
+    expect(screen.getByRole("button", { name: "Save chapter" })).toBeDisabled();
+    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    expect(error).toHaveTextContent("Load saved chapter gear before saving.");
+    expect(built.props.save).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Retry gear" }));
     await ready();
-    expect(screen.getByRole("textbox", { name: "Location / name" })).toHaveValue("Retained location");
-    const opener = screen.getByRole<HTMLButtonElement>("button", { name: "Save chapter" });
-    required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onManage(opener);
-    const managed = required(vi.mocked(GearCatalogDialog).mock.lastCall?.[0]);
-    expect(managed.client).toBe(built.client);
-    managed.onChanged({ cameras: [], lenses: [] });
-    expect(required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).catalog).toEqual({ cameras: [], lenses: [] });
-    managed.onClose();
-    managed.returnFocus();
+
+    expect(location).toHaveValue("Retained location");
+    expect(screen.getByRole("option", { name: "Camera" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("should refresh chapter gear choices from the catalog editor and return focus to its opener", async () => {
+    const user = userEvent.setup();
+    const renamed = { ...camera, name: "Travel camera" };
+    const readGearCatalog = vi
+      .fn()
+      .mockResolvedValueOnce(catalog)
+      .mockResolvedValueOnce(catalog)
+      .mockResolvedValue({ cameras: [renamed], lenses: [] });
+    const built = build({ realSaves: true, client: { readGearCatalog, updateCamera: vi.fn().mockResolvedValue(undefined) } });
+    await ready();
+    const opener = screen.getByRole("button", { name: "Manage catalog" });
+
+    await user.click(opener);
+    const editor = within(screen.getByRole("dialog", { name: "Gear catalog" }));
+    await user.click(await editor.findByRole("button", { name: "Edit Camera" }));
+    const name = editor.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, renamed.name);
+    await user.click(editor.getByRole("button", { name: "Save" }));
+    await user.click(await editor.findByRole("button", { name: "Close" }));
+
+    expect(built.client.updateCamera).toHaveBeenCalledExactlyOnceWith(camera.id, { kind: camera.kind, code: camera.code, name: renamed.name });
+    expect(screen.queryByRole("dialog", { name: "Gear catalog" })).not.toBeInTheDocument();
+    const choices = within(screen.getByRole("combobox", { name: "Add camera" }));
+    expect(choices.getByRole("option", { name: renamed.name })).toBeInTheDocument();
+    expect(choices.queryByRole("option", { name: camera.name })).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("should close a canceled chapter edit without saving", async () => {
+    const user = userEvent.setup();
+    const built = build({ realSaves: true });
+    await ready();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
     expect(built.props.onClose).toHaveBeenCalledOnce();
+    expect(built.props.save).not.toHaveBeenCalled();
+    expect(built.client.saveChapterGear).not.toHaveBeenCalled();
   });
 
   it.each(["resolve", "reject"] as const)("should abort pending initial gear acquisition and ignore its late $outcome", async (outcome) => {
@@ -318,7 +357,7 @@ describe("ChapterDialog", () => {
       pending.reject(new Error("Offline after closing"));
       await expect(pending.promise).rejects.toThrow("Offline after closing");
     }
-    expect(ChapterGearFields).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Gear" })).not.toBeInTheDocument();
     expect(built.props.onSaved).not.toHaveBeenCalled();
   });
 
@@ -366,33 +405,36 @@ describe("ChapterDialog", () => {
     expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith({ ...details, start: "2025-12-30", end: "2026-01-02" });
   });
   it("should acquire creation defaults, require an explicit type and submit Home metadata without vacation fields", async () => {
+    const user = userEvent.setup();
     const client = buildAlbumClient({ readGearCatalog: vi.fn().mockResolvedValue(catalog), readChapters: vi.fn().mockResolvedValue([]) });
     const built = build({
       props: {
         chapter: undefined,
         homeAvailable: true,
-        countries: [...countries, { id: "ro", name: "Romania", code: "RO" }],
         resources: { client, albumId: "album", maybeChapterId: undefined },
       },
     });
     await ready("Add chapter");
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    const addChapter = screen.getByRole("button", { name: "Add chapter" });
+    await user.click(addChapter);
     expect(screen.getByRole("alert")).toHaveTextContent("Choose a chapter type.");
     const kind = screen.getByRole("combobox", { name: "Chapter type" });
-    fireEvent.change(kind, { target: { value: "vacation" } });
-    const picker = required(vi.mocked(CountryPicker).mock.lastCall?.[0]);
-    expect(picker.selected).toEqual(["ro"]);
+    await user.selectOptions(kind, screen.getByRole("option", { name: "Vacation" }));
+    expect(screen.getByRole("button", { name: "Remove Romania" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Location / name" })).toBeInTheDocument();
-    fireEvent.change(kind, { target: { value: "" } });
-    fireEvent.change(kind, { target: { value: "home" } });
-    picker.onChange(["jp"]);
-    fireEvent.input(screen.getByRole("textbox", { name: "Photo folder" }), { target: { value: "/photos/MyHome" } });
+    await user.selectOptions(kind, screen.getByRole("option", { name: "Choose a type" }));
+    await user.selectOptions(kind, screen.getByRole("option", { name: "Home" }));
+    await user.click(screen.getByRole("button", { name: "Remove Romania" }));
+    await user.click(screen.getByRole("option", { name: "Japan (JP)" }));
+    const folder = screen.getByRole("textbox", { name: "Photo folder" });
+    await user.clear(folder);
+    await user.type(folder, "/photos/MyHome");
     const home = { kind: "home" as const, countries: ["jp"], sourceFolder: "/photos/MyHome" };
 
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    await user.click(addChapter);
     expect(built.metadata.state.begin).toHaveBeenCalledExactlyOnceWith(home);
     built.metadata.setDraft({ original: home, value: home });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    await user.click(addChapter);
     expect(built.metadata.state.change).toHaveBeenCalledExactlyOnceWith(home);
     built.metadata.setUnavailable("Saving content. Please wait.");
     fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
@@ -408,6 +450,8 @@ describe("ChapterDialog", () => {
     setAuthority(2);
 
     expect(await built.gear.options().read(draft)).toEqual([]);
+    expect(built.gear.options().equal(selection, draft)).toBe(true);
+    expect(built.gear.options().equal([], draft)).toBe(false);
     built.gear.options().onCompleted?.(draft, selection);
     expect(built.props.onBookSaved).toHaveBeenLastCalledWith({ details, gear: [] }, { details, gear: selection });
     const metadata = deferred<readonly (typeof chapter)[]>();
@@ -431,14 +475,15 @@ describe("ChapterDialog", () => {
   });
 
   it("should resume remaining gear only after independently confirmed metadata readback and retain subsequent gear reconciliation", async () => {
+    const user = userEvent.setup();
     const readback = deferred<undefined>();
     const built = build();
     await ready();
-    required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onChange(selection);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Add camera" }), screen.getByRole("option", { name: "Camera" }));
     built.metadata.setRecovery("uncertain");
     built.metadata.state.reconcile.mockReturnValue(readback.promise);
 
-    fireEvent.click(screen.getByRole("button", { name: "Read saved chapter" }));
+    await user.click(screen.getByRole("button", { name: "Read saved chapter" }));
     built.metadata.options().onSaved(chapter.id, details);
     built.metadata.setRecovery(undefined);
     readback.resolve(undefined);
@@ -448,37 +493,39 @@ describe("ChapterDialog", () => {
 
     expect(built.gear.state.begin).toHaveBeenCalledExactlyOnceWith({ chapterId: chapter.id, cameras: selection });
     built.gear.setRecovery("acknowledged");
-    fireEvent.click(screen.getByRole("button", { name: "Read saved chapter" }));
+    await user.click(screen.getByRole("button", { name: "Read saved chapter" }));
     expect(built.gear.state.reconcile).toHaveBeenCalledOnce();
     expect(built.props.save).not.toHaveBeenCalled();
     built.gear.setRecovery(undefined);
     built.gear.setDraft({ original: { chapterId: chapter.id, cameras: [] }, value: { chapterId: chapter.id, cameras: selection } });
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    await user.click(screen.getByRole("button", { name: "Save gear" }));
     await waitFor(() => {
       expect(built.gear.state.change).toHaveBeenCalledWith({ chapterId: chapter.id, cameras: selection });
     });
     expect(built.metadata.state.commit).not.toHaveBeenCalled();
-    required(vi.mocked(ChapterGearFields).mock.lastCall?.[0]).onChange([]);
-    fireEvent.submit(screen.getByRole("form", { name: "Chapter details" }));
+    await user.click(screen.getByRole("button", { name: "Remove Camera from chapter" }));
+    await user.click(screen.getByRole("button", { name: "Save gear" }));
     await waitFor(() => {
       expect(built.props.onReconciled).toHaveBeenCalledExactlyOnceWith(chapter.id);
     });
   });
 });
 
-function build(overrides: { props?: Partial<Props>; client?: Partial<Props["resources"]["client"]> } = {}) {
+function build(overrides: { props?: Partial<Props>; client?: Partial<Props["resources"]["client"]>; realSaves?: boolean } = {}) {
   const metadata = saveState<ChapterDetails>();
   const gear = saveState<GearDraft>();
   let metadataOptions: MetadataOptions | undefined;
   let gearOptions: GearOptions | undefined;
-  saveFactory.mockImplementationOnce((options: GearOptions) => {
-    gearOptions = options;
-    return gear.state;
-  });
-  saveFactory.mockImplementationOnce((options: MetadataOptions) => {
-    metadataOptions = options;
-    return metadata.state;
-  });
+  if (overrides.realSaves !== true) {
+    saveFactory.mockImplementationOnce((options: GearOptions) => {
+      gearOptions = options;
+      return gear.state;
+    });
+    saveFactory.mockImplementationOnce((options: MetadataOptions) => {
+      metadataOptions = options;
+      return metadata.state;
+    });
+  }
   const client = buildAlbumClient({
     readGearCatalog: vi.fn().mockResolvedValue(catalog),
     readChapterGear: vi.fn().mockResolvedValue([]),
