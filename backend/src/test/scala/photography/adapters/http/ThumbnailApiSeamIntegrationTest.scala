@@ -19,8 +19,8 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
   private val uri                           = Uri.unsafeFromString(s"/thumbnails/${location.value}/$version.jpg")
 
   test("should translate versioned delivery into immutable JPEG responses and honor conditional GET and HEAD"):
-    val calls            = Ref.unsafe[IO, Vector[ThumbnailRead]](Vector.empty)
-    val app              = PublicRoutes(ThumbnailApi.make(buildStorage(calls, ThumbnailStorage.ReadResult.Read(bytes).pure[IO]))).orNotFound
+    val refs             = Refs()
+    val app              = PublicRoutes(ThumbnailApi.make(buildStorage(refs, ThumbnailStorage.ReadResult.Read(bytes).pure[IO]))).orNotFound
     val conditions       = Vector("*" -> Status.NotModified, s"""W/"$version"""" -> Status.NotModified, """"different"""" -> Status.Ok)
     val conditionalReads = conditions.traverse { case (condition, expected) =>
       app.run(Request[IO](Method.GET, uri).putHeaders("If-None-Match" -> condition)).flatMap: value =>
@@ -30,7 +30,7 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
     for
       response  <- app.run(Request[IO](Method.GET, uri))
       actual    <- response.body.compile.toVector
-      requested <- calls.get
+      requested <- refs.reads.get
       head      <- app.run(Request[IO](Method.HEAD, uri))
       headBody  <- head.body.compile.toVector
       cached    <- conditionalReads
@@ -49,8 +49,8 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
       }
 
   test("should reject traversal and malformed paths without invoking delivery and translate missing and failed reads"):
-    val calls     = Ref.unsafe[IO, Vector[ThumbnailRead]](Vector.empty)
-    val forbidden = buildStorage(calls, ThumbnailStorage.ReadResult.NotFound.pure[IO])
+    val refs      = Refs()
+    val forbidden = buildStorage(refs, ThumbnailStorage.ReadResult.NotFound.pure[IO])
     val paths     = Vector(
       "/thumbnails/../original.jpg",
       s"/thumbnails/${location.value}/../original.jpg",
@@ -68,22 +68,25 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(r.status, Status.NotFound)
     }
     val failedReads = failures.traverse { result =>
-      val service = buildStorage(calls, result.pure[IO])
+      val service = buildStorage(refs, result.pure[IO])
       PublicRoutes(ThumbnailApi.make(service)).orNotFound.run(Request[IO](uri = uri)).map(_.status)
     }
     for
       _         <- excluded
       statuses  <- failedReads
-      requested <- calls.get
+      requested <- refs.reads.get
     yield
       assertEquals(statuses, Vector(Status.NotFound, Status.InternalServerError))
       assertEquals(requested, Vector.fill(2)(ThumbnailRead(location, version)))
 
   final private case class ThumbnailRead(location: ThumbnailLocation, version: String :| Not[Blank])
-  private def buildStorage(calls: Ref[IO, Vector[ThumbnailRead]], response: IO[ThumbnailStorage.ReadResult]) =
+  final private case class Refs():
+    val reads: Ref[IO, Vector[ThumbnailRead]] = Ref.unsafe(Vector.empty)
+
+  private def buildStorage(refs: Refs, response: IO[ThumbnailStorage.ReadResult]) =
     new ThumbnailStorage[IO]:
       override def readThumbnail(id: ThumbnailLocation, requestedVersion: String :| Not[Blank]) =
-        calls.update(_ :+ ThumbnailRead(id, requestedVersion)) >> response
+        refs.reads.update(_ :+ ThumbnailRead(id, requestedVersion)) >> response
       override def storeThumbnail(id: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
         new AssertionError("Unexpected write").raiseError[IO, ThumbnailStorage.StoreResult]
       override def removeThumbnail(id: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =

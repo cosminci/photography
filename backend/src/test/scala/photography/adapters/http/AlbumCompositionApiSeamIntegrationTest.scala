@@ -22,59 +22,61 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   private val path           = s"/api/albums/${album.value}/composition"
 
   test("should expose ordered membership without acquiring spread geometry"):
-    val calls        = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
+    val refs         = Refs()
     val members      = NonEmptyList.of(opening, chapterOpening)
     val spreadsField = "spreads" -> Json.arr(
       Json.obj("id" -> Json.fromString(opening.id.value.toString), "chapter"        -> Json.Null),
       Json.obj("id" -> Json.fromString(chapterOpening.id.value.toString), "chapter" -> Json.fromString(chapter.value.toString))
     )
-    val expected = Json.obj(spreadsField)
+    val expectedComposition = Json.obj(spreadsField)
 
     for
-      response  <- read(buildRepository(calls, CompositionResult.Found(members).pure[IO]), path)
+      response  <- requestComposition(buildRepository(refs, CompositionResult.Found(members).pure[IO]), path)
       body      <- response.as[Json]
-      requested <- calls.get
+      requested <- refs.compositionReads.get
     yield
       assertEquals(response.status, Status.Ok)
-      assertEquals(body, expected)
+      assertEquals(body, expectedComposition)
       assertEquals(response.headers.get[`Cache-Control`], `Cache-Control`(CacheDirective.`no-store`).some)
       assertEquals(requested, Vector(album))
 
   test("should preserve absent ownership and reject noncanonical IDs before reading"):
-    val calls  = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
-    val absent = buildRepository(calls, CompositionResult.AlbumNotFound.pure[IO])
+    val refs       = Refs()
+    val repository = buildRepository(refs, CompositionResult.AlbumNotFound.pure[IO])
 
     for
-      missing     <- read(absent, path)
+      missing     <- requestComposition(repository, path)
       missingBody <- missing.as[Json]
-      invalid     <- read(absent, "/api/albums/1-1-1-1-1/composition")
+      invalid     <- requestComposition(repository, "/api/albums/1-1-1-1-1/composition")
       invalidBody <- invalid.as[Json]
-      requested   <- calls.get
+      requested   <- refs.compositionReads.get
     yield
-      val expected = Json.obj("code" -> Json.fromString("album_not_found"))
+      val albumNotFoundError = Json.obj("code" -> Json.fromString("album_not_found"))
       assertEquals(missing.status, Status.NotFound)
       assertEquals(invalid.status, Status.NotFound)
-      assertEquals(missingBody, expected)
-      assertEquals(invalidBody, expected)
+      assertEquals(missingBody, albumNotFoundError)
+      assertEquals(invalidBody, albumNotFoundError)
       assertEquals(requested, Vector(album))
 
   test("should expose unavailable composition rather than successful empty membership"):
-    val calls      = Ref.unsafe[IO, Vector[AlbumId]](Vector.empty)
-    val repository = buildRepository(calls, CompositionResult.Failed(Failure.Unavailable).pure[IO])
+    val repository = buildRepository(Refs(), CompositionResult.Failed(Failure.Unavailable).pure[IO])
 
     for
-      response <- read(repository, path)
+      response <- requestComposition(repository, path)
       body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.InternalServerError)
       assertEquals(body, Json.obj("code" -> Json.fromString("service_failure")))
 
-  private def buildRepository(calls: Ref[IO, Vector[AlbumId]], result: IO[CompositionResult]): AlbumCompositionRepository.MembershipRead[IO] =
+  final private case class Refs():
+    val compositionReads: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
+
+  private def buildRepository(refs: Refs, result: IO[CompositionResult]): AlbumCompositionRepository.MembershipRead[IO] =
     new AlbumCompositionRepository.MembershipRead[IO]:
       override def readComposition(id: AlbumId): IO[CompositionResult] =
-        calls.update(_ :+ id) >> result
+        refs.compositionReads.update(_ :+ id) >> result
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         new AssertionError("Unexpected targeted opening read").raiseError[IO, AlbumCompositionRepository.OpeningResult]
 
-  private def read(repository: AlbumCompositionRepository.MembershipRead[IO], path: String) =
+  private def requestComposition(repository: AlbumCompositionRepository.MembershipRead[IO], path: String) =
     PublicRoutes(AlbumCompositionApi.make(repository)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))

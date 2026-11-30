@@ -21,25 +21,25 @@ final class CountryApiSeamIntegrationTest extends CatsEffectSuite:
     val countriesField = "countries" -> Json.arr(
       Json.obj("id" -> Json.fromString(country.id.value.toString), "name" -> Json.fromString("Romania"), "code" -> Json.fromString("RO"))
     )
-    val expected = Json.obj(countriesField)
+    val expectedCatalog = Json.obj(countriesField)
 
     for
-      response <- read(CountryRepository.ListResult.Listed(NonEmptyList.one(country)))
+      response <- requestCountryCatalog(CountryRepository.ListResult.Listed(NonEmptyList.one(country)))
       body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.Ok)
-      assertEquals(body, expected)
+      assertEquals(body, expectedCatalog)
       assertEquals(response.headers.get[`Cache-Control`], `Cache-Control`(CacheDirective.`no-store`).some)
 
   test("should expose a failed catalog read rather than an empty catalog"):
     for
-      response <- read(CountryRepository.ListResult.Failed)
+      response <- requestCountryCatalog(CountryRepository.ListResult.Failed)
       body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.InternalServerError)
       assertEquals(body, Json.obj("code" -> Json.fromString("service_failure")))
 
-  private def read(result: CountryRepository.ListResult) =
+  private def requestCountryCatalog(result: CountryRepository.ListResult) =
     val repository = new CountryRepository[IO]:
       override def list: IO[CountryRepository.ListResult] = result.pure[IO]
     PublicRoutes(CountryApi.make(repository)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString("/api/countries")))
