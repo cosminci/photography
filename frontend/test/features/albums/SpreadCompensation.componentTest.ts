@@ -34,13 +34,13 @@ describe("SpreadCompensation", () => {
   });
 
   it("should reject history without a chapter predecessor", () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
 
     expect(() => createSpreadCompensation({ ...built.operations, order: ["deleted"] })).toThrow("must follow a chapter opening");
   });
 
   it("should reject changed membership before granting access or writing", async () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
     built.client.readComposition.mockResolvedValue([...absent].reverse());
 
     expect(await built.action.applyHistoryStep("undo")).toEqual({
@@ -53,7 +53,7 @@ describe("SpreadCompensation", () => {
   });
 
   it("should stop creation when its predecessor is unavailable and retain a created identity if its grant is blocked", async () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
     built.operations.prepare.mockResolvedValueOnce("Reconnect first.");
 
     expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "Reconnect first." });
@@ -77,7 +77,7 @@ describe("SpreadCompensation", () => {
       expected: { kind: "uncertain", message: "Spread creation was not confirmed. Read saved membership before continuing." },
     },
   ])("should retain $expected.kind creation and recover by reading membership", async ({ failure, expected }) => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
     built.client.addSpread.mockRejectedValue(failure);
 
     expect(await built.action.applyHistoryStep("undo")).toEqual(expected);
@@ -91,7 +91,7 @@ describe("SpreadCompensation", () => {
   });
 
   it("should refuse to overwrite an externally edited recreation before creating placement compensation", async () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
     built.client.readPlacements.mockResolvedValue({
       ...spread,
       placements: [
@@ -123,7 +123,7 @@ describe("SpreadCompensation", () => {
       const apply = vi.fn().mockResolvedValue(outcome);
       const reconcile = vi.fn().mockResolvedValue({ kind: "saved" });
       vi.mocked(createPlacementCompensation).mockReturnValue({ actionLabel: "Restore placements", applyHistoryStep: apply, reconcile });
-      const built = build();
+      const built = buildSpreadCompensationFixture();
 
       expect(await built.action.applyHistoryStep("undo")).toEqual(expected);
       built.client.readComposition.mockResolvedValue(recreated);
@@ -148,7 +148,7 @@ describe("SpreadCompensation", () => {
   );
 
   it("should recheck access after the saved composition read and refuse changed contents", async () => {
-    const built = build(true);
+    const built = buildSpreadCompensationFixture(true);
     built.operations.prepare.mockResolvedValueOnce("View only.");
 
     expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "blocked", message: "View only." });
@@ -165,7 +165,7 @@ describe("SpreadCompensation", () => {
     { failure: new Error("Lost response"), saved: false, kind: "uncertain" },
     { failure: new Error("Lost response"), saved: true, kind: "uncertain" },
   ])("should recover $kind deletion by membership without replaying it when saved=$saved", async ({ failure, saved, kind }) => {
-    const built = build(true);
+    const built = buildSpreadCompensationFixture(true);
     built.client.deleteSpread.mockRejectedValue(failure);
 
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind });
@@ -176,7 +176,7 @@ describe("SpreadCompensation", () => {
   });
 
   it("should reconcile completed restoration, detect external changes and leave an absent restore unfinished", async () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
     built.client.readComposition.mockResolvedValue(recreated);
 
     expect(await built.action.reconcile("undo")).toEqual({ kind: "saved" });
@@ -190,7 +190,7 @@ describe("SpreadCompensation", () => {
   });
 
   it("should recreate under its returned identity and use that identity when redoing removal", async () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
 
     expect(await built.action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     built.client.readComposition.mockResolvedValue(recreated);
@@ -202,7 +202,7 @@ describe("SpreadCompensation", () => {
   });
 
   it("should refuse an ambiguous unacknowledged creation without issuing another write", async () => {
-    const built = build();
+    const built = buildSpreadCompensationFixture();
     built.client.addSpread.mockRejectedValue(new Error("Lost identity"));
 
     expect(await built.action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
@@ -215,23 +215,23 @@ describe("SpreadCompensation", () => {
   });
 });
 
-function build(included = false) {
-  const aliases = new Map([["deleted", included ? "deleted" : "new"]]);
+function buildSpreadCompensationFixture(spreadPresent = false) {
+  const aliases = new Map([["deleted", spreadPresent ? "deleted" : "new"]]);
   const client = {
     addSpread: vi.fn().mockResolvedValue("new"),
     deleteSpread: vi.fn().mockResolvedValue(undefined),
-    readPlacements: vi.fn().mockResolvedValue({ ...spread, id: included ? "deleted" : "new" }),
+    readPlacements: vi.fn().mockResolvedValue({ ...spread, id: spreadPresent ? "deleted" : "new" }),
     editPlacements: vi.fn(),
     readTemplates: vi.fn(),
     changeSpreadTemplate: vi.fn(),
-    readComposition: vi.fn().mockResolvedValue(included ? present : absent),
+    readComposition: vi.fn().mockResolvedValue(spreadPresent ? present : absent),
   };
   const operations = {
     album: "album",
     chapter: "chapter",
     spread,
     order: ["opening", "deleted", "next"],
-    present: included,
+    present: spreadPresent,
     identities: { resolve: (id: string) => aliases.get(id) ?? id, replace: vi.fn() },
     prepare: vi.fn().mockResolvedValue(undefined),
     removed: vi.fn(),
