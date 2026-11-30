@@ -9,7 +9,7 @@ permissions: {}
 jobs:
   automerge:
     name: Enable auto-merge for Dependabot
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -17,7 +17,19 @@ jobs:
       pull-requests: write
     steps:
       # Never checks out PR code: this runs with base-repo write permissions.
-      # Auto-merge only completes once the required "Verify changed components" check passes.
+      - name: Require verification ruleset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: |
+          branch=$(jq -rn --arg branch "$BASE_BRANCH" '$branch | @uri')
+          required=$(gh api --paginate "repos/$GITHUB_REPOSITORY/rules/branches/$branch" \
+            --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | index("Verify changed components") != null')
+          if ! grep -Fxq true <<< "$required"; then
+            echo "Auto-merge is blocked: Verify changed components is not required on $BASE_BRANCH" >&2
+            exit 1
+          fi
+
       - name: Enable squash auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
