@@ -25,7 +25,7 @@ module.exports = {
     {
       name: "no-orphans",
       comment: "No orphan modules (the entrypoint is exempt).",
-      severity: "warn",
+      severity: "error",
       from: { orphan: true, pathNot: ["\\.d\\.ts$", "(^|/)main\\.tsx?$"] },
       to: {},
     },

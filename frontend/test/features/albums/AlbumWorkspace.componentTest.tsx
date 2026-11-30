@@ -1,5 +1,6 @@
 import { createSignal, getOwner, runWithOwner, type JSX, type Owner } from "solid-js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AlbumWorkspace } from "../../../src/features/albums/workspace/AlbumWorkspace";
 import { AlbumAuthors } from "../../../src/features/albums/workspace/AlbumAuthors";
@@ -11,8 +12,6 @@ import { FullscreenReader } from "../../../src/features/albums/workspace/Fullscr
 import { PhotoPane } from "../../../src/features/albums/workspace/PhotoPane";
 import { TextEditor } from "../../../src/features/albums/workspace/TextEditor";
 import { TemplateSelector } from "../../../src/features/albums/workspace/TemplateSelector";
-import { SpreadConfirmation } from "../../../src/features/albums/workspace/SpreadConfirmation";
-import { BookHistoryControls } from "../../../src/features/albums/workspace/BookHistoryControls";
 import { BookExportControl } from "../../../src/features/albums/workspace/BookExportControl";
 import { createBookHistory, type HistoryAction } from "../../../src/features/albums/workspace/BookHistory";
 import { createPlacementSession } from "../../../src/features/albums/workspace/PlacementSession";
@@ -31,6 +30,7 @@ import { coverGeometries } from "./CoverGeometry";
 import { buildBookHistory } from "./BookHistoryStub";
 import { buildPlacementSession } from "./PlacementSessionStub";
 import { buildContentSave } from "./ContentSaveStub";
+import { useDialogs } from "./DialogStub";
 import { CompositionControls } from "../../../src/features/albums/workspace/CompositionControls";
 import { BrowserAlias } from "../../../src/features/editing/BrowserAlias";
 import { RetainedCaption } from "../../../src/features/albums/workspace/RetainedCaption";
@@ -44,12 +44,6 @@ vi.mock("../../../src/features/albums/workspace/ChapterDialog", () => ({ Chapter
 vi.mock("../../../src/features/albums/workspace/ChapterMetadata", () => ({ ChapterMetadata: vi.fn(recordChildOwner) }));
 vi.mock("../../../src/features/albums/workspace/TextEditor", () => ({ TextEditor: vi.fn(recordChildOwner) }));
 vi.mock("../../../src/features/albums/workspace/TemplateSelector", () => ({ TemplateSelector: vi.fn(recordChildOwner) }));
-vi.mock("../../../src/features/albums/workspace/SpreadConfirmation", () => ({
-  SpreadConfirmation: vi.fn(recordChildOwner),
-}));
-vi.mock("../../../src/features/albums/workspace/BookHistoryControls", () => ({
-  BookHistoryControls: vi.fn(recordChildOwner),
-}));
 vi.mock("../../../src/features/albums/workspace/BookExportControl", () => ({ BookExportControl: vi.fn(recordChildOwner) }));
 vi.mock("../../../src/features/albums/workspace/CompositionControls", () => ({
   CompositionControls: vi.fn(recordChildOwner),
@@ -162,6 +156,7 @@ const action: HistoryAction = {
 };
 const childOwners = new WeakMap<object, Owner | null>();
 
+useDialogs();
 beforeEach(() => {
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/albums/album");
@@ -413,7 +408,9 @@ describe("AlbumWorkspace", () => {
     latest(AlbumAuthors).onBlock("Finish authors");
 
     expect(latest(AlbumAuthors).unavailable).toBe("Finish name");
-    expect(latest(BookHistoryControls).unavailable).toBe("Finish name");
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo).toBeDisabled();
+    expect(undo).toHaveAccessibleDescription("Finish name");
     expect(editor.label).toBe("Album name");
     expect(editor.validate?.("")).toBeDefined();
     editor.onBlock(undefined);
@@ -477,24 +474,49 @@ describe("AlbumWorkspace", () => {
     );
   });
 
-  it("should delegate history traversal and reconciliation, then refresh once without implementing an undo engine", async () => {
+  it("should block history controls during traversal and refresh once per completed history action", async () => {
+    const user = userEvent.setup();
     const refs = buildRefs();
-    renderWorkspace(refs);
-    await settle();
-    const controls = latest(BookHistoryControls);
     const pending = deferred<undefined>();
+    refs.history.nextUndo.mockReturnValue(action);
+    refs.history.nextRedo.mockReturnValue(action);
     refs.history.traverse.mockReturnValueOnce(pending.promise);
+    renderWorkspace(refs);
+    const undo = await screen.findByRole("button", { name: "Undo: Configured compensation" });
+    const redo = screen.getByRole("button", { name: "Redo: Configured compensation" });
 
-    const traversal = controls.traverse("undo");
-    expect(latest(BookHistoryControls).unavailable).toBe("Finishing the history action. Please wait.");
+    await user.click(undo);
+    expect(redo).toBeDisabled();
+    expect(redo).toHaveAccessibleDescription("Finishing the history action. Please wait.");
+    await user.click(redo);
+    expect(refs.history.traverse.mock.calls).toEqual([["undo"]]);
+    expect(refs.onRefresh).not.toHaveBeenCalled();
     pending.resolve(undefined);
-    await traversal;
-    await controls.traverse("redo");
-    await controls.reconcile();
+    await waitFor(() => {
+      expect(redo).toBeEnabled();
+    });
+    await user.click(redo);
 
     expect(refs.history.traverse.mock.calls).toEqual([["undo"], ["redo"]]);
+    expect(refs.onRefresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("should offer a saved read instead of undo for an uncertain history action", async () => {
+    const user = userEvent.setup();
+    const refs = buildRefs();
+    refs.history.nextUndo.mockReturnValue(action);
+    refs.history.uncertain.mockReturnValue(true);
+    renderWorkspace(refs);
+    const undo = await screen.findByRole("button", { name: "Undo: Configured compensation" });
+    const recovery = await screen.findByRole("button", { name: "Read saved history action" });
+    expect(undo).toBeDisabled();
+    expect(undo).toHaveAccessibleDescription("Read saved content before continuing.");
+
+    await user.click(recovery);
+
+    expect(refs.history.traverse).not.toHaveBeenCalled();
     expect(refs.history.reconcile).toHaveBeenCalledOnce();
-    expect(refs.onRefresh).toHaveBeenCalledTimes(3);
+    expect(refs.onRefresh).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -525,31 +547,35 @@ describe("AlbumWorkspace", () => {
   });
 
   it("should preserve occupied-action confirmation and never replay a saved mutation after failed refresh", async () => {
+    const user = userEvent.setup();
     const refs = buildRefs();
-    refs.spreads.execute.mockRejectedValueOnce(new SpreadOccupiedError(2)).mockResolvedValue({ kind: "part", part: photoSpread.id });
+    const deletion = deferred<{ kind: "part"; part: string }>();
+    refs.spreads.execute.mockRejectedValueOnce(new SpreadOccupiedError(2)).mockReturnValueOnce(deletion.promise);
     renderWorkspace(refs, chapter.id);
     await settle();
     latest(ChapterOutline).onDelete(photoSpread.id, refs.opener);
-    await waitFor(() => {
-      expect(SpreadConfirmation).toHaveBeenCalledOnce();
-    });
-    const confirmation = latest(SpreadConfirmation);
-    expect(latest(BookHistoryControls).unavailable).toBe("Finish the spread confirmation.");
-    const occupied = { placements: confirmation.placements, deleting: confirmation.deleting };
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete occupied spread?" });
+    const confirm = within(dialog).getByRole("button", { name: "Confirm" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(dialog).toHaveAccessibleDescription(/This spread contains 2 placements\. Deleting releases all its photos\./);
+    expect(screen.getByRole("button", { name: "Undo" })).toHaveAccessibleDescription("Finish the spread confirmation.");
     refs.setWorkspaceError(new Error("Read failed"));
 
-    confirmation.onConfirm();
-    await waitFor(() => {
-      expect(refs.onRefresh).toHaveBeenCalledOnce();
-    });
-    await settle();
-
-    expect(occupied).toEqual({ placements: 2, deleting: true });
+    await user.click(confirm);
+    expect(confirm).toBeDisabled();
+    expect(cancel).toBeDisabled();
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Saving spread. Please wait.");
+    expect(refs.onRefresh).not.toHaveBeenCalled();
     expect(refs.spreads.execute.mock.lastCall?.[2]).toBe(true);
+    deletion.resolve({ kind: "part", part: photoSpread.id });
+
+    const retry = await screen.findByRole("button", { name: "Retry workspace" });
+    expect(dialog).not.toBeInTheDocument();
+    expect(refs.onRefresh).toHaveBeenCalledOnce();
     expect(refs.spreads.reconcile).not.toHaveBeenCalled();
     const acquisition = deferred<undefined>();
     refs.onRefresh.mockReturnValue(acquisition.promise);
-    fireEvent.click(screen.getByRole("button", { name: "Retry workspace" }));
+    await user.click(retry);
     refs.setWorkspaceError(undefined);
     acquisition.resolve(undefined);
     await waitFor(() => {
@@ -579,18 +605,22 @@ describe("AlbumWorkspace", () => {
     expect(refs.spreads.reconcile).toHaveBeenCalledOnce();
   });
 
-  it("should cancel confirmation, retry reconciliation independently and fence a mutation after disposal", async () => {
+  it("should cancel confirmation without saving and fence a later mutation after disposal", async () => {
+    const user = userEvent.setup();
     const refs = buildRefs();
     refs.spreads.execute.mockRejectedValueOnce(new SpreadOccupiedError(3)).mockResolvedValue({ kind: "part", part: chapter.id });
     renderWorkspace(refs, chapter.id);
     await settle();
     latest(ChapterOutline).onDelete(photoSpread.id, refs.opener);
-    await waitFor(() => {
-      expect(SpreadConfirmation).toHaveBeenCalledOnce();
-    });
-    latest(SpreadConfirmation).onCancel();
-    await settle();
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete occupied spread?" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+
+    await user.click(cancel);
+
+    expect(dialog).not.toBeInTheDocument();
     expect(refs.opener).toHaveFocus();
+    expect(refs.spreads.execute).toHaveBeenCalledOnce();
     const pending = deferred<{ kind: "part"; part: string }>();
     refs.spreads.execute.mockReturnValue(pending.promise);
 
@@ -1328,15 +1358,27 @@ describe("AlbumWorkspace", () => {
     render(() => <input aria-label="Native text entry" />);
     const link = screen.getByRole("link", { name: "Back to album catalog" });
     const acquisitions = refs.session.select.mock.calls.length;
+    const observed = vi.fn<(prevented: boolean) => void>();
+    const stopNativeNavigation = (event: MouseEvent) => {
+      if (!event.composedPath().includes(link)) return;
+      observed(event.defaultPrevented);
+      event.preventDefault();
+    };
 
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Native text entry" }), { key: "ArrowRight" });
-    fireEvent.click(link, { ctrlKey: true });
+    window.addEventListener("click", stopNativeNavigation);
+    try {
+      fireEvent.click(link, { ctrlKey: true });
+    } finally {
+      window.removeEventListener("click", stopNativeNavigation);
+    }
     fireEvent(document, new MouseEvent("click", { bubbles: true }));
     link.setAttribute("href", "#chapter");
     fireEvent.click(link);
     await settle();
 
     expect(window.location.search).toBe("?part=chapter");
+    expect(observed).toHaveBeenCalledExactlyOnceWith(false);
     expect(refs.session.select).toHaveBeenCalledTimes(acquisitions);
     latest(TemplateSelector).onChange(chapterOpening.templateId, refs.opener);
     expect(refs.spreads.execute).not.toHaveBeenCalled();
