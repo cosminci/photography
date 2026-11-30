@@ -89,146 +89,146 @@ final class BookExportComponentTest extends CatsEffectSuite:
     SavedBook(album, CoverManager.Composition(cover, coverPlacements, dimensions), photos, GearCatalog(Vector(camera, phone), Vector(lens)))
 
   test("should preserve exact saved text and permit empty captions without reading original files"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      for
-        exporter <- buildExporter(calls, book)
-        result   <- exporter.exportBook(album.id)
-        reads    <- calls.get
-      yield
-        result match
-          case Result.Ready(json, filename) =>
-            val expectedSections = Set("formatVersion", "album", "sources", "interior", "chapters", "cover", "gear", "warnings")
-            val chapterGear      = json.hcursor.downField("chapters").downN(0).downField("gear")
-            val selectedLenses   = chapterGear.downN(0).get[Vector[String]]("lensIds")
-            val fixedLenses      = chapterGear.downN(1).get[Vector[String]]("lensIds")
-            val schema           = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
-              .getSchema(SchemaLocation.of("classpath:indesign-book.schema.json"))
-            val config           = ExecutionConfig.builder().formatAssertionsEnabled(true).build()
-            val schemaViolations = schema.validate(json.noSpaces, InputFormat.JSON, context => context.setExecutionConfig(config)).asScala.toVector
+    val refs = Refs()
+    for
+      exporter <- buildExporter(refs, book)
+      result   <- exporter.exportBook(album.id)
+      reads    <- refs.reads.get
+    yield
+      result match
+        case Result.Ready(json, filename) =>
+          val expectedSections = Set("formatVersion", "album", "sources", "interior", "chapters", "cover", "gear", "warnings")
+          val chapterGear      = json.hcursor.downField("chapters").downN(0).downField("gear")
+          val selectedLenses   = chapterGear.downN(0).get[Vector[String]]("lensIds")
+          val fixedLenses      = chapterGear.downN(1).get[Vector[String]]("lensIds")
+          val schema           = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+            .getSchema(SchemaLocation.of("classpath:indesign-book.schema.json"))
+          val config           = ExecutionConfig.builder().formatAssertionsEnabled(true).build()
+          val schemaViolations = schema.validate(json.noSpaces, InputFormat.JSON, context => context.setExecutionConfig(config)).asScala.toVector
 
-            assertEquals(filename, "album-2025-indesign.json")
-            assertEquals(json.asObject.map(_.keys.toSet), expectedSections.some)
-            assertEquals(json.hcursor.downField("album").get[String]("synopsis"), album.synopsis.asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("album").get[String]("title"), (album.title: String).asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("album").get[Vector[String]]("authors"), Vector("Cosmin", "Mara", "Iacob").asRight[DecodingFailure])
-            assertEquals(json.hcursor.get[Vector[Json]]("sources").map(_.size), photos.size.asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("sources").downN(0).get[String]("source"), (original.source: String).asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("sources").downN(0).get[String]("filename"), (original.filename: String).asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("sources").downN(0).get[Option[String]]("caption"), none[String].asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("chapters").downN(0).get[String]("description"), chapter.description.asRight[DecodingFailure])
-            assertEquals(selectedLenses, Vector(lens.id.value.toString).asRight[DecodingFailure])
-            assertEquals(fixedLenses, Vector.empty[String].asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("gear").get[Vector[Json]]("cameras").map(_.size), 2.asRight[DecodingFailure])
-            assertEquals(json.hcursor.downField("gear").get[Vector[Json]]("lenses").map(_.size), 1.asRight[DecodingFailure])
-            assertEquals(json.hcursor.get[Vector[Json]]("warnings"), Vector.empty[Json].asRight[DecodingFailure])
-            assertEquals(schemaViolations, Vector.empty)
-          case other => fail(s"Expected validated artifact, got $other")
-        val expectedReads = Vector(
-          Read.Metadata(album.id),
-          Read.Chapters(album.id),
-          Read.Composition(album.id),
-          Read.Spread(album.id, opening.id),
-          Read.Spread(album.id, chapterOpening.id),
-          Read.Gear(album.id, chapterId),
-          Read.Cover(album.id),
-          Read.Photos(chapterId),
-          Read.Catalog
-        )
-        assertEquals(reads, expectedReads)
+          assertEquals(filename, "album-2025-indesign.json")
+          assertEquals(json.asObject.map(_.keys.toSet), expectedSections.some)
+          assertEquals(json.hcursor.downField("album").get[String]("synopsis"), album.synopsis.asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("album").get[String]("title"), (album.title: String).asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("album").get[Vector[String]]("authors"), Vector("Cosmin", "Mara", "Iacob").asRight[DecodingFailure])
+          assertEquals(json.hcursor.get[Vector[Json]]("sources").map(_.size), photos.size.asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("sources").downN(0).get[String]("source"), (original.source: String).asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("sources").downN(0).get[String]("filename"), (original.filename: String).asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("sources").downN(0).get[Option[String]]("caption"), none[String].asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("chapters").downN(0).get[String]("description"), chapter.description.asRight[DecodingFailure])
+          assertEquals(selectedLenses, Vector(lens.id.value.toString).asRight[DecodingFailure])
+          assertEquals(fixedLenses, Vector.empty[String].asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("gear").get[Vector[Json]]("cameras").map(_.size), 2.asRight[DecodingFailure])
+          assertEquals(json.hcursor.downField("gear").get[Vector[Json]]("lenses").map(_.size), 1.asRight[DecodingFailure])
+          assertEquals(json.hcursor.get[Vector[Json]]("warnings"), Vector.empty[Json].asRight[DecodingFailure])
+          assertEquals(schemaViolations, Vector.empty)
+        case other => fail(s"Expected validated artifact, got $other")
+      val expectedReads = Vector(
+        Read.Metadata(album.id),
+        Read.Chapters(album.id),
+        Read.Composition(album.id),
+        Read.Spread(album.id, opening.id),
+        Read.Spread(album.id, chapterOpening.id),
+        Read.Gear(album.id, chapterId),
+        Read.Cover(album.id),
+        Read.Photos(chapterId),
+        Read.Catalog
+      )
+      assertEquals(reads, expectedReads)
 
   test("should aggregate missing content across the entire book before publishing"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val incomplete = book.copy(
-        album = album.copy(synopsis = " ", chapters = Vector(chapter.copy(description = "\n"))),
-        cover = book.cover.copy(placements = Vector.empty[CoverPlacement])
-      )
-      val exporter = buildExporter(calls, incomplete)
-      val expected = Vector(
-        Issue(Code.EmptySynopsis, Severity.Blocking, Target.Album, "Album synopsis is empty."),
-        Issue(Code.EmptyDescription, Severity.Blocking, Target.Chapter(chapterId), "Hội An: chapter description is empty."),
-        Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.CoverSlot(cover.front.id), "Front cover: no photograph placed."),
-        Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.CoverSlot(cover.back.id), "Back cover: no photograph placed.")
-      )
+    val refs       = Refs()
+    val incomplete = book.copy(
+      album = album.copy(synopsis = " ", chapters = Vector(chapter.copy(description = "\n"))),
+      cover = book.cover.copy(placements = Vector.empty[CoverPlacement])
+    )
+    val exporter = buildExporter(refs, incomplete)
+    val expected = Vector(
+      Issue(Code.EmptySynopsis, Severity.Blocking, Target.Album, "Album synopsis is empty."),
+      Issue(Code.EmptyDescription, Severity.Blocking, Target.Chapter(chapterId), "Hội An: chapter description is empty."),
+      Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.CoverSlot(cover.front.id), "Front cover: no photograph placed."),
+      Issue(Code.EmptyPhotoSlot, Severity.Blocking, Target.CoverSlot(cover.back.id), "Back cover: no photograph placed.")
+    )
 
-      exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Blocked(expected)))
+    exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Blocked(expected)))
 
   test("should preserve saved chapter and spread order with their own text, gear and photographs"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val slot   = photoSlot.copy(id = PhotoSpreadSlotId(new UUID(0L, 19L)))
-      val spread = Spread.PhotosOnly(
-        SpreadId(new UUID(0L, 18L)),
-        opening.template,
-        NonEmptyList.one(slot),
-        Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 20L)), slot = slot.id))
-      )
-      val nextChapterId = ChapterId(new UUID(0L, 24L))
-      val nextPhotos    = Vector(5, 6, 7).map { index =>
-        Photo(PhotoId(new UUID(1L, index.toLong)), nextChapterId, original, metadata, thumbnail, maybeCaption = None)
-      }
-      val nextSlot   = slot.copy(id = PhotoSpreadSlotId(new UUID(0L, 26L)))
-      val nextSpread = spread.copy(
-        id = SpreadId(new UUID(0L, 23L)),
-        photoSlots = NonEmptyList.one(nextSlot),
-        placements = Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 27L)), slot = nextSlot.id, photo = PhotoId(new UUID(1L, 6L))))
-      )
-      val lastSlot   = slot.copy(id = PhotoSpreadSlotId(new UUID(0L, 28L)))
-      val lastSpread = spread.copy(
-        photoSlots = NonEmptyList.one(lastSlot),
-        placements = Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 29L)), slot = lastSlot.id, photo = PhotoId(new UUID(1L, 7L))))
-      )
-      val nextOpeningSlot = chapterSlot.copy(id = PhotoSpreadSlotId(new UUID(0L, 30L)))
-      val nextOpening     = chapterOpening.copy(
-        id = SpreadId(new UUID(0L, 25L)),
-        photoSlots = Vector(nextOpeningSlot),
-        textSlot = textSlot.copy(id = TextSpreadSlotId(new UUID(0L, 31L))),
-        placements = Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 32L)), slot = nextOpeningSlot.id, photo = PhotoId(new UUID(1L, 5L))))
-      )
-      val nextChapter = chapter.copy(
-        id = nextChapterId,
-        destination = chapter.destination.copy(name = "Coast"),
-        description = "Coast description",
-        gear = Vector(CameraSelection(phone.id, CameraUse.FixedLens)),
-        opening = nextOpening,
-        spreads = Vector(nextSpread, lastSpread)
-      )
-      val orderedChapters =
-        Vector(nextChapter, chapter.copy(gear = Vector(CameraSelection(camera.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id))))))
-      val saved = book.copy(
-        album = album.copy(chapters = orderedChapters),
-        photos = nextPhotos ++ photos,
-        cover = book.cover.copy(dimensions = CoverDimensions.forSpreads(5, cats.data.NonEmptyVector.one(specification)))
-      )
-      val exporter        = buildExporter(calls, saved)
-      val expectedSpreads = Vector(opening.id, nextChapter.opening.id, nextSpread.id, lastSpread.id, chapterOpening.id).map(_.value.toString)
-      val expectedPhotos  = Vector(1L, 5L, 6L, 7L, 2L).map(index => new UUID(1L, index).toString)
+    val refs   = Refs()
+    val slot   = photoSlot.copy(id = PhotoSpreadSlotId(new UUID(0L, 19L)))
+    val spread = Spread.PhotosOnly(
+      SpreadId(new UUID(0L, 18L)),
+      opening.template,
+      NonEmptyList.one(slot),
+      Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 20L)), slot = slot.id))
+    )
+    val nextChapterId = ChapterId(new UUID(0L, 24L))
+    val nextPhotos    = Vector(5, 6, 7).map { index =>
+      Photo(PhotoId(new UUID(1L, index.toLong)), nextChapterId, original, metadata, thumbnail, maybeCaption = None)
+    }
+    val nextSlot   = slot.copy(id = PhotoSpreadSlotId(new UUID(0L, 26L)))
+    val nextSpread = spread.copy(
+      id = SpreadId(new UUID(0L, 23L)),
+      photoSlots = NonEmptyList.one(nextSlot),
+      placements = Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 27L)), slot = nextSlot.id, photo = PhotoId(new UUID(1L, 6L))))
+    )
+    val lastSlot   = slot.copy(id = PhotoSpreadSlotId(new UUID(0L, 28L)))
+    val lastSpread = spread.copy(
+      photoSlots = NonEmptyList.one(lastSlot),
+      placements = Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 29L)), slot = lastSlot.id, photo = PhotoId(new UUID(1L, 7L))))
+    )
+    val nextOpeningSlot = chapterSlot.copy(id = PhotoSpreadSlotId(new UUID(0L, 30L)))
+    val nextOpening     = chapterOpening.copy(
+      id = SpreadId(new UUID(0L, 25L)),
+      photoSlots = Vector(nextOpeningSlot),
+      textSlot = textSlot.copy(id = TextSpreadSlotId(new UUID(0L, 31L))),
+      placements = Vector(placed.copy(id = SpreadPlacementId(new UUID(0L, 32L)), slot = nextOpeningSlot.id, photo = PhotoId(new UUID(1L, 5L))))
+    )
+    val nextChapter = chapter.copy(
+      id = nextChapterId,
+      destination = chapter.destination.copy(name = "Coast"),
+      description = "Coast description",
+      gear = Vector(CameraSelection(phone.id, CameraUse.FixedLens)),
+      opening = nextOpening,
+      spreads = Vector(nextSpread, lastSpread)
+    )
+    val orderedChapters =
+      Vector(nextChapter, chapter.copy(gear = Vector(CameraSelection(camera.id, CameraUse.Interchangeable(NonEmptyVector.one(lens.id))))))
+    val saved = book.copy(
+      album = album.copy(chapters = orderedChapters),
+      photos = nextPhotos ++ photos,
+      cover = book.cover.copy(dimensions = CoverDimensions.forSpreads(5, cats.data.NonEmptyVector.one(specification)))
+    )
+    val exporter        = buildExporter(refs, saved)
+    val expectedSpreads = Vector(opening.id, nextChapter.opening.id, nextSpread.id, lastSpread.id, chapterOpening.id).map(_.value.toString)
+    val expectedPhotos  = Vector(1L, 5L, 6L, 7L, 2L).map(index => new UUID(1L, index).toString)
 
-      exporter.flatMap(_.exportBook(album.id)).map:
-        case Result.Ready(json, filename) =>
-          val chapters = json.hcursor.get[Vector[Json]]("chapters")
-          val spreads  = json.hcursor.downField("interior").get[Vector[Json]]("spreads")
-          assertEquals(filename, "album-2025-indesign.json")
-          val chapterIdsResult         = chapters.flatMap(_.traverse(_.hcursor.get[String]("id")))
-          val expectedChapterIdsResult = Vector(nextChapterId, chapterId).map(_.value.toString).asRight[DecodingFailure]
-          assertEquals(chapterIdsResult, expectedChapterIdsResult)
-          assertEquals(chapters.flatMap(_.traverse(_.hcursor.get[String]("name"))), Vector("Coast", "Hội An").asRight[DecodingFailure])
-          val descriptionsResult         = chapters.flatMap(_.traverse(_.hcursor.get[String]("description")))
-          val expectedDescriptionsResult = Vector("Coast description", "Retained Ș description").asRight[DecodingFailure]
-          assertEquals(descriptionsResult, expectedDescriptionsResult)
-          val openingIdsResult         = chapters.flatMap(_.traverse(_.hcursor.get[String]("opening")))
-          val expectedOpeningIdsResult = Vector(nextChapter.opening.id, chapterOpening.id).map(_.value.toString).asRight[DecodingFailure]
-          assertEquals(openingIdsResult, expectedOpeningIdsResult)
-          val cameraIdsResult         = chapters.flatMap(_.traverse(_.hcursor.downField("gear").downN(0).get[String]("cameraId")))
-          val expectedCameraIdsResult = Vector(phone.id, camera.id).map(_.value.toString).asRight[DecodingFailure]
-          assertEquals(cameraIdsResult, expectedCameraIdsResult)
-          val lensIdsResult         = chapters.flatMap(_.traverse(_.hcursor.downField("gear").downN(0).get[Vector[String]]("lensIds")))
-          val expectedLensIdsResult = Vector(Vector.empty[String], Vector(lens.id.value.toString)).asRight[DecodingFailure]
-          assertEquals(lensIdsResult, expectedLensIdsResult)
-          assertEquals(spreads.flatMap(_.traverse(_.hcursor.get[String]("id"))), expectedSpreads.asRight[DecodingFailure])
-          val placedPhotosResult = spreads.flatMap(_.traverse(_.hcursor.downField("placements").downN(0).get[String]("photo")))
-          assertEquals(placedPhotosResult, expectedPhotos.asRight[DecodingFailure])
-          assertEquals(json.hcursor.downField("interior").get[Long]("pageCount"), 10L.asRight[DecodingFailure])
-          assertEquals(json.hcursor.downField("interior").downField("spreads").downN(2).get[String]("kind"), "photos".asRight[DecodingFailure])
-        case other => fail(s"Expected validated photo spread, got $other")
+    exporter.flatMap(_.exportBook(album.id)).map:
+      case Result.Ready(json, filename) =>
+        val chapters = json.hcursor.get[Vector[Json]]("chapters")
+        val spreads  = json.hcursor.downField("interior").get[Vector[Json]]("spreads")
+        assertEquals(filename, "album-2025-indesign.json")
+        val chapterIdsResult         = chapters.flatMap(_.traverse(_.hcursor.get[String]("id")))
+        val expectedChapterIdsResult = Vector(nextChapterId, chapterId).map(_.value.toString).asRight[DecodingFailure]
+        assertEquals(chapterIdsResult, expectedChapterIdsResult)
+        assertEquals(chapters.flatMap(_.traverse(_.hcursor.get[String]("name"))), Vector("Coast", "Hội An").asRight[DecodingFailure])
+        val descriptionsResult         = chapters.flatMap(_.traverse(_.hcursor.get[String]("description")))
+        val expectedDescriptionsResult = Vector("Coast description", "Retained Ș description").asRight[DecodingFailure]
+        assertEquals(descriptionsResult, expectedDescriptionsResult)
+        val openingIdsResult         = chapters.flatMap(_.traverse(_.hcursor.get[String]("opening")))
+        val expectedOpeningIdsResult = Vector(nextChapter.opening.id, chapterOpening.id).map(_.value.toString).asRight[DecodingFailure]
+        assertEquals(openingIdsResult, expectedOpeningIdsResult)
+        val cameraIdsResult         = chapters.flatMap(_.traverse(_.hcursor.downField("gear").downN(0).get[String]("cameraId")))
+        val expectedCameraIdsResult = Vector(phone.id, camera.id).map(_.value.toString).asRight[DecodingFailure]
+        assertEquals(cameraIdsResult, expectedCameraIdsResult)
+        val lensIdsResult         = chapters.flatMap(_.traverse(_.hcursor.downField("gear").downN(0).get[Vector[String]]("lensIds")))
+        val expectedLensIdsResult = Vector(Vector.empty[String], Vector(lens.id.value.toString)).asRight[DecodingFailure]
+        assertEquals(lensIdsResult, expectedLensIdsResult)
+        assertEquals(spreads.flatMap(_.traverse(_.hcursor.get[String]("id"))), expectedSpreads.asRight[DecodingFailure])
+        val placedPhotosResult = spreads.flatMap(_.traverse(_.hcursor.downField("placements").downN(0).get[String]("photo")))
+        assertEquals(placedPhotosResult, expectedPhotos.asRight[DecodingFailure])
+        assertEquals(json.hcursor.downField("interior").get[Long]("pageCount"), 10L.asRight[DecodingFailure])
+        assertEquals(json.hcursor.downField("interior").downField("spreads").downN(2).get[String]("kind"), "photos".asRight[DecodingFailure])
+      case other => fail(s"Expected validated photo spread, got $other")
 
   test("should return explicit acquisition outcomes without reading originals"):
     val found       = AlbumRepository.MetadataResult.Found(albumMetadata)
@@ -253,24 +253,24 @@ final class BookExportComponentTest extends CatsEffectSuite:
     )
 
     cases.traverse_ { case (albumRead, coverRead, photoRead, gearRead, expected) =>
-      Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-        val buildExport = BookExport.make(
-          buildAlbums(calls, albumRead.pure[IO]),
-          buildComposition(calls, album),
-          buildChapters(calls, album),
-          buildCovers(calls, coverRead),
-          buildPhotos(calls, photoRead),
-          buildGear(calls, gearRead)
-        )
+      val refs        = Refs()
+      val buildExport = BookExport.make(
+        buildAlbums(refs, albumRead.pure[IO]),
+        buildComposition(refs, album),
+        buildChapters(refs, album),
+        buildCovers(refs, coverRead),
+        buildPhotos(refs, photoRead),
+        buildGear(refs, gearRead)
+      )
 
-        for
-          exporter <- buildExport
-          result   <- exporter.exportBook(album.id)
-          reads    <- calls.get
-        yield
-          val metadataReads = reads.collect { case Read.Metadata(id) => id }
-          assertEquals(result, expected)
-          assertEquals(metadataReads, Vector(album.id))
+      for
+        exporter <- buildExport
+        result   <- exporter.exportBook(album.id)
+        reads    <- refs.reads.get
+      yield
+        val metadataReads = reads.collect { case Read.Metadata(id) => id }
+        assertEquals(result, expected)
+        assertEquals(metadataReads, Vector(album.id))
     }
 
   test("should fail export when saved chapter metadata is unavailable"):
@@ -278,19 +278,19 @@ final class BookExportComponentTest extends CatsEffectSuite:
       AlbumRepository.ChaptersResult.AlbumNotFound,
       AlbumRepository.ChaptersResult.Failed(AlbumRepository.Failure.DatabaseFailure)
     ).traverse_ { response =>
-      Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-        val setup = BookExport.make(
-          buildAlbums(calls, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO], maybeChapters = response.some),
-          buildComposition(calls, album),
-          buildChapters(calls, album),
-          buildCovers(calls, CoverManager.ReadResult.Found(book.cover)),
-          buildPhotos(calls, PhotoRepository.ListResult.Listed(book.photos)),
-          buildGear(calls, GearRepository.CatalogReadResult.Found(book.gear))
-        )
-        for
-          exporter <- setup
-          result   <- exporter.exportBook(album.id)
-        yield assertEquals(result, Result.Failed)
+      val refs  = Refs()
+      val setup = BookExport.make(
+        buildAlbums(refs, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO], maybeChapters = response.some),
+        buildComposition(refs, album),
+        buildChapters(refs, album),
+        buildCovers(refs, CoverManager.ReadResult.Found(book.cover)),
+        buildPhotos(refs, PhotoRepository.ListResult.Listed(book.photos)),
+        buildGear(refs, GearRepository.CatalogReadResult.Found(book.gear))
+      )
+      for
+        exporter <- setup
+        result   <- exporter.exportBook(album.id)
+      yield assertEquals(result, Result.Failed)
     }
 
   test("should fail export when saved membership or spread geometry is unavailable"):
@@ -300,19 +300,19 @@ final class BookExportComponentTest extends CatsEffectSuite:
       (membership = CompositionResult.Found(NonEmptyList.one(Member(opening.id, maybeChapter = None))), spread = SpreadResult.NotFound)
     )
     cases.traverse_ { case (membership, spread) =>
-      Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-        val setup = BookExport.make(
-          buildAlbums(calls, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO]),
-          buildComposition(calls, album, maybeMembership = membership.some, maybeSpread = spread.some),
-          buildChapters(calls, album),
-          buildCovers(calls, CoverManager.ReadResult.Found(book.cover)),
-          buildPhotos(calls, PhotoRepository.ListResult.Listed(book.photos)),
-          buildGear(calls, GearRepository.CatalogReadResult.Found(book.gear))
-        )
-        for
-          exporter <- setup
-          result   <- exporter.exportBook(album.id)
-        yield assertEquals(result, Result.Failed)
+      val refs  = Refs()
+      val setup = BookExport.make(
+        buildAlbums(refs, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO]),
+        buildComposition(refs, album, maybeMembership = membership.some, maybeSpread = spread.some),
+        buildChapters(refs, album),
+        buildCovers(refs, CoverManager.ReadResult.Found(book.cover)),
+        buildPhotos(refs, PhotoRepository.ListResult.Listed(book.photos)),
+        buildGear(refs, GearRepository.CatalogReadResult.Found(book.gear))
+      )
+      for
+        exporter <- setup
+        result   <- exporter.exportBook(album.id)
+      yield assertEquals(result, Result.Failed)
     }
 
   test("should reject incoherent saved openings and unavailable chapter gear"):
@@ -334,143 +334,143 @@ final class BookExportComponentTest extends CatsEffectSuite:
       (members = complete, gear = ChapterRepository.GearReadResult.Failed)
     )
     cases.traverse_ { case (members, gearRead) =>
-      Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-        val setup = BookExport.make(
-          buildAlbums(calls, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO]),
-          buildComposition(calls, album, maybeLocated = members.some),
-          buildChapters(calls, album, maybeGear = gearRead.some),
-          buildCovers(calls, CoverManager.ReadResult.Found(book.cover)),
-          buildPhotos(calls, PhotoRepository.ListResult.Listed(book.photos)),
-          buildGear(calls, GearRepository.CatalogReadResult.Found(book.gear))
-        )
-        for
-          exporter <- setup
-          result   <- exporter.exportBook(album.id)
-        yield assertEquals(result, Result.Failed)
+      val refs  = Refs()
+      val setup = BookExport.make(
+        buildAlbums(refs, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO]),
+        buildComposition(refs, album, maybeLocated = members.some),
+        buildChapters(refs, album, maybeGear = gearRead.some),
+        buildCovers(refs, CoverManager.ReadResult.Found(book.cover)),
+        buildPhotos(refs, PhotoRepository.ListResult.Listed(book.photos)),
+        buildGear(refs, GearRepository.CatalogReadResult.Found(book.gear))
+      )
+      for
+        exporter <- setup
+        result   <- exporter.exportBook(album.id)
+      yield assertEquals(result, Result.Failed)
     }
 
   test("should warn strictly below 300 effective DPI without blocking the complete book"):
     val sizes = Vector((width = 5400, height = 3400, warns = false), (width = 5399, height = 3399, warns = true))
 
     sizes.traverse_ { case (width, height, warns) =>
-      Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-        val pixels = PhotoDimensions(
-          width.refineEither[Positive].fold(message => fail(message), identity),
-          height.refineEither[Positive].fold(message => fail(message), identity)
-        )
-        val current  = metadata.copy(dimensions = pixels)
-        val saved    = book.copy(photos = photos.map(_.copy(metadata = current)))
-        val exporter = buildExporter(calls, saved)
-        val expected = if warns then
-          Vector(cover.front.id -> "Front cover", cover.back.id -> "Back cover").map { case (slot, side) =>
-            Json.obj(
-              "code"     -> Json.fromString("low_resolution"),
-              "severity" -> Json.fromString("warning"),
-              "target"   -> Json.obj("kind" -> Json.fromString("cover"), "slot" -> Json.fromString(slot.value.toString)),
-              "message"  -> Json.fromString(s"$side: one.jpg is 299 DPI (recommended 300 DPI).")
-            )
-          }
-        else Vector.empty[Json]
+      val refs   = Refs()
+      val pixels = PhotoDimensions(
+        width.refineEither[Positive].fold(message => fail(message), identity),
+        height.refineEither[Positive].fold(message => fail(message), identity)
+      )
+      val current  = metadata.copy(dimensions = pixels)
+      val saved    = book.copy(photos = photos.map(_.copy(metadata = current)))
+      val exporter = buildExporter(refs, saved)
+      val expected = if warns then
+        Vector(cover.front.id -> "Front cover", cover.back.id -> "Back cover").map { case (slot, side) =>
+          Json.obj(
+            "code"     -> Json.fromString("low_resolution"),
+            "severity" -> Json.fromString("warning"),
+            "target"   -> Json.obj("kind" -> Json.fromString("cover"), "slot" -> Json.fromString(slot.value.toString)),
+            "message"  -> Json.fromString(s"$side: one.jpg is 299 DPI (recommended 300 DPI).")
+          )
+        }
+      else Vector.empty[Json]
 
-        exporter.flatMap(_.exportBook(album.id)).map:
-          case Result.Ready(json, filename) =>
-            assertEquals(filename, "album-2025-indesign.json")
-            assertEquals(json.hcursor.get[Vector[Json]]("warnings"), expected.asRight[DecodingFailure])
-          case other => fail(s"Expected printable artifact, got $other")
+      exporter.flatMap(_.exportBook(album.id)).map:
+        case Result.Ready(json, filename) =>
+          assertEquals(filename, "album-2025-indesign.json")
+          assertEquals(json.hcursor.get[Vector[Json]]("warnings"), expected.asRight[DecodingFailure])
+        case other => fail(s"Expected printable artifact, got $other")
     }
 
   test("should identify empty interior photo slots before publishing"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val saved               = book.copy(album = album.copy(opening = opening.copy(placements = Vector.empty[SpreadPlacement])))
-      val exporter            = buildExporter(calls, saved)
-      val missingOpeningPhoto = Issue(
-        Code.EmptyPhotoSlot,
-        Severity.Blocking,
-        Target.Slot(opening.id, photoSlot.id),
-        "Album opening - spread 1, photo 1: no photograph placed."
-      )
-      val expected = Vector(missingOpeningPhoto)
+    val refs                = Refs()
+    val saved               = book.copy(album = album.copy(opening = opening.copy(placements = Vector.empty[SpreadPlacement])))
+    val exporter            = buildExporter(refs, saved)
+    val missingOpeningPhoto = Issue(
+      Code.EmptyPhotoSlot,
+      Severity.Blocking,
+      Target.Slot(opening.id, photoSlot.id),
+      "Album opening - spread 1, photo 1: no photograph placed."
+    )
+    val expected = Vector(missingOpeningPhoto)
 
-      exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Blocked(expected)))
+    exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Blocked(expected)))
 
   test("should locate resolution warnings by chapter, album spread, photo position and cover side even with duplicate filenames"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val secondSlot           = photoSlot.copy(id = PhotoSpreadSlotId(new UUID(0L, 21L)))
-      val openingWithTwoPhotos = opening.copy(
-        photoSlots = Vector(photoSlot, secondSlot),
-        placements = Vector(placed, placed.copy(id = SpreadPlacementId(new UUID(0L, 22L)), slot = secondSlot.id))
+    val refs                 = Refs()
+    val secondSlot           = photoSlot.copy(id = PhotoSpreadSlotId(new UUID(0L, 21L)))
+    val openingWithTwoPhotos = opening.copy(
+      photoSlots = Vector(photoSlot, secondSlot),
+      placements = Vector(placed, placed.copy(id = SpreadPlacementId(new UUID(0L, 22L)), slot = secondSlot.id))
+    )
+    val saved = book.copy(
+      album = album.copy(opening = openingWithTwoPhotos),
+      photos = photos.map(_.copy(metadata = metadata.copy(dimensions = PhotoDimensions(width = 1, height = 1))))
+    )
+    val interiorTargets = Vector(
+      (spread = opening.id, slot = photoSlot.id, location = "Album opening - spread 1, photo 1"),
+      (spread = opening.id, slot = secondSlot.id, location = "Album opening - spread 1, photo 2"),
+      (spread = chapterOpening.id, slot = chapterSlot.id, location = "Hội An - spread 2, photo 1")
+    ).map { case (spread, slot, location) =>
+      Json.obj(
+        "kind"   -> Json.fromString("slot"),
+        "spread" -> Json.fromString(spread.value.toString),
+        "slot"   -> Json.fromString(slot.value.toString)
+      ) -> location
+    }
+    val coverTargets = Vector(cover.front.id -> "Front cover", cover.back.id -> "Back cover").map { case (slot, location) =>
+      Json.obj("kind" -> Json.fromString("cover"), "slot" -> Json.fromString(slot.value.toString)) -> location
+    }
+    val expected = (interiorTargets ++ coverTargets).map { case (target, location) =>
+      Json.obj(
+        "code"     -> Json.fromString("low_resolution"),
+        "severity" -> Json.fromString("warning"),
+        "target"   -> target,
+        "message"  -> Json.fromString(s"$location: one.jpg is 0 DPI (recommended 300 DPI).")
       )
-      val saved = book.copy(
-        album = album.copy(opening = openingWithTwoPhotos),
-        photos = photos.map(_.copy(metadata = metadata.copy(dimensions = PhotoDimensions(width = 1, height = 1))))
-      )
-      val interiorTargets = Vector(
-        (spread = opening.id, slot = photoSlot.id, location = "Album opening - spread 1, photo 1"),
-        (spread = opening.id, slot = secondSlot.id, location = "Album opening - spread 1, photo 2"),
-        (spread = chapterOpening.id, slot = chapterSlot.id, location = "Hội An - spread 2, photo 1")
-      ).map { case (spread, slot, location) =>
-        Json.obj(
-          "kind"   -> Json.fromString("slot"),
-          "spread" -> Json.fromString(spread.value.toString),
-          "slot"   -> Json.fromString(slot.value.toString)
-        ) -> location
-      }
-      val coverTargets = Vector(cover.front.id -> "Front cover", cover.back.id -> "Back cover").map { case (slot, location) =>
-        Json.obj("kind" -> Json.fromString("cover"), "slot" -> Json.fromString(slot.value.toString)) -> location
-      }
-      val expected = (interiorTargets ++ coverTargets).map { case (target, location) =>
-        Json.obj(
-          "code"     -> Json.fromString("low_resolution"),
-          "severity" -> Json.fromString("warning"),
-          "target"   -> target,
-          "message"  -> Json.fromString(s"$location: one.jpg is 0 DPI (recommended 300 DPI).")
-        )
-      }
+    }
 
-      buildExporter(calls, saved).flatMap(_.exportBook(album.id)).map:
-        case Result.Ready(json, _) => assertEquals(json.hcursor.get[Vector[Json]]("warnings"), expected.asRight[DecodingFailure])
-        case other                 => fail(s"Expected actionable warnings, got $other")
+    buildExporter(refs, saved).flatMap(_.exportBook(album.id)).map:
+      case Result.Ready(json, _) => assertEquals(json.hcursor.get[Vector[Json]]("warnings"), expected.asRight[DecodingFailure])
+      case other                 => fail(s"Expected actionable warnings, got $other")
 
   test("should retry saved-state export without reading originals or exporting unused collection photos"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val unused = photos.take(1).map(_.copy(id = PhotoId(new UUID(9L, 9L))))
-      val saved  = book.copy(photos = photos ++ unused)
-      for
-        exporter <- buildExporter(calls, saved)
-        first    <- exporter.exportBook(album.id)
-        second   <- exporter.exportBook(album.id)
-        reads    <- calls.get
-      yield
-        val metadataReads = reads.collect { case Read.Metadata(id) => id }
-        first match
-          case Result.Ready(json, filename) =>
-            assertEquals(filename, "album-2025-indesign.json")
-            assertEquals(json.hcursor.get[Vector[Json]]("sources").map(_.size), photos.size.asRight[DecodingFailure])
-          case other => fail(s"Expected validated artifact, got $other")
-        assertEquals(second, first)
-        assertEquals(metadataReads, Vector(album.id, album.id))
+    val refs   = Refs()
+    val unused = photos.take(1).map(_.copy(id = PhotoId(new UUID(9L, 9L))))
+    val saved  = book.copy(photos = photos ++ unused)
+    for
+      exporter <- buildExporter(refs, saved)
+      first    <- exporter.exportBook(album.id)
+      second   <- exporter.exportBook(album.id)
+      reads    <- refs.reads.get
+    yield
+      val metadataReads = reads.collect { case Read.Metadata(id) => id }
+      first match
+        case Result.Ready(json, filename) =>
+          assertEquals(filename, "album-2025-indesign.json")
+          assertEquals(json.hcursor.get[Vector[Json]]("sources").map(_.size), photos.size.asRight[DecodingFailure])
+        case other => fail(s"Expected validated artifact, got $other")
+      assertEquals(second, first)
+      assertEquals(metadataReads, Vector(album.id, album.id))
 
   test("should report unexpected saved-state acquisition failure explicitly"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val exporter = BookExport.make(
-        buildAlbums(calls, new IllegalStateException("Album unavailable").raiseError[IO, AlbumRepository.MetadataResult]),
-        buildComposition(calls, album),
-        buildChapters(calls, album),
-        buildCovers(calls, CoverManager.ReadResult.Found(book.cover)),
-        buildPhotos(calls, PhotoRepository.ListResult.Listed(book.photos)),
-        buildGear(calls, GearRepository.CatalogReadResult.Found(book.gear))
-      )
+    val refs     = Refs()
+    val exporter = BookExport.make(
+      buildAlbums(refs, new IllegalStateException("Album unavailable").raiseError[IO, AlbumRepository.MetadataResult]),
+      buildComposition(refs, album),
+      buildChapters(refs, album),
+      buildCovers(refs, CoverManager.ReadResult.Found(book.cover)),
+      buildPhotos(refs, PhotoRepository.ListResult.Listed(book.photos)),
+      buildGear(refs, GearRepository.CatalogReadResult.Found(book.gear))
+    )
 
-      exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
+    exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
 
   test("should fail export when generated JSON violates the handoff date format"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val extendedVisit         = chapter.copy(period = VisitPeriod(LocalDate.of(10000, 1, 1), days = 1L))
-      val unsupportedVisitAlbum = album.copy(chapters = Vector(extendedVisit))
-      val extendedDate          = book.copy(album = unsupportedVisitAlbum)
-      val exporter              = buildExporter(calls, extendedDate)
+    val refs                  = Refs()
+    val extendedVisit         = chapter.copy(period = VisitPeriod(LocalDate.of(10000, 1, 1), days = 1L))
+    val unsupportedVisitAlbum = album.copy(chapters = Vector(extendedVisit))
+    val extendedDate          = book.copy(album = unsupportedVisitAlbum)
+    val exporter              = buildExporter(refs, extendedDate)
 
-      exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
+    exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
 
   test("should retain authoritative frames, mirroring, every caption corner and either cover spine owner"):
     val corners = Vector(
@@ -481,41 +481,41 @@ final class BookExportComponentTest extends CatsEffectSuite:
     )
     corners.traverse_ { case (corner, encodedCorner) =>
       Vector(SpineOwner.Front -> "front", SpineOwner.Back -> "back").traverse_ { case (owner, encodedOwner) =>
-        Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-          val frame     = photoSlot.copy(box = SlotBox(x = 1.0, y = 1.0, width = 90.0, height = 90.0), bleed = SpreadEdge.values.toSet)
-          val placement = placed.copy(captionCorner = corner, transform = PhotoTransform(Shift(x = 12.0, y = -8.0), mirrored = true, zoom = 1.5))
-          val saved     = book.copy(
-            album = album.copy(opening = opening.copy(photoSlots = Vector(frame), placements = Vector(placement))),
-            cover = book.cover.copy(cover = cover.copy(spineOwner = owner))
-          )
+        val refs      = Refs()
+        val frame     = photoSlot.copy(box = SlotBox(x = 1.0, y = 1.0, width = 90.0, height = 90.0), bleed = SpreadEdge.values.toSet)
+        val placement = placed.copy(captionCorner = corner, transform = PhotoTransform(Shift(x = 12.0, y = -8.0), mirrored = true, zoom = 1.5))
+        val saved     = book.copy(
+          album = album.copy(opening = opening.copy(photoSlots = Vector(frame), placements = Vector(placement))),
+          cover = book.cover.copy(cover = cover.copy(spineOwner = owner))
+        )
 
-          buildExporter(calls, saved).flatMap(_.exportBook(album.id)).map:
-            case Result.Ready(json, filename) =>
-              assertEquals(filename, "album-2025-indesign.json")
-              assertEquals(json.hcursor.downField("cover").get[String]("spineOwner"), encodedOwner.asRight[DecodingFailure])
-              val slot = json.hcursor.downField("interior").downField("spreads").downN(0).downField("slots").downN(0)
-              Vector("xPt" -> -3.5, "yPt" -> -3.5, "widthPt" -> 2388.102, "heightPt" -> 772.354).foreach { case (key, expected) =>
-                val frameMatchResult = slot.downField("frame").get[Double](key).map(value => math.abs(value - expected) < 0.000001)
-                assertEquals(frameMatchResult, true.asRight[DecodingFailure])
-              }
-              Vector("xPt" -> 23.81102, "yPt" -> 7.65354, "widthPt" -> 2142.9918, "heightPt" -> 688.8186).foreach { case (key, expected) =>
-                val captionFrameMatchResult = slot.downField("captionFrame").get[Double](key).map(value => math.abs(value - expected) < 0.000001)
-                assertEquals(captionFrameMatchResult, true.asRight[DecodingFailure])
-              }
-              val projected = json.hcursor.downField("interior").downField("spreads").downN(0).downField("placements").downN(0)
-              assertEquals(projected.get[String]("captionCorner"), encodedCorner.asRight[DecodingFailure])
-              assertEquals(projected.downField("transform").get[Boolean]("mirrored"), true.asRight[DecodingFailure])
-              assertEquals(projected.downField("transform").get[Double]("xPt"), 12.0.asRight[DecodingFailure])
-              assertEquals(projected.downField("transform").get[Double]("zoom"), 1.5.asRight[DecodingFailure])
-            case other => fail(s"Expected validated print projection, got $other")
+        buildExporter(refs, saved).flatMap(_.exportBook(album.id)).map:
+          case Result.Ready(json, filename) =>
+            assertEquals(filename, "album-2025-indesign.json")
+            assertEquals(json.hcursor.downField("cover").get[String]("spineOwner"), encodedOwner.asRight[DecodingFailure])
+            val slot = json.hcursor.downField("interior").downField("spreads").downN(0).downField("slots").downN(0)
+            Vector("xPt" -> -3.5, "yPt" -> -3.5, "widthPt" -> 2388.102, "heightPt" -> 772.354).foreach { case (key, expected) =>
+              val frameMatchResult = slot.downField("frame").get[Double](key).map(value => math.abs(value - expected) < 0.000001)
+              assertEquals(frameMatchResult, true.asRight[DecodingFailure])
+            }
+            Vector("xPt" -> 23.81102, "yPt" -> 7.65354, "widthPt" -> 2142.9918, "heightPt" -> 688.8186).foreach { case (key, expected) =>
+              val captionFrameMatchResult = slot.downField("captionFrame").get[Double](key).map(value => math.abs(value - expected) < 0.000001)
+              assertEquals(captionFrameMatchResult, true.asRight[DecodingFailure])
+            }
+            val projected = json.hcursor.downField("interior").downField("spreads").downN(0).downField("placements").downN(0)
+            assertEquals(projected.get[String]("captionCorner"), encodedCorner.asRight[DecodingFailure])
+            assertEquals(projected.downField("transform").get[Boolean]("mirrored"), true.asRight[DecodingFailure])
+            assertEquals(projected.downField("transform").get[Double]("xPt"), 12.0.asRight[DecodingFailure])
+            assertEquals(projected.downField("transform").get[Double]("zoom"), 1.5.asRight[DecodingFailure])
+          case other => fail(s"Expected validated print projection, got $other")
       }
     }
 
   test("should fail projection instead of generating a partial handoff when geometry cannot be converted"):
-    Ref.of[IO, Vector[Read]](Vector.empty).flatMap: calls =>
-      val invalidSlot = photoSlot.copy(box = SlotBox(x = 0.0, y = 0.0, width = 0.001, height = 0.001))
-      val invalid     = book.copy(album = album.copy(opening = opening.copy(photoSlots = Vector(invalidSlot))))
-      buildExporter(calls, invalid).flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
+    val refs        = Refs()
+    val invalidSlot = photoSlot.copy(box = SlotBox(x = 0.0, y = 0.0, width = 0.001, height = 0.001))
+    val invalid     = book.copy(album = album.copy(opening = opening.copy(photoSlots = Vector(invalidSlot))))
+    buildExporter(refs, invalid).flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
 
   private enum Read:
     case Metadata(album: AlbumId)
@@ -527,7 +527,10 @@ final class BookExportComponentTest extends CatsEffectSuite:
     case Photos(chapter: ChapterId)
     case Catalog
 
-  private def buildExporter(calls: Ref[IO, Vector[Read]], saved: SavedBook)(using
+  final private case class Refs():
+    val reads: Ref[IO, Vector[Read]] = Ref.unsafe(Vector.empty)
+
+  private def buildExporter(refs: Refs, saved: SavedBook)(using
       Transaction[IO, IO]
   ) =
     val metadata = AlbumRepository.Metadata(
@@ -538,26 +541,26 @@ final class BookExportComponentTest extends CatsEffectSuite:
       saved.album.authors,
       saved.album.createdAt
     )
-    val albums = buildAlbums(calls, AlbumRepository.MetadataResult.Found(metadata).pure[IO], saved.album)
+    val albums = buildAlbums(refs, AlbumRepository.MetadataResult.Found(metadata).pure[IO], saved.album)
     BookExport.make(
       albums,
-      buildComposition(calls, saved.album),
-      buildChapters(calls, saved.album),
-      buildCovers(calls, CoverManager.ReadResult.Found(saved.cover)),
-      buildPhotos(calls, PhotoRepository.ListResult.Listed(saved.photos), saved.album.chapters.map(_.id)),
-      buildGear(calls, GearRepository.CatalogReadResult.Found(saved.gear))
+      buildComposition(refs, saved.album),
+      buildChapters(refs, saved.album),
+      buildCovers(refs, CoverManager.ReadResult.Found(saved.cover)),
+      buildPhotos(refs, PhotoRepository.ListResult.Listed(saved.photos), saved.album.chapters.map(_.id)),
+      buildGear(refs, GearRepository.CatalogReadResult.Found(saved.gear))
     )
 
   private def buildAlbums(
-      calls: Ref[IO, Vector[Read]],
+      refs: Refs,
       response: IO[AlbumRepository.MetadataResult],
       saved: Album = album,
       maybeChapters: Option[AlbumRepository.ChaptersResult] = None
   ) =
     new AlbumRepository.MetadataRead[IO] with AlbumRepository.ChapterRead[IO]:
-      override def readMetadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = calls.update(_ :+ Read.Metadata(id)) >> response
+      override def readMetadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = refs.reads.update(_ :+ Read.Metadata(id)) >> response
       override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
-        calls.update(_ :+ Read.Chapters(id)).as {
+        refs.reads.update(_ :+ Read.Chapters(id)).as {
           maybeChapters.getOrElse {
             val metadata = saved.chapters.map: chapter =>
               AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, chapter.description)
@@ -566,7 +569,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
         }
 
   private def buildComposition(
-      calls: Ref[IO, Vector[Read]],
+      refs: Refs,
       saved: Album,
       maybeMembership: Option[CompositionResult] = None,
       maybeSpread: Option[SpreadResult] = None,
@@ -582,23 +585,23 @@ final class BookExportComponentTest extends CatsEffectSuite:
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         fail("Export reads membership")
       override def readComposition(id: AlbumId): IO[CompositionResult] =
-        calls.update(_ :+ Read.Composition(id)).as {
+        refs.reads.update(_ :+ Read.Composition(id)).as {
           maybeMembership.getOrElse {
             val members = located.map(value => Member(value.spread.id, maybeChapter = None))
             CompositionResult.Found(NonEmptyList.fromList(members.toList).getOrElse(fail("Expected members")))
           }
         }
       override def findSpread(id: AlbumId, spread: SpreadId): IO[SpreadResult] =
-        calls.update(_ :+ Read.Spread(id, spread)) >> spreads
+        refs.reads.update(_ :+ Read.Spread(id, spread)) >> spreads
       override def hasAlbum(id: AlbumId): IO[Boolean]                                                    = fail("Export reads metadata")
       override def countInteriorSpreads(id: AlbumId): IO[Int]                                            = fail("Export acquires geometry")
       override def findChapterOrder(id: AlbumId, chapter: ChapterId): IO[Option[NonEmptyList[SpreadId]]] = fail("Export acquires membership")
 
-  private def buildChapters(calls: Ref[IO, Vector[Read]], saved: Album, maybeGear: Option[ChapterRepository.GearReadResult] = None) =
+  private def buildChapters(refs: Refs, saved: Album, maybeGear: Option[ChapterRepository.GearReadResult] = None) =
     val responses = replayResponses(saved.chapters.map(value => maybeGear.getOrElse(ChapterRepository.GearReadResult.Found(value.gear))))
     new ChapterRepository[IO]:
       override def readGear(id: AlbumId, chapter: ChapterId): IO[ChapterRepository.GearReadResult] =
-        calls.update(_ :+ Read.Gear(id, chapter)) >> responses
+        refs.reads.update(_ :+ Read.Gear(id, chapter)) >> responses
       override def readSelections: IO[ChapterRepository.SelectionsReadResult] = fail("Export reads chapter gear")
       override def replaceGear(id: AlbumId, chapter: ChapterId, selection: GearSelection): IO[ChapterRepository.GearWriteResult] = fail("Read-only")
       override def saveDescription(id: AlbumId, chapter: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult]   = fail("Read-only")
@@ -607,12 +610,12 @@ final class BookExportComponentTest extends CatsEffectSuite:
         fail("Read-only")
       override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = fail("Read-only")
 
-  private def buildCovers(calls: Ref[IO, Vector[Read]], response: CoverManager.ReadResult) = new CoverManager[IO]:
-    override def read(id: AlbumId): IO[CoverManager.ReadResult]                                      = calls.update(_ :+ Read.Cover(id)).as(response)
-    override def edit(id: AlbumId, request: CoverManager.Edit): IO[CoverManager.Result]              = fail("Read-only export")
+  private def buildCovers(refs: Refs, response: CoverManager.ReadResult) = new CoverManager[IO]:
+    override def read(id: AlbumId): IO[CoverManager.ReadResult]                         = refs.reads.update(_ :+ Read.Cover(id)).as(response)
+    override def edit(id: AlbumId, request: CoverManager.Edit): IO[CoverManager.Result] = fail("Read-only export")
     override def setSpineOwner(id: AlbumId, owner: SpineOwner): IO[CoverManager.SetSpineOwnerResult] = fail("Read-only export")
 
-  private def buildPhotos(calls: Ref[IO, Vector[Read]], response: PhotoRepository.ListResult, chapters: Vector[ChapterId] = Vector(chapterId)) =
+  private def buildPhotos(refs: Refs, response: PhotoRepository.ListResult, chapters: Vector[ChapterId] = Vector(chapterId)) =
     val responses = replayResponses {
       chapters.map: chapter =>
         response match
@@ -620,7 +623,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
           case PhotoRepository.ListResult.Failed         => PhotoRepository.ListResult.Failed
     }
     new PhotoRepository[IO]:
-      override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] = calls.update(_ :+ Read.Photos(id)) >> responses
+      override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] = refs.reads.update(_ :+ Read.Photos(id)) >> responses
       override def find(id: PhotoId): IO[PhotoRepository.FindResult]          = fail("Acquire chapter inventory")
       override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[PhotoRepository.SaveCaptionResult] = fail("Read-only export")
       override def save(photo: Photo): IO[PhotoRepository.WriteResult]                                                  = fail("Read-only export")
@@ -629,8 +632,8 @@ final class BookExportComponentTest extends CatsEffectSuite:
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult]                       = fail("Read-only export")
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult]                                 = fail("Read-only export")
 
-  private def buildGear(calls: Ref[IO, Vector[Read]], response: GearRepository.CatalogReadResult) = new GearRepository[IO]:
-    override def readCatalog: IO[GearRepository.CatalogReadResult]                   = calls.update(_ :+ Read.Catalog).as(response)
+  private def buildGear(refs: Refs, response: GearRepository.CatalogReadResult) = new GearRepository[IO]:
+    override def readCatalog: IO[GearRepository.CatalogReadResult]                   = refs.reads.update(_ :+ Read.Catalog).as(response)
     override def createCamera(camera: Camera): IO[GearRepository.CameraCreateResult] = fail("Read-only export")
     override def updateCamera(camera: Camera): IO[GearRepository.CameraUpdateResult] = fail("Read-only export")
     override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]   = fail("Read-only export")
