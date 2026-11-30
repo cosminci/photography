@@ -6,7 +6,10 @@ import type { SpreadContext, SpreadSnapshot } from "../model/Placement";
 
 export function createLiveWorkspace(
   albumId: Accessor<string>,
-  client: Pick<AlbumClient, "open" | "chapters" | "composition" | "countries" | "photoSource" | "chapterPhotos" | "refreshPhotos"> & {
+  client: Pick<
+    AlbumClient,
+    "open" | "readChapters" | "readComposition" | "readCountries" | "readPhotoSource" | "readChapterPhotos" | "refreshPhotos"
+  > & {
     readonly readPlacements: (albumId: string, context: SpreadContext, signal?: AbortSignal) => Promise<SpreadSnapshot>;
   },
   events: AlbumPhotoEvents,
@@ -92,10 +95,10 @@ export function createLiveWorkspace(
               const revision = metadataRevision;
               const [metadata, orderedChapters, composition, countries, photoRoot] = await Promise.all([
                 readAlbum(),
-                client.chapters(id, controller.signal),
-                client.composition(id, controller.signal),
-                client.countries(controller.signal),
-                client.photoSource(controller.signal),
+                client.readChapters(id, controller.signal),
+                client.readComposition(id, controller.signal),
+                client.readCountries(controller.signal),
+                client.readPhotoSource(controller.signal),
               ]);
               if (!active) return;
               if (metadata.id !== id) throw new Error("Unexpected album identity");
@@ -103,7 +106,7 @@ export function createLiveWorkspace(
                 Promise.all(composition.map(readSpread)),
                 Promise.all(
                   orderedChapters.map(
-                    async (chapter) => [chapter.id, await readExistingMember(client.chapterPhotos(chapter.id, controller.signal))] as const,
+                    async (chapter) => [chapter.id, await readExistingMember(client.readChapterPhotos(chapter.id, controller.signal))] as const,
                   ),
                 ),
               ]);
@@ -173,7 +176,7 @@ export function createLiveWorkspace(
         const receipt = scheduling()[chapterId];
         state.running = true;
         void client
-          .chapterPhotos(chapterId, controller.signal)
+          .readChapterPhotos(chapterId, controller.signal)
           .then((inventory) => {
             const snapshot = workspace();
             if (snapshot === undefined || !active || started !== epoch) return;

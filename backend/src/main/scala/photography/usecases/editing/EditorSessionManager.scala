@@ -17,10 +17,10 @@ trait EditorSessionManager[F[_]]:
   def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): F[EditorSessionManager.RegisterResult]
   def bind(session: SessionId, tab: TabId): F[EditorSessionManager.BindResult]
   def unbind(connection: EditorConnection): F[EditorSessionManager.UnbindResult]
-  def heartbeat(connection: EditorConnection): F[EditorSessionManager.HeartbeatResult]
+  def recordHeartbeat(connection: EditorConnection): F[EditorSessionManager.HeartbeatResult]
   def read(connection: EditorConnection): F[EditorSessionManager.ReadResult]
   def rename(connection: EditorConnection, alias: EditorAlias): F[EditorSessionManager.RenameResult]
-  def ownershipChanges(connection: EditorConnection): Stream[F, EditorSessionManager.OwnershipChangeResult]
+  def subscribeToOwnershipChanges(connection: EditorConnection): Stream[F, EditorSessionManager.OwnershipChangeResult]
   def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): F[EditorSessionManager.SelectResult]
   def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): F[EditorSessionManager.ReleaseResult]
   def renewTarget(connection: EditorConnection, grant: GrantId): F[EditorSessionManager.RenewTargetResult]
@@ -39,7 +39,7 @@ object EditorSessionManager:
 
   final private class LiveEditorSessionManager[F[_]: Async: IdGenerator: Mutex](state: SignallingRef[F, EditorSessionState], lease: SessionLease)
       extends EditorSessionManager[F]:
-    override def ownershipChanges(connection: EditorConnection): Stream[F, OwnershipChangeResult] =
+    override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[F, OwnershipChangeResult] =
       val changes = state.discrete.map { current =>
         findConnection(current, connection).map { _ =>
           current.locks.map { lock =>
@@ -60,7 +60,7 @@ object EditorSessionManager:
 
     override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): F[RegisterResult] =
       summon[Mutex[F]].lock.surround {
-        afterExpiry: (current, now) =>
+        runAfterExpiry: (current, now) =>
           current.sessions.get(owner) match
             case Some(session) if maybeSession.contains(session.id) => RegisterResult.Ready(session).pure[F]
             case Some(_)                                            => RegisterResult.CredentialRequired.pure[F]
@@ -69,7 +69,7 @@ object EditorSessionManager:
 
     override def bind(session: SessionId, tab: TabId): F[BindResult] =
       summon[Mutex[F]].lock.surround {
-        afterExpiry: (current, _) =>
+        runAfterExpiry: (current, _) =>
           current.sessions.values.find(_.id.value === session.value) match
             case None                                                                                          => BindResult.StaleSession.pure[F]
             case Some(existing) if existing.maybeConnection.exists(binding => binding.tab.value =!= tab.value) =>
@@ -85,9 +85,9 @@ object EditorSessionManager:
         }
       }
 
-    override def heartbeat(connection: EditorConnection): F[HeartbeatResult] =
+    override def recordHeartbeat(connection: EditorConnection): F[HeartbeatResult] =
       summon[Mutex[F]].lock.surround {
-        afterExpiry: (current, now) =>
+        runAfterExpiry: (current, now) =>
           findConnection(current, connection) match
             case Left(failure)  => HeartbeatResult.Rejected(failure).pure[F]
             case Right(session) => renew(session, now)
@@ -113,7 +113,7 @@ object EditorSessionManager:
 
     override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): F[SelectResult] =
       summon[Mutex[F]].lock.surround {
-        afterExpiry: (current, _) =>
+        runAfterExpiry: (current, _) =>
           findTransition(current, connection, revision) match
             case Left(failure)  => SelectResult.Rejected(failure).pure[F]
             case Right(session) => acquire(current, session, connection, target)
@@ -121,7 +121,7 @@ object EditorSessionManager:
 
     override def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): F[ReleaseResult] =
       summon[Mutex[F]].lock.surround {
-        afterExpiry: (current, _) =>
+        runAfterExpiry: (current, _) =>
           findTransition(current, connection, revision).flatMap(session => findGrant(current, session, grant).as(session)) match
             case Left(failure)  => ReleaseResult.Rejected(failure).pure[F]
             case Right(session) =>
@@ -130,7 +130,7 @@ object EditorSessionManager:
 
     override def renewTarget(connection: EditorConnection, grant: GrantId): F[RenewTargetResult] =
       summon[Mutex[F]].lock.surround {
-        afterExpiry: (current, now) =>
+        runAfterExpiry: (current, now) =>
           findConnection(current, connection).flatMap(session => findGrant(current, session, grant)) match
             case Left(failure) => RenewTargetResult.Rejected(failure).pure[F]
             case Right(lock)   => renewLock(lock, now)
@@ -205,14 +205,14 @@ object EditorSessionManager:
           IdGenerator[F].generateId.flatMap(id => finishAcquisition(session.targetRevision, connection, target, GrantId(id)))
 
     private def finishAcquisition(revision: TargetRevision, connection: EditorConnection, target: EditingTarget, grant: GrantId) =
-      afterExpiry[SelectResult]: (current, now) =>
+      runAfterExpiry[SelectResult]: (current, now) =>
         findTransition(current, connection, revision) match
           case Left(failure)  => SelectResult.Rejected(failure).pure[F]
           case Right(session) =>
             val lock = EditingLock(target, session.id, grant, now + lease.seconds)
             changeTarget(session, lock.some).as(SelectResult.Owned(lock, session.targetRevision.next))
 
-    private def afterExpiry[A](action: (EditorSessionState, FiniteDuration) => F[A]) =
+    private def runAfterExpiry[A](action: (EditorSessionState, FiniteDuration) => F[A]) =
       for
         now     <- Clock[F].monotonic
         current <- expire(now)

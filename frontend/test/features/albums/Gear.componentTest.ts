@@ -4,7 +4,7 @@ import {
   describeGear,
   describeLenses,
   isLensCompatible,
-  sameGear,
+  isSameGear,
   validateGear,
   type Camera,
   type GearCatalog,
@@ -69,7 +69,7 @@ describe("gear selections and presentation", () => {
     { left: [{ cameraId: "a", lensIds: ["x"] }], right: [{ cameraId: "a", lensIds: [] }], equal: false },
     { left: [{ cameraId: "a", lensIds: ["x", "y"] }], right: [{ cameraId: "a", lensIds: ["y", "x"] }], equal: false },
   ])("should compare ordered selection $left/$right as $equal", ({ left, right, equal }) => {
-    expect(sameGear(left, right)).toBe(equal);
+    expect(isSameGear(left, right)).toBe(equal);
   });
   it("should retain first-selected groups, shared Sigma suffixes and separate lens groups", () => {
     expect(describeLenses(["Sigma 30mm f/2.8 DN Art", "Nikkor 28-400mm f/4-8", "Sigma 60mm f/2.8 DN Art", "Sigma 16mm f/1.4 DC DN"])).toBe(

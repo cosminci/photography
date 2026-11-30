@@ -53,4 +53,4 @@ object PhotoInventory:
 
   final case class Inventory(photos: Vector[Photo], placed: Set[PhotoId]):
     def total: Int         = photos.size
-    def countUnplaced: Int = photos.count(photo => !placed.contains(photo.id))
+    def unplacedCount: Int = photos.count(photo => !placed.contains(photo.id))

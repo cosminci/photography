@@ -25,7 +25,7 @@ const first: Spread = { ...opening, id: "first", kind: "photos_only" };
 const second: Spread = { ...first, id: "second" };
 const added: Spread = { ...first, id: "added" };
 const initial = [opening, first, second];
-const action: HistoryAction = { label: "Configured history", apply: vi.fn(), reconcile: vi.fn() };
+const action: HistoryAction = { actionLabel: "Configured history", applyHistoryStep: vi.fn(), reconcile: vi.fn() };
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(createSpreadCompensation).mockReturnValue(action);
@@ -88,7 +88,7 @@ describe("SpreadEditing", () => {
 
   it("should forward optimistic order replacement and supply complementary saved reads, equality and resolved writes", async () => {
     const refs = buildRefs();
-    vi.mocked(refs.client.composition).mockResolvedValue([
+    vi.mocked(refs.client.readComposition).mockResolvedValue([
       { id: "opening", chapter: "chapter" },
       { id: "first", chapter: "chapter" },
       { id: "second", chapter: "chapter" },

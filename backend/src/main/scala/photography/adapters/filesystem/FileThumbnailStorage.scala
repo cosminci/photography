@@ -31,9 +31,9 @@ object FileThumbnailStorage:
           exists <- Files.exists(target).blocking[F]
           _      <- Async[F].raiseWhen(exists)(new IllegalArgumentException("requirement failed: Thumbnail location already exists"))
           _      <- Files.write(partial, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).blocking[F]
-          _      <- force(partial, StandardOpenOption.WRITE)
+          _      <- flushToDisk(partial, StandardOpenOption.WRITE)
           _      <- Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE).blocking[F]
-          _      <- force(root, StandardOpenOption.READ)
+          _      <- flushToDisk(root, StandardOpenOption.READ)
           digest <- computeVersion(bytes).blocking[F]
         yield digest
       write.map: version =>
@@ -60,11 +60,11 @@ object FileThumbnailStorage:
           _      <- Files.deleteIfExists(root.resolve(s"${location.value}.jpg")).blocking[F]
           _      <- Files.deleteIfExists(root.resolve(s"${location.value}.tmp")).blocking[F]
           exists <- Files.exists(root).blocking[F]
-          _      <- if exists then force(root, StandardOpenOption.READ) else ().pure[F]
+          _      <- if exists then flushToDisk(root, StandardOpenOption.READ) else ().pure[F]
         yield RemoveResult.Removed
       remove.handleError(error => RemoveResult.Failed(error))
 
-    private def force(path: Path, access: StandardOpenOption) =
+    private def flushToDisk(path: Path, access: StandardOpenOption) =
       Resource.fromAutoCloseable(FileChannel.open(path, access).blocking[F])
         .use(channel => channel.force(true).blocking[F])
 

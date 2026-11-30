@@ -14,10 +14,10 @@ trait AlbumRepository[F[_]]:
 
 object AlbumRepository:
   trait MetadataRead[F[_]]:
-    def metadata(album: AlbumId): F[MetadataResult]
+    def readMetadata(album: AlbumId): F[MetadataResult]
 
   trait ChapterRead[F[_]]:
-    def chapters(album: AlbumId): F[ChaptersResult]
+    def readChapters(album: AlbumId): F[ChaptersResult]
 
   enum MetadataResult:
     case Found(metadata: Metadata)

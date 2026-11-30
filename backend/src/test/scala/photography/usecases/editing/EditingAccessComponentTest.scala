@@ -30,9 +30,9 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
   private val photo            = PhotoId(new UUID(0L, 12L))
   private val found            = OpeningResult.Found(opening)
   private val unusedMembership = new AlbumCompositionRepository.MembershipRead[IO]:
-    override def composition(album: AlbumId): IO[CompositionResult] =
+    override def readComposition(album: AlbumId): IO[CompositionResult] =
       new AssertionError("Unexpected whole-album membership acquisition").raiseError[IO, CompositionResult]
-    override def opening(album: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
+    override def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
       new AssertionError("Unexpected opening acquisition").raiseError[IO, OpeningResult]
   private val unusedTargets = new PhotoPlacementRepository.TargetRead[IO]:
     override def findTarget(chapter: ChapterId, photo: PhotoId): IO[TargetResult] =
@@ -325,9 +325,9 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
 
   private def buildMembership(calls: Ref[IO, Vector[Call]], response: IO[OpeningResult]) =
     new AlbumCompositionRepository.MembershipRead[IO]:
-      override def composition(album: AlbumId): IO[CompositionResult] =
+      override def readComposition(album: AlbumId): IO[CompositionResult] =
         new AssertionError("Unexpected whole-album membership acquisition").raiseError[IO, CompositionResult]
-      override def opening(album: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
+      override def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
         calls.update(_ :+ Call.Opening(album, maybeChapter)) >> response
 
   private class AuthorizationStub(calls: Ref[IO, Vector[Call]], connected: IO[ConnectionAuthorizationResult], authorized: IO[AuthorizationResult])
@@ -344,13 +344,13 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
       new AssertionError("Unexpected binding").raiseError[IO, BindResult]
     override def unbind(connection: EditorConnection): IO[UnbindResult] =
       new AssertionError("Unexpected release").raiseError[IO, UnbindResult]
-    override def heartbeat(connection: EditorConnection): IO[HeartbeatResult] =
+    override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] =
       new AssertionError("Unexpected heartbeat").raiseError[IO, HeartbeatResult]
     override def read(connection: EditorConnection): IO[ReadResult] =
       new AssertionError("Unexpected session read").raiseError[IO, ReadResult]
     override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult] =
       new AssertionError("Unexpected alias change").raiseError[IO, RenameResult]
-    override def ownershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
+    override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
       Stream.raiseError[IO](new AssertionError("Unexpected ownership subscription"))
     override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
       new AssertionError("Unexpected acquisition").raiseError[IO, SelectResult]

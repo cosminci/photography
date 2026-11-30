@@ -37,9 +37,9 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
       for
         _            <- seed.transact(xa)
-        members      <- repository.composition(album)
-        albumStart   <- repository.opening(album, maybeChapter = None)
-        chapterStart <- repository.opening(album, maybeChapter = chapter.some)
+        members      <- repository.readComposition(album)
+        albumStart   <- repository.readOpening(album, maybeChapter = None)
+        chapterStart <- repository.readOpening(album, maybeChapter = chapter.some)
         exists       <- SqliteAlbumCompositionRepository.make.hasAlbum(album).transact(xa)
         count        <- SqliteAlbumCompositionRepository.make.countInteriorSpreads(album).transact(xa)
       yield
@@ -57,12 +57,12 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
       for
         _              <- seed.transact(xa)
         _              <- sql"DELETE FROM spread WHERE id = ${chapterOpening.value}".update.run.transact(xa)
-        result         <- repository.composition(album)
-        chapterStart   <- repository.opening(album, maybeChapter = chapter.some)
-        albumStart     <- repository.opening(album, maybeChapter = None)
+        result         <- repository.readComposition(album)
+        chapterStart   <- repository.readOpening(album, maybeChapter = chapter.some)
+        albumStart     <- repository.readOpening(album, maybeChapter = None)
         retained       <- sql"SELECT id FROM spread WHERE chapter_id = ${chapter.value} ORDER BY position".query[UUID].to[List].transact(xa)
         _              <- sql"DELETE FROM spread WHERE id = ${opening.value}".update.run.transact(xa)
-        missingOpening <- repository.composition(album)
+        missingOpening <- repository.readComposition(album)
       yield
         assertEquals(result, expectedResult)
         assertEquals(chapterStart, OpeningResult.Failed(Failure.Unavailable))
@@ -98,10 +98,10 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
       for
         _            <- seed.transact(xa)
         _            <- sql"UPDATE spread SET position = 3 WHERE id = ${photo.value}".update.run.transact(xa)
-        result       <- repository.composition(album)
-        chapterStart <- repository.opening(album, maybeChapter = chapter.some)
+        result       <- repository.readComposition(album)
+        chapterStart <- repository.readOpening(album, maybeChapter = chapter.some)
         _            <- sql"DELETE FROM spread WHERE id = ${opening.value}".update.run.transact(xa)
-        independent  <- repository.opening(album, maybeChapter = chapter.some)
+        independent  <- repository.readOpening(album, maybeChapter = chapter.some)
         positions    <- sql"SELECT position FROM spread WHERE chapter_id = ${chapter.value} ORDER BY position".query[Int].to[List].transact(xa)
       yield
         assertEquals(result, expectedResult)
@@ -115,13 +115,13 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
       val expectedFailure = CompositionResult.Failed(Failure.Unavailable)
 
       for
-        absent             <- repository.composition(album)
-        absentOpening      <- repository.opening(album, maybeChapter = None)
+        absent             <- repository.readComposition(album)
+        absentOpening      <- repository.readOpening(album, maybeChapter = None)
         _                  <- seed.transact(xa)
-        absentChapter      <- repository.opening(album, maybeChapter = ChapterId(new UUID(0L, 99L)).some)
+        absentChapter      <- repository.readOpening(album, maybeChapter = ChapterId(new UUID(0L, 99L)).some)
         _                  <- sql"DROP TABLE album".update.run.transact(xa)
-        unavailable        <- repository.composition(album)
-        unavailableOpening <- repository.opening(album, maybeChapter = None)
+        unavailable        <- repository.readComposition(album)
+        unavailableOpening <- repository.readOpening(album, maybeChapter = None)
       yield
         assertEquals(absent, CompositionResult.AlbumNotFound)
         assertEquals(absentOpening, OpeningResult.AlbumNotFound)

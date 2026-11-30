@@ -48,13 +48,13 @@ describe("browser mutation credentials", () => {
       }),
       { status: 409 },
     );
-    const cloning = vi.spyOn(response, "clone");
+    const cloneResponse = vi.spyOn(response, "clone");
     const session = { ...buildSession(), requestSignal: () => lifetime.signal };
     const request = makeEditorRequests(vi.fn<typeof fetch>().mockResolvedValue(response), session);
 
     const requesting = request("/api/albums", { method: "PUT" });
     await vi.waitFor(() => {
-      expect(cloning).toHaveBeenCalledOnce();
+      expect(cloneResponse).toHaveBeenCalledOnce();
     });
     lifetime.abort();
     lifetime = new AbortController();

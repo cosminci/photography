@@ -70,14 +70,14 @@ describe("saved composition previews", () => {
   it("should read the saved cover and its referenced photo, retaining distinct data and media retries", async () => {
     const client = {
       readPlacements: vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(cover),
-      photo: vi.fn().mockResolvedValue(photo),
+      readPhoto: vi.fn().mockResolvedValue(photo),
     };
     render(() => <AlbumCoverPreview album={album} client={client} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Cover preview could not be loaded");
     fireEvent.click(screen.getByRole("button", { name: "Retry cover preview" }));
     const image = await screen.findByAltText(photo.filename);
-    expect(client.photo).toHaveBeenCalledExactlyOnceWith(photo.id);
+    expect(client.readPhoto).toHaveBeenCalledExactlyOnceWith(photo.id);
     expect(image).toHaveStyle({ transform: "scaleX(-1)" });
     fireEvent.error(image);
 
@@ -87,7 +87,7 @@ describe("saved composition previews", () => {
       expect(image.getAttribute("src")).toContain("retry=1");
     });
     expect(client.readPlacements).toHaveBeenCalledTimes(2);
-    expect(client.photo).toHaveBeenCalledTimes(1);
+    expect(client.readPhoto).toHaveBeenCalledTimes(1);
   });
 
   it.each(["front", "back"] as const)("should show both faces with %s-owned spine framing and independent media recovery", async (owner) => {
@@ -109,7 +109,7 @@ describe("saved composition previews", () => {
           },
         ],
       }),
-      photo: vi.fn().mockImplementation((id: string) => Promise.resolve(id === photo.id ? photo : back)),
+      readPhoto: vi.fn().mockImplementation((id: string) => Promise.resolve(id === photo.id ? photo : back)),
     };
     render(() => <AlbumCoverPreview album={album} client={client} />);
     const frontImage = await screen.findByAltText(photo.filename);
@@ -125,7 +125,7 @@ describe("saved composition previews", () => {
     expect(Number.parseFloat(frontImage.style.left)).toBeCloseTo((((frame.width - 2880) / 2 - 10) / frame.width) * 100);
     expect(Number.parseFloat(frontImage.style.top)).toBeCloseTo((-365 / 720) * 100);
     expect(backImage.style.transform).toBe("");
-    expect(client.photo).toHaveBeenCalledTimes(2);
+    expect(client.readPhoto).toHaveBeenCalledTimes(2);
     fireEvent.error(backImage);
     fireEvent.click(screen.getByRole("button", { name: "Retry back-cover photograph" }));
     await waitFor(() => {
@@ -138,21 +138,21 @@ describe("saved composition previews", () => {
   it("should read a photograph shared by both cover faces once", async () => {
     const client = {
       readPlacements: vi.fn().mockResolvedValue({ ...cover, placements: [...cover.placements, { ...placement, kind: "cover", slotId: "back" }] }),
-      photo: vi.fn().mockResolvedValue(photo),
+      readPhoto: vi.fn().mockResolvedValue(photo),
     };
     render(() => <AlbumCoverPreview album={album} client={client} />);
     await waitFor(() => {
       expect(screen.getAllByAltText(photo.filename)).toHaveLength(2);
     });
-    expect(client.photo).toHaveBeenCalledExactlyOnceWith(photo.id);
+    expect(client.readPhoto).toHaveBeenCalledExactlyOnceWith(photo.id);
   });
   it("should show an empty front cover without requesting an unrelated photo", async () => {
-    const client = { readPlacements: vi.fn().mockResolvedValue({ ...cover, placements: [] }), photo: vi.fn() };
+    const client = { readPlacements: vi.fn().mockResolvedValue({ ...cover, placements: [] }), readPhoto: vi.fn() };
     render(() => <AlbumCoverPreview album={album} client={client} />);
 
     expect(await screen.findByText("No front-cover photograph")).toBeVisible();
     expect(screen.getByText("No back-cover photograph")).toBeVisible();
-    expect(client.photo).not.toHaveBeenCalled();
+    expect(client.readPhoto).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -170,7 +170,7 @@ describe("saved composition previews", () => {
             }),
         )
         .mockResolvedValue(cover),
-      photo: vi.fn().mockImplementationOnce(response).mockResolvedValue(photo),
+      readPhoto: vi.fn().mockImplementationOnce(response).mockResolvedValue(photo),
     };
     render(() => <AlbumCoverPreview album={album} client={client} />);
     expect(screen.getByRole("status", { name: "Loading cover preview" })).toBeEmptyDOMElement();

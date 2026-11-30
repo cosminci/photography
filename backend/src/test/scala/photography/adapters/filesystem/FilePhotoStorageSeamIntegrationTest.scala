@@ -113,13 +113,13 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
         incomplete <- storage.discoverOriginals(buildSource(root))
         _          <- rejectMalformed
       yield
-        assert(failureCause(discovery).getMessage.nonEmpty)
-        assert(failureCause(absent).getMessage.nonEmpty)
-        assert(failureCause(directory).getMessage.nonEmpty)
-        assert(failureCause(notFolder).getMessage.nonEmpty)
-        assert(failureCause(fileSource).getMessage.nonEmpty)
-        assert(failureCause(wrongKind).getMessage.nonEmpty)
-        assert(failureCause(incomplete).getMessage.nonEmpty)
+        assert(extractFailureCause(discovery).getMessage.nonEmpty)
+        assert(extractFailureCause(absent).getMessage.nonEmpty)
+        assert(extractFailureCause(directory).getMessage.nonEmpty)
+        assert(extractFailureCause(notFolder).getMessage.nonEmpty)
+        assert(extractFailureCause(fileSource).getMessage.nonEmpty)
+        assert(extractFailureCause(wrongKind).getMessage.nonEmpty)
+        assert(extractFailureCause(incomplete).getMessage.nonEmpty)
 
   test("should preserve EXIF display dimensions and valid fractional local time without timezone conversion"):
     buildDirectory.use: root =>
@@ -231,53 +231,53 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
 
   test("should preserve decode failures when releasing the image reader also fails"):
     buildDirectory.use: root =>
-      val reached = new CountDownLatch(0)
-      val resume  = new CountDownLatch(0)
-      val read    = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
+      val reached     = new CountDownLatch(0)
+      val resumeLatch = new CountDownLatch(0)
+      val read        = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
 
       IO.blocking(Files.write(root.resolve("original.jpg"), undatedJpeg)) >>
-        Vector(false, true).traverse_ { failRead =>
-          buildPausedReader(reached, resume, failRead = failRead, failRelease = true)
+        Vector(false, true).traverse_ { readFails =>
+          buildPausedReader(reached, resumeLatch, readFails = readFails, releaseFails = true)
             .use(_ => read).map: actual =>
-              if failRead then assertEquals(actual, ReadResult.Undecodable)
-              else assertEquals(failureCause(actual).getClass.getName, "java.nio.BufferUnderflowException")
+              if readFails then assertEquals(actual, ReadResult.Undecodable)
+              else assertEquals(extractFailureCause(actual).getClass.getName, "java.nio.BufferUnderflowException")
         }
 
   test("should reject a JPEG when its image provider cannot construct a reader"):
     buildDirectory.use: root =>
-      val reached = new CountDownLatch(0)
-      val resume  = new CountDownLatch(0)
-      val read    = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
+      val reached     = new CountDownLatch(0)
+      val resumeLatch = new CountDownLatch(0)
+      val read        = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
 
       IO.blocking(Files.write(root.resolve("original.jpg"), undatedJpeg)) >>
-        buildPausedReader(reached, resume, failConstruction = true).use(_ => read).map: actual =>
+        buildPausedReader(reached, resumeLatch, constructionFails = true).use(_ => read).map: actual =>
           assertEquals(actual, ReadResult.Undecodable)
 
   test("should retain a reader failure when its release reports the same exception"):
     buildDirectory.use: root =>
-      val reached = new CountDownLatch(0)
-      val resume  = new CountDownLatch(0)
-      val failure = new CompletionException(new IllegalStateException("shared reader and release failure"))
-      val channel = CompletableFuture.failedFuture[Unit](failure)
-      val read    = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
+      val reached     = new CountDownLatch(0)
+      val resumeLatch = new CountDownLatch(0)
+      val failure     = new CompletionException(new IllegalStateException("shared reader and release failure"))
+      val channel     = CompletableFuture.failedFuture[Unit](failure)
+      val read        = FilePhotoStorage.make[IO].readOriginal(buildLocation(root, filename = "original.jpg"))
 
       IO.blocking(Files.write(root.resolve("original.jpg"), undatedJpeg)) >>
-        buildPausedReader(reached, resume, maybeSharedFailure = channel.some).use(_ => read).map: actual =>
-          assertEquals(failureCause(actual), failure)
+        buildPausedReader(reached, resumeLatch, maybeSharedFailure = channel.some).use(_ => read).map: actual =>
+          assertEquals(extractFailureCause(actual), failure)
           assertEquals(failure.getSuppressed.toVector, Vector.empty[Throwable])
 
-  private def failureCause(result: DiscoveryResult | ReadResult) = result match
+  private def extractFailureCause(result: DiscoveryResult | ReadResult) = result match
     case DiscoveryResult.Failed(cause) => cause
     case ReadResult.Failed(cause)      => cause
     case other                         => fail(s"Expected an access failure, got $other")
 
   private def readDuringChange(read: IO[ReadResult], change: IO[Unit]) =
-    val reached = new CountDownLatch(1)
-    val resume  = new CountDownLatch(1)
-    buildPausedReader(reached, resume).use: _ =>
+    val reached     = new CountDownLatch(1)
+    val resumeLatch = new CountDownLatch(1)
+    buildPausedReader(reached, resumeLatch).use: _ =>
       read.start.bracket { fiber =>
-        IO.interruptible(reached.await()) >> change >> IO.blocking(resume.countDown()) >> fiber.joinWithNever
-      }(fiber => IO.blocking(resume.countDown()) >> fiber.cancel)
+        IO.interruptible(reached.await()) >> change >> IO.blocking(resumeLatch.countDown()) >> fiber.joinWithNever
+      }(fiber => IO.blocking(resumeLatch.countDown()) >> fiber.cancel)
 
   private def buildSource(root: Path) = root.toString.refineUnsafe[PhotoSourceConstraint]
 
@@ -305,21 +305,29 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
   // scalafix:off DisableSyntax.defaultArgs
   private def buildPausedReader(
       reached: CountDownLatch,
-      resume: CountDownLatch,
-      failRead: Boolean = false,
-      failRelease: Boolean = false,
-      failConstruction: Boolean = false,
+      resumeLatch: CountDownLatch,
+      readFails: Boolean = false,
+      releaseFails: Boolean = false,
+      constructionFails: Boolean = false,
       maybeSharedFailure: Option[CompletableFuture[Unit]] = None
   ) =
     ImageIOTestHelpers.register(classOf[ImageReaderSpi]) {
       val registry  = IIORegistry.getDefaultInstance
       val delegates = registry.getServiceProviders(classOf[ImageReaderSpi], true).asScala.toVector
       val jpeg      = delegates.find(_.getFormatNames.exists(_.equalsIgnoreCase("jpeg"))).getOrElse(fail("JDK JPEG provider missing"))
-      ImageIOTestHelpers.reader(classOf[PausedReader], description = "Synchronized real JPEG reader")(jpeg.canDecodeInput) { provider =>
-        if failConstruction then
+      ImageIOTestHelpers.buildReaderSpi(classOf[PausedReader], description = "Synchronized real JPEG reader")(jpeg.canDecodeInput) { provider =>
+        if constructionFails then
           val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
         val delegate = Option(jpeg.createReaderInstance()).getOrElse(fail("JDK JPEG reader missing"))
-        new PausedReader(provider, delegate, reached, resume, failRead = failRead, failRelease = failRelease, maybeSharedFailure = maybeSharedFailure)
+        new PausedReader(
+          provider,
+          delegate,
+          reached,
+          resumeLatch,
+          readFails = readFails,
+          releaseFails = releaseFails,
+          maybeSharedFailure = maybeSharedFailure
+        )
       }
     }
   // scalafix:on DisableSyntax.defaultArgs
@@ -328,16 +336,16 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       provider: ImageReaderSpi,
       delegate: ImageReader,
       reached: CountDownLatch,
-      resume: CountDownLatch,
-      failRead: Boolean,
-      failRelease: Boolean,
+      resumeLatch: CountDownLatch,
+      readFails: Boolean,
+      releaseFails: Boolean,
       maybeSharedFailure: Option[CompletableFuture[Unit]]
   ) extends ImageReader(provider):
     override def read(index: Int, parameters: ImageReadParam): BufferedImage =
       reached.countDown()
-      resume.await()
+      resumeLatch.await()
       maybeSharedFailure.foreach(_.join())
-      if failRead then
+      if readFails then
         val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
       delegate.setInput(getInput)
       delegate.read(index, parameters)
@@ -351,7 +359,7 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
     override def dispose(): Unit                           =
       delegate.dispose()
       maybeSharedFailure.foreach(_.join())
-      if failRelease then
+      if releaseFails then
         val _ = ByteBuffer.allocate(0).get()
 
   private def buildDirectory =

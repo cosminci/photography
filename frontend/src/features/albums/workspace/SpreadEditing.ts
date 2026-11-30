@@ -4,7 +4,7 @@ import { snapshotSpread, type Spread } from "../model/Workspace";
 import type { PlacementSnapshot } from "../model/Placement";
 import type { createBookHistory } from "./BookHistory";
 import { createContentCompensation } from "./ContentCompensation";
-import { sameComposition } from "./PlacementCompensation";
+import { isSameComposition } from "./PlacementCompensation";
 import { createSpreadCompensation } from "./SpreadCompensation";
 import { buildChapterReorder } from "./WorkspaceSelection";
 
@@ -24,15 +24,15 @@ export function createSpreadEditing(operations: {
     | "replaceChapterComposition"
     | "changeSpreadTemplate"
     | "deleteSpread"
-    | "composition"
-    | "templates"
+    | "readComposition"
+    | "readTemplates"
     | "readPlacements"
     | "editPlacements"
   >;
   history: ReturnType<typeof createBookHistory>;
   spreads: () => readonly Spread[];
   lossRevision: () => number;
-  prepare: (id: string, requireGrant: boolean) => Promise<string | undefined>;
+  prepare: (id: string, requiresGrant: boolean) => Promise<string | undefined>;
   removed: (destination: string) => void;
   recordComposition: (before: PlacementSnapshot, after: PlacementSnapshot, label: string) => void;
 }) {
@@ -84,7 +84,7 @@ export function createSpreadEditing(operations: {
         equal: (left, right) => equalOrder(left.map(resolve), right.map(resolve)),
         prepare: () => operations.prepare(resolve(target), false),
         read: async () => {
-          const members = await client.composition(album, new AbortController().signal);
+          const members = await client.readComposition(album, new AbortController().signal);
           observed = members.filter((member) => member.chapter === chapter).map((member) => member.id);
           return observed;
         },
@@ -98,7 +98,7 @@ export function createSpreadEditing(operations: {
       pending = undefined;
     });
   }
-  async function execute(
+  async function saveSpreadCommand(
     command: SpreadCommand,
     selection: string | null,
     confirmPlacements: boolean,
@@ -144,7 +144,7 @@ export function createSpreadEditing(operations: {
       pending = () => {
         const current = operations.spreads().find((spread) => spread.id === command.spreadId);
         if (current?.templateId === command.templateId) record(current);
-        else if (current === undefined || !sameComposition(snapshotSpread(before), snapshotSpread(current)))
+        else if (current === undefined || !isSameComposition(snapshotSpread(before), snapshotSpread(current)))
           history.block("The saved spread differs from both known template outcomes. Review the saved book.");
       };
       await client.changeSpreadTemplate(album, command.spreadId, command.templateId, confirmPlacements);
@@ -175,5 +175,5 @@ export function createSpreadEditing(operations: {
     }
     return { kind: "part", part: selection };
   }
-  return { execute, reconcile, resolve };
+  return { execute: saveSpreadCommand, reconcile, resolve };
 }

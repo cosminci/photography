@@ -9,8 +9,8 @@ describe("shipped InDesign book logic", () => {
     runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/crop.js"), "utf8"), context);
     runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/gear.js"), "utf8"), context);
     runInContext(readFileSync(resolve(import.meta.dirname, "../../../scripts/indesign/book.jsxinc"), "utf8"), context);
-    const result: unknown = runInContext(expression, context);
-    return result;
+    const evaluation: unknown = runInContext(expression, context);
+    return evaluation;
   }
 
   it.each([

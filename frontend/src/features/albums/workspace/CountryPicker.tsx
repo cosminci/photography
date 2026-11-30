@@ -23,7 +23,7 @@ export function CountryPicker(props: {
     );
   }
 
-  function handleKey(event: KeyboardEvent) {
+  function navigateCountryOptionsByKey(event: KeyboardEvent) {
     if (event.key === "Escape" && open()) {
       event.preventDefault();
       event.stopPropagation();
@@ -98,7 +98,7 @@ export function CountryPicker(props: {
           setActive(0);
           setOpen(true);
         }}
-        onKeyDown={handleKey}
+        onKeyDown={navigateCountryOptionsByKey}
       />
       <Show when={open()}>
         <div class="country-popup">

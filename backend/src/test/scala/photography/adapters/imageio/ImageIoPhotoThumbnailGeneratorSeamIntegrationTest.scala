@@ -158,29 +158,29 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
     }
 
   test("should leave unrelated single-compute-runtime fibers responsive while synchronous JPEG decoding is blocked"):
-    val reached = new CountDownLatch(1)
-    val resume  = new CountDownLatch(1)
+    val reached     = new CountDownLatch(1)
+    val resumeLatch = new CountDownLatch(1)
 
     val resources =
       for
         content <- Resource.eval(IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false)))
         refs    <- Resource.eval(buildRefs)
         runtime <- buildRuntime
-        _       <- buildObservedReader(refs, ReadAction.Paused(reached = reached, resume = resume), maybeReleaseFailure = None)
+        _       <- buildObservedReader(refs, ReadAction.Paused(reached = reached, resumeLatch = resumeLatch), maybeReleaseFailure = None)
       yield (content, refs, runtime)
 
     resources.use { case (content, refs, runtime) =>
-      val generation = ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Standard).generate(content)
-      val compute    = IO.cede.as("compute progressed")
-      val probe      = IO.fromCompletableFuture(IO.delay(compute.unsafeToCompletableFuture()(using runtime))).timeout(5.seconds)
+      val generation     = ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Standard).generate(content)
+      val computeContext = IO.cede.as("compute progressed")
+      val probe          = IO.fromCompletableFuture(IO.delay(computeContext.unsafeToCompletableFuture()(using runtime))).timeout(5.seconds)
 
       Resource.make(IO.delay(generation.unsafeToCompletableFuture()(using runtime))) { future =>
-        IO.delay(resume.countDown()) >> IO.fromCompletableFuture(future.pure[IO]).void
+        IO.delay(resumeLatch.countDown()) >> IO.fromCompletableFuture(future.pure[IO]).void
       }.use: future =>
         for
           _        <- IO.interruptible(reached.await()).timeout(10.seconds)
           progress <- probe
-          _        <- IO.delay(resume.countDown())
+          _        <- IO.delay(resumeLatch.countDown())
           result   <- IO.fromCompletableFuture(future.pure[IO])
         yield
           assertEquals(progress, "compute progressed")
@@ -306,7 +306,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
   private enum ReadAction:
     case Decode, IoFailure, ConstructionFailure
     case Unexpected(error: CompletionException)
-    case Paused(reached: CountDownLatch, resume: CountDownLatch)
+    case Paused(reached: CountDownLatch, resumeLatch: CountDownLatch)
 
   private enum WriteAction:
     case IoFailure, ConstructionFailure, Oversized, Empty
@@ -321,7 +321,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       val delegates = registry.getServiceProviders(classOf[ImageReaderSpi], true).asScala.toVector
       val jpeg = delegates.find(provider => provider.getVendorName =!= "photography" && provider.getFormatNames.exists(_.equalsIgnoreCase("jpeg")))
         .getOrElse(fail("JDK JPEG provider missing"))
-      ImageIOTestHelpers.reader(classOf[ObservedReader], description = "Isolated thumbnail fixture reader") { input =>
+      ImageIOTestHelpers.buildReaderSpi(classOf[ObservedReader], description = "Isolated thumbnail fixture reader") { input =>
         input match
           case stream: ImageInputStream =>
             stream.mark()
@@ -342,7 +342,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       val delegates = registry.getServiceProviders(classOf[ImageWriterSpi], true).asScala.toVector
       val jpeg = delegates.find(provider => provider.getVendorName =!= "photography" && provider.getFormatNames.exists(_.equalsIgnoreCase("jpeg")))
         .getOrElse(fail("JDK JPEG writer missing"))
-      ImageIOTestHelpers.writer(classOf[ObservedWriter], description = "Isolated thumbnail fixture writer")(jpeg.canEncodeImage) { provider =>
+      ImageIOTestHelpers.buildWriterSpi(classOf[ObservedWriter], description = "Isolated thumbnail fixture writer")(jpeg.canEncodeImage) { provider =>
         if action === WriteAction.ConstructionFailure then
           val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
         val delegate = Option(jpeg.createWriterInstance()).getOrElse(fail("JDK JPEG writer missing"))
@@ -396,13 +396,13 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         case stream: ImageInputStream => refs.memoryInput.set(stream.isCachedMemory && !stream.isCachedFile)
         case _                        => fail("Expected a memory-backed image stream")
       action match
-        case ReadAction.Decode                  => ()
-        case ReadAction.IoFailure               => val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
-        case ReadAction.Unexpected(error)       => CompletableFuture.failedFuture[Unit](error).join()
-        case ReadAction.ConstructionFailure     => fail("A failed reader cannot decode")
-        case ReadAction.Paused(reached, resume) =>
+        case ReadAction.Decode                       => ()
+        case ReadAction.IoFailure                    => val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
+        case ReadAction.Unexpected(error)            => CompletableFuture.failedFuture[Unit](error).join()
+        case ReadAction.ConstructionFailure          => fail("A failed reader cannot decode")
+        case ReadAction.Paused(reached, resumeLatch) =>
           reached.countDown()
-          resume.await()
+          resumeLatch.await()
       delegate.setInput(getInput)
       delegate.read(index, parameters)
     override def getNumImages(allowSearch: Boolean): Int                     = 1
@@ -419,6 +419,6 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
 
   private def buildRuntime =
     Resource.make(IO.delay:
-      val executor = Executors.newSingleThreadExecutor()
-      val compute  = ExecutionContext.fromExecutorService(executor)
-      IORuntime.builder().setCompute(compute, () => executor.shutdown()).build())(runtime => IO.blocking(runtime.shutdown()))
+      val executor       = Executors.newSingleThreadExecutor()
+      val computeContext = ExecutionContext.fromExecutorService(executor)
+      IORuntime.builder().setCompute(computeContext, () => executor.shutdown()).build())(runtime => IO.blocking(runtime.shutdown()))

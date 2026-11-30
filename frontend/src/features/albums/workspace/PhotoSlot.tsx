@@ -27,7 +27,7 @@ export function PhotoSlot(props: {
   onChoose: (choice: PhotoChoice | undefined) => void;
   unavailable: string | undefined;
   ownershipUnavailable?: string | undefined;
-  reader: boolean;
+  isReadOnly: boolean;
   captions?: CaptionEditing | undefined;
   highlighted?: boolean | undefined;
 }) {
@@ -55,7 +55,7 @@ export function PhotoSlot(props: {
   });
   let burst: { timer: ReturnType<typeof setTimeout>; id: string; transform: PhotoTransform } | undefined;
   let pan: { x: number; y: number; transform: PhotoTransform; original: PhotoTransform; id: string } | undefined;
-  function flush() {
+  function completePendingAdjustment() {
     if (burst === undefined) return;
     clearTimeout(burst.timer);
     const { id, transform } = burst;
@@ -66,7 +66,7 @@ export function PhotoSlot(props: {
     if (burst !== undefined) clearTimeout(burst.timer);
   });
 
-  function adjust(transform: PhotoTransform, complete = false) {
+  function adjustPhotoTransform(transform: PhotoTransform, complete = false) {
     const photo = props.photo;
     const row = props.placement;
     if (photo === undefined || row === undefined) return;
@@ -78,27 +78,27 @@ export function PhotoSlot(props: {
       props.session.complete(row.id, bounded);
     } else {
       if (burst !== undefined) clearTimeout(burst.timer);
-      burst = { id: row.id, transform: bounded, timer: setTimeout(flush, 250) };
+      burst = { id: row.id, transform: bounded, timer: setTimeout(completePendingAdjustment, 250) };
     }
   }
 
-  function destination(choice: PhotoChoice | undefined) {
+  function placeChosenPhoto(choice: PhotoChoice | undefined) {
     if (choice === undefined || reason() !== undefined) return;
-    flush();
+    completePendingAdjustment();
     const command =
       choice.kind === "photo"
         ? { operation: "place" as const, photoId: choice.photoId, slotId: props.slotId }
         : { operation: "move" as const, placementId: choice.placementId, slotId: props.slotId };
-    void edit(command);
+    void applyEditAndRestoreFocus(command);
     props.onChoose(undefined);
   }
 
-  async function edit(command: PlacementEdit) {
+  async function applyEditAndRestoreFocus(command: PlacementEdit) {
     await props.session.edit(command);
     document.getElementById(`photo-slot-${props.slotId}`)?.focus();
   }
 
-  function key(event: KeyboardEvent) {
+  function nudgeTransformByKey(event: KeyboardEvent) {
     const row = props.placement;
     if (row === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
     const { transform } = row;
@@ -115,7 +115,7 @@ export function PhotoSlot(props: {
     if (next === undefined) return;
     event.preventDefault();
     event.stopPropagation();
-    adjust(next);
+    adjustPhotoTransform(next);
   }
 
   return (
@@ -138,31 +138,31 @@ export function PhotoSlot(props: {
         type="button"
         id={`photo-slot-${props.slotId}`}
         class="photo-slot-surface"
-        aria-hidden={props.reader ? true : undefined}
+        aria-hidden={props.isReadOnly ? true : undefined}
         aria-label={`${props.label}${props.photo === undefined ? ": empty" : `: ${props.photo.filename}`}`}
-        aria-describedby={props.reader ? undefined : reason() === undefined ? `${reasonId}-help` : reasonId}
-        disabled={props.reader || reason() !== undefined}
+        aria-describedby={props.isReadOnly ? undefined : reason() === undefined ? `${reasonId}-help` : reasonId}
+        disabled={props.isReadOnly || reason() !== undefined}
         onClick={() => {
-          destination(props.choice);
+          placeChosenPhoto(props.choice);
         }}
         onDragOver={(event) => {
           if (reason() === undefined && event.dataTransfer?.types.includes(photoDragType) === true) event.preventDefault();
         }}
         onDrop={(event) => {
           event.preventDefault();
-          destination(readPhotoChoice(event.dataTransfer?.getData(photoDragType) ?? ""));
+          placeChosenPhoto(readPhotoChoice(event.dataTransfer?.getData(photoDragType) ?? ""));
         }}
         onWheel={(event) => {
-          if (props.reader || reason() !== undefined || props.placement === undefined) return;
+          if (props.isReadOnly || reason() !== undefined || props.placement === undefined) return;
           event.preventDefault();
           const transform = props.placement.transform;
-          adjust({ ...transform, zoom: Math.max(1, Math.min(5, transform.zoom - event.deltaY * 0.002)) });
+          adjustPhotoTransform({ ...transform, zoom: Math.max(1, Math.min(5, transform.zoom - event.deltaY * 0.002)) });
         }}
-        onKeyDown={key}
-        onBlur={flush}
+        onKeyDown={nudgeTransformByKey}
+        onBlur={completePendingAdjustment}
         onPointerDown={(event) => {
           if (event.button !== 0 || props.placement === undefined || props.photo === undefined || props.choice !== undefined) return;
-          flush();
+          completePendingAdjustment();
           pan = {
             x: event.clientX,
             y: event.clientY,
@@ -245,7 +245,7 @@ export function PhotoSlot(props: {
                 <PhotoCaption
                   photo={content().photo}
                   corner={content().row.captionCorner}
-                  reader={props.reader}
+                  isReadOnly={props.isReadOnly}
                   unavailable={actionReason()}
                   ownershipUnavailable={props.ownershipUnavailable}
                   editing={captions()}
@@ -255,7 +255,7 @@ export function PhotoSlot(props: {
           </Show>
         )}
       </Show>
-      <Show when={!props.reader}>
+      <Show when={!props.isReadOnly}>
         <span id={`${reasonId}-help`} class="control-help">
           Choose a collection photo, then activate a slot. Pan with arrows; zoom with + or −.
         </span>
@@ -318,7 +318,7 @@ export function PhotoSlot(props: {
                 disabled={reason() !== undefined}
                 aria-describedby={reason() === undefined ? undefined : reasonId}
                 onClick={() => {
-                  adjust({ ...row().transform, mirrored: !row().transform.mirrored }, true);
+                  adjustPhotoTransform({ ...row().transform, mirrored: !row().transform.mirrored }, true);
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -333,7 +333,7 @@ export function PhotoSlot(props: {
                 disabled={actionReason() !== undefined}
                 aria-describedby={actionReason() === undefined ? undefined : `${reasonId}-action`}
                 onClick={() => {
-                  void edit({ operation: "remove", placementId: row().id });
+                  void applyEditAndRestoreFocus({ operation: "remove", placementId: row().id });
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -352,7 +352,7 @@ export function PhotoSlot(props: {
                         disabled={actionReason() !== undefined}
                         aria-describedby={actionReason() === undefined ? undefined : `${reasonId}-action`}
                         onClick={() => {
-                          void edit({ operation: "captionCorner", placementId: row().id, captionCorner: corner });
+                          void applyEditAndRestoreFocus({ operation: "captionCorner", placementId: row().id, captionCorner: corner });
                         }}
                       >
                         <svg viewBox="0 0 24 24" aria-hidden="true">

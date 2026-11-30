@@ -7,7 +7,7 @@ import { SpreadThumbnail } from "./ChapterOutline";
 export function TemplateSelector(props: {
   context: SpreadContext;
   appliedTemplateId: string;
-  load: AlbumClient["templates"];
+  load: AlbumClient["readTemplates"];
   unavailable: string | undefined;
   onChange: (templateId: string, opener: HTMLButtonElement) => void;
 }) {
@@ -17,7 +17,9 @@ export function TemplateSelector(props: {
   const [retry, setRetry] = createSignal(0);
   const [category, setCategory] = createSignal<number>();
   const selectedContext = createMemo(() => props.context);
-  const categories = createMemo(() => [...new Set(templates().map(templateCategory))].sort((a, b) => a - b));
+  const categories = createMemo(() =>
+    [...new Set(templates().map(categorizeTemplate))].sort((leftCategory, rightCategory) => leftCategory - rightCategory),
+  );
   const unavailable = createMemo(() => props.unavailable ?? (loading() ? "Loading templates. Please wait." : undefined));
   createEffect(
     on([selectedContext, retry], ([context]) => {
@@ -45,7 +47,7 @@ export function TemplateSelector(props: {
   );
   createEffect(() => {
     const applied = templates().find((template) => template.id === props.appliedTemplateId);
-    setCategory(applied === undefined ? categories()[0] : templateCategory(applied));
+    setCategory(applied === undefined ? categories()[0] : categorizeTemplate(applied));
   });
   return (
     <section class="template-selector" aria-label="Spread template selector" aria-busy={loading()}>
@@ -71,7 +73,7 @@ export function TemplateSelector(props: {
         </Index>
       </div>
       <div class="template-strip" role="group" aria-label="Templates">
-        <For each={templates().filter((template) => templateCategory(template) === category())}>
+        <For each={templates().filter((template) => categorizeTemplate(template) === category())}>
           {(template) => (
             <button
               type="button"
@@ -101,6 +103,6 @@ export function TemplateSelector(props: {
   );
 }
 
-export function templateCategory(template: Pick<SpreadTemplate, "slots">): number {
+export function categorizeTemplate(template: Pick<SpreadTemplate, "slots">): number {
   return Math.min(10, template.slots.filter((slot) => slot.kind === "photo").length);
 }

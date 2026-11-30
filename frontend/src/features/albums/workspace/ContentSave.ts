@@ -38,7 +38,7 @@ export function createContentSave<T, Saved = T>(operations: {
     setError(undefined);
   }
 
-  function change(value: T) {
+  function changeDraft(value: T) {
     const retained = draft();
     if (retained !== undefined) setDraft({ ...retained, value });
   }
@@ -49,7 +49,7 @@ export function createContentSave<T, Saved = T>(operations: {
     setError(undefined);
   }
 
-  function finish(saved: Saved, value: T) {
+  function publishSavedContent(saved: Saved, value: T) {
     setRecovery("acknowledged");
     try {
       const retained = draft();
@@ -78,7 +78,7 @@ export function createContentSave<T, Saved = T>(operations: {
         setError("Editing ownership changed while reading saved content. The draft is retained. Read saved content again.");
         return;
       }
-      if (recovery() === "acknowledged" || operations.equal(saved, retained.value)) finish(saved, retained.value);
+      if (recovery() === "acknowledged" || operations.equal(saved, retained.value)) publishSavedContent(saved, retained.value);
       else {
         if (operations.rebase !== undefined) completionOriginal = { value: operations.rebase(saved, retained.original) };
         maybeReviewedAuthority = maybeObservedAuthority;
@@ -127,7 +127,7 @@ export function createContentSave<T, Saved = T>(operations: {
     try {
       const saved = await operations.save(retained.value);
       if (!active()) return;
-      if (saved !== undefined) finish(saved, retained.value);
+      if (saved !== undefined) publishSavedContent(saved, retained.value);
       else setRecovery("acknowledged");
     } catch (failure) {
       if (!active()) return;
@@ -142,7 +142,7 @@ export function createContentSave<T, Saved = T>(operations: {
     if (recovery() === "acknowledged") await reconcile();
   }
 
-  return { draft, pending, recovery, error, unavailable, begin, change, cancel, commit, reconcile };
+  return { draft, pending, recovery, error, unavailable, begin, change: changeDraft, cancel, commit, reconcile };
 }
 
 export type ContentSave<T, Saved = T> = ReturnType<typeof createContentSave<T, Saved>>;

@@ -33,14 +33,14 @@ object AlbumApi:
         Route.public(respondAlbumNotFound)
       case request @ GET -> Root / "api" / "albums"                    => Route.public(list(request.uri.query))
       case request @ POST -> Root / "api" / "albums"                   => Route.public(create(request))
-      case GET -> Root / "api" / "albums" / CanonicalId(id)            => Route.public(read(AlbumId(id)))
+      case GET -> Root / "api" / "albums" / CanonicalId(id)            => Route.public(readMetadata(AlbumId(id)))
       case GET -> Root / "api" / "albums" / _                          => Route.public(respondAlbumNotFound)
       case request @ PATCH -> Root / "api" / "albums" / AlbumIdVar(id) => Route.public(rename(id, request))
       case PATCH -> Root / "api" / "albums" / _                        => Route.public(respondAlbumNotFound)
     }
 
-    private def read(id: AlbumId) =
-      metadata.metadata(id).flatMap:
+    private def readMetadata(id: AlbumId) =
+      metadata.readMetadata(id).flatMap:
         case AlbumRepository.MetadataResult.Found(value) => Ok(value)
         case AlbumRepository.MetadataResult.NotFound     => respondAlbumNotFound
         case _: AlbumRepository.MetadataResult.Failed    => respondServiceFailure

@@ -157,7 +157,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, cameraCreate = response)
+        manager <- buildManager(refs, cameraCreateResult = response)
         result  <- manager.createCamera(camera.code, camera.friendlyName, camera.kind)
         writes  <- refs.cameras.get
       yield
@@ -166,7 +166,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, generatedId = lens.id.value, lensCreate = response)
+        manager <- buildManager(refs, generatedId = lens.id.value, lensCreateResult = response)
         result  <- manager.createLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)
         writes  <- refs.lenses.get
       yield
@@ -193,7 +193,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, cameraUpdate = response)
+        manager <- buildManager(refs, cameraUpdateResult = response)
         result  <- manager.updateCamera(camera)
         writes  <- refs.cameras.get
       yield
@@ -202,7 +202,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, lensUpdate = response)
+        manager <- buildManager(refs, lensUpdateResult = response)
         result  <- manager.updateLens(lens)
         writes  <- refs.lenses.get
       yield
@@ -229,7 +229,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, cameraDelete = response)
+        manager <- buildManager(refs, cameraDeleteResult = response)
         result  <- manager.deleteCamera(camera.id)
         writes  <- refs.deletedCameras.get
       yield
@@ -238,7 +238,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, lensDelete = response)
+        manager <- buildManager(refs, lensDeleteResult = response)
         result  <- manager.deleteLens(lens.id)
         writes  <- refs.deletedLenses.get
       yield
@@ -323,42 +323,42 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       generatedId: UUID = camera.id.value,
       catalogRead: GearRepository.CatalogReadResult = GearRepository.CatalogReadResult.Found(catalog),
       selections: ChapterRepository.SelectionsReadResult = ChapterRepository.SelectionsReadResult.Found(saved),
-      cameraCreate: GearRepository.CameraCreateResult = GearRepository.CameraCreateResult.Created,
-      cameraUpdate: GearRepository.CameraUpdateResult = GearRepository.CameraUpdateResult.Updated,
-      cameraDelete: GearRepository.CameraDeleteResult = GearRepository.CameraDeleteResult.Deleted,
-      lensCreate: GearRepository.LensCreateResult = GearRepository.LensCreateResult.Created,
-      lensUpdate: GearRepository.LensUpdateResult = GearRepository.LensUpdateResult.Updated,
-      lensDelete: GearRepository.LensDeleteResult = GearRepository.LensDeleteResult.Deleted,
+      cameraCreateResult: GearRepository.CameraCreateResult = GearRepository.CameraCreateResult.Created,
+      cameraUpdateResult: GearRepository.CameraUpdateResult = GearRepository.CameraUpdateResult.Updated,
+      cameraDeleteResult: GearRepository.CameraDeleteResult = GearRepository.CameraDeleteResult.Deleted,
+      lensCreateResult: GearRepository.LensCreateResult = GearRepository.LensCreateResult.Created,
+      lensUpdateResult: GearRepository.LensUpdateResult = GearRepository.LensUpdateResult.Updated,
+      lensDeleteResult: GearRepository.LensDeleteResult = GearRepository.LensDeleteResult.Deleted,
       maybeMutex: Option[Mutex[IO]] = None,
       beforeCatalog: IO[Unit] = IO.unit,
       beforeTransaction: IO[Unit] = IO.unit
   ) =
     given Transaction[IO, IO] with
       override def run[A](program: IO[A]): IO[A]     = beforeTransaction >> program
-      override def resolve[A](program: IO[A]): IO[A] = unexpected
+      override def resolve[A](program: IO[A]): IO[A] = failUnexpected
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = generatedId.pure[IO]
     val repository = new GearRepository[IO]:
-      override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] = refs.cameras.update(_ :+ value).as(cameraCreate)
-      override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = refs.cameras.update(_ :+ value).as(cameraUpdate)
-      override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = refs.deletedCameras.update(_ :+ id).as(cameraDelete)
-      override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = refs.lenses.update(_ :+ value).as(lensCreate)
-      override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = refs.lenses.update(_ :+ value).as(lensUpdate)
-      override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = refs.deletedLenses.update(_ :+ id).as(lensDelete)
+      override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] = refs.cameras.update(_ :+ value).as(cameraCreateResult)
+      override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = refs.cameras.update(_ :+ value).as(cameraUpdateResult)
+      override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = refs.deletedCameras.update(_ :+ id).as(cameraDeleteResult)
+      override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = refs.lenses.update(_ :+ value).as(lensCreateResult)
+      override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = refs.lenses.update(_ :+ value).as(lensUpdateResult)
+      override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = refs.deletedLenses.update(_ :+ id).as(lensDeleteResult)
       override def readCatalog: IO[GearRepository.CatalogReadResult]                  = beforeCatalog.as(catalogRead)
     val chapters = new ChapterRepository[IO]:
       override def readSelections: IO[ChapterRepository.SelectionsReadResult]                                                  = selections.pure[IO]
-      override def readGear(album: AlbumId, id: ChapterId): IO[ChapterRepository.GearReadResult]                               = unexpected
-      override def replaceGear(album: AlbumId, id: ChapterId, selection: GearSelection): IO[ChapterRepository.GearWriteResult] = unexpected
-      override def saveDescription(album: AlbumId, id: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult]   = unexpected
-      override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                               = unexpected
+      override def readGear(album: AlbumId, id: ChapterId): IO[ChapterRepository.GearReadResult]                               = failUnexpected
+      override def replaceGear(album: AlbumId, id: ChapterId, selection: GearSelection): IO[ChapterRepository.GearWriteResult] = failUnexpected
+      override def saveDescription(album: AlbumId, id: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult]   = failUnexpected
+      override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                               = failUnexpected
       override def create(album: AlbumId, value: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): IO[ChapterRepository.CreateResult] =
-        unexpected
-      override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = unexpected
+        failUnexpected
+      override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = failUnexpected
     maybeMutex.fold(Mutex[IO])(_.pure[IO]).map { mutex =>
       given Mutex[IO] = mutex
       GearManager.make(repository, chapters)
     }
   // scalafix:on DisableSyntax.defaultArgs
 
-  private def unexpected[A]: IO[A] = new AssertionError("Unexpected chapter operation").raiseError[IO, A]
+  private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected chapter operation").raiseError[IO, A]

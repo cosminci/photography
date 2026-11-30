@@ -24,7 +24,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={true}
+        isReadOnly={true}
         highlighted
       />
     ));
@@ -49,7 +49,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const image = screen.getByRole("img", { name: photo.filename });
@@ -85,7 +85,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
         captions={captions}
       />
     ));
@@ -133,7 +133,7 @@ describe("on-slot photo editing", () => {
           choice={undefined}
           onChoose={vi.fn()}
           unavailable={undefined}
-          reader={false}
+          isReadOnly={false}
           captions={captions}
         />
       ));
@@ -176,7 +176,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
         captions={captions}
       />
     ));
@@ -209,7 +209,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
         captions={captions}
       />
     ));
@@ -255,7 +255,7 @@ describe("on-slot photo editing", () => {
               choice={undefined}
               onChoose={vi.fn()}
               unavailable={undefined}
-              reader={false}
+              isReadOnly={false}
               captions={captions}
             />
           </Show>
@@ -325,7 +325,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
         captions={captions}
       />
     ));
@@ -380,7 +380,7 @@ describe("on-slot photo editing", () => {
           choice={undefined}
           onChoose={vi.fn()}
           unavailable={undefined}
-          reader={false}
+          isReadOnly={false}
           captions={captions}
         />
       ));
@@ -421,7 +421,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={unavailable()}
-        reader={reader()}
+        isReadOnly={reader()}
         captions={captions}
       />
     ));
@@ -475,7 +475,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
         captions={captions}
       />
     ));
@@ -546,7 +546,7 @@ describe("on-slot photo editing", () => {
           choice={undefined}
           onChoose={vi.fn()}
           unavailable={undefined}
-          reader={false}
+          isReadOnly={false}
         />
       ));
       const slot = screen.getByRole("button", { name: "Photo slot 1: Mountains.jpg" });
@@ -586,7 +586,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const slot = screen.getByRole("button", { name: "Photo slot 1: Mountains.jpg" });
@@ -624,7 +624,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const slot = screen.getByRole("button", { name: "Photo slot 1: Mountains.jpg" });
@@ -680,7 +680,7 @@ describe("on-slot photo editing", () => {
           chosen(next);
         }}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const hand = screen.getByRole("button", { name: "Move photo from Photo slot 1" });
@@ -728,7 +728,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const slot = screen.getByRole("button", { name: "Photo slot 1: Mountains.jpg" });
@@ -766,7 +766,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const slot = screen.getByRole("button", { name: "Photo slot 1: empty" });
@@ -802,7 +802,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const slot = screen.getByRole("button", { name: "Photo slot 1: Mountains.jpg" });
@@ -837,7 +837,7 @@ describe("on-slot photo editing", () => {
         choice={undefined}
         onChoose={vi.fn()}
         unavailable={undefined}
-        reader={false}
+        isReadOnly={false}
       />
     ));
     const slot = screen.getByRole("button", { name: "Photo slot 1: empty" });

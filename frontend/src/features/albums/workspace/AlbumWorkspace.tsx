@@ -37,11 +37,11 @@ import { BookHistoryControls } from "./BookHistoryControls";
 import { BookExportControl } from "./BookExportControl";
 import type { ExportIssue } from "../model/BookExport";
 import { createContentCompensation } from "./ContentCompensation";
-import { createPlacementCompensation, sameComposition } from "./PlacementCompensation";
+import { createPlacementCompensation, isSameComposition } from "./PlacementCompensation";
 import type { PlacementContext, PlacementEdit, PlacementSnapshot } from "../model/Placement";
 import { createSpreadEditing, type SpreadCommand, type SpreadDestination } from "./SpreadEditing";
-import { createChapterCompensation, sameChapterBook, type ChapterBookState } from "./ChapterCompensation";
-import { chapterDetails } from "./ChapterDetails";
+import { createChapterCompensation, isSameChapterBook, type ChapterBookState } from "./ChapterCompensation";
+import { extractChapterDetails } from "./ChapterDetails";
 
 type SpreadAction = SpreadCommand & { opener: HTMLButtonElement };
 
@@ -53,7 +53,7 @@ export function AlbumWorkspace(props: {
     AlbumClient,
     | "createChapter"
     | "updateChapter"
-    | "templates"
+    | "readTemplates"
     | "addSpread"
     | "replaceChapterComposition"
     | "changeSpreadTemplate"
@@ -65,8 +65,8 @@ export function AlbumWorkspace(props: {
     | "rename"
     | "saveDescription"
     | "saveCaption"
-    | "chapters"
-    | "composition"
+    | "readChapters"
+    | "readComposition"
     | "exportBook"
     | keyof GearClient
   >;
@@ -110,23 +110,25 @@ export function AlbumWorkspace(props: {
       { defer: true },
     ),
   );
-  const readPart = () => new URL(window.location.href).searchParams.get("part");
-  const [part, setPart] = createSignal(readPart());
-  const [interior, setInterior] = createSignal<string | null>(untrack(() => (part() === "cover" ? null : part())));
+  const readPartFromUrl = () => new URL(window.location.href).searchParams.get("part");
+  const [selectedPart, setSelectedPart] = createSignal(readPartFromUrl());
+  const [rememberedInteriorPart, rememberInteriorPart] = createSignal<string | null>(
+    untrack(() => (selectedPart() === "cover" ? null : selectedPart())),
+  );
   const [dialog, setDialog] = createSignal<{ chapter: Chapter | undefined; opener: HTMLElement }>();
   const [refreshing, setRefreshing] = createSignal(false);
-  const [refreshAfterSave, setRefreshAfterSave] = createSignal(false);
+  const [refreshPendingAfterSave, setRefreshPendingAfterSave] = createSignal(false);
   const [readerEntry, setReaderEntry] = createSignal<HTMLDivElement>();
   const [exportFeedback, setExportFeedback] = createSignal<HTMLDivElement>();
-  const [exportSlot, setExportSlot] = createSignal<string>();
+  const [exportSlotId, setExportSlotId] = createSignal<string>();
   const [spreadPending, setSpreadPending] = createSignal(false);
   const [spreadError, setSpreadError] = createSignal<string>();
   const [failedAction, setFailedAction] = createSignal<SpreadAction>();
   const [spreadNeedsReload, setSpreadNeedsReload] = createSignal(false);
   const [confirmation, setConfirmation] = createSignal<{ action: SpreadAction; placements: number }>();
   const [reloadTarget, setReloadTarget] = createSignal<{ destination: SpreadDestination; opener: HTMLButtonElement }>();
-  const [choice, setChoice] = createSignal<PhotoChoice>();
-  const [reader, setReader] = createSignal(false);
+  const [photoChoice, setPhotoChoice] = createSignal<PhotoChoice>();
+  const [isReaderOpen, setReaderOpen] = createSignal(false);
   const [ownershipLoading, setOwnershipLoading] = createSignal(false);
   let ownershipGeneration = 0;
   let sessionWasAvailable = untrack(() => props.session.available());
@@ -171,22 +173,22 @@ export function AlbumWorkspace(props: {
     return props.album.title;
   }
   const historyAccessLost = () => !active || compensationEpoch !== props.session.lossRevision() || !props.session.available();
-  async function prepareHistoryTarget(destination: string | null, requireGrant = true) {
+  async function prepareHistoryTarget(destination: string | null, requiresGrant = true) {
     if (historyAccessLost()) return "Editing access changed. History cannot replay after access loss.";
     if (findSelection(props.workspace.spreads, destination).kind === "invalid") {
       await readContent();
       if (historyAccessLost()) return "Editing access changed. History cannot replay after access loss.";
       if (findSelection(props.workspace.spreads, destination).kind === "invalid") return "The saved spread is no longer available.";
     }
-    setReader(false);
-    setChoice(undefined);
+    setReaderOpen(false);
+    setPhotoChoice(undefined);
     showSelection(destination);
     await Promise.resolve();
     await ownershipRequest;
     if (historyAccessLost()) return "Editing access changed. History cannot replay after access loss.";
-    if (requireGrant && ownershipReason() !== undefined) await confirmOwnership(editingTarget(), true);
+    if (requiresGrant && ownershipReason() !== undefined) await confirmOwnership(editingTarget(), true);
     if (historyAccessLost()) return "Editing access changed. History cannot replay after access loss.";
-    return requireGrant ? ownershipReason() : undefined;
+    return requiresGrant ? ownershipReason() : undefined;
   }
   async function traverseHistory(direction: HistoryDirection) {
     compensationEpoch = props.session.lossRevision();
@@ -195,12 +197,12 @@ export function AlbumWorkspace(props: {
   async function reconcileHistory() {
     await runHistory(() => history.reconcile());
   }
-  async function runHistory(operation: () => Promise<void>) {
+  async function runHistory(changeHistory: () => Promise<void>) {
     /* v8 ignore next */
     if (historyBusy()) return;
     setHistoryBusy(true);
     try {
-      await operation();
+      await changeHistory();
       await refresh();
     } finally {
       setHistoryBusy(false);
@@ -234,7 +236,7 @@ export function AlbumWorkspace(props: {
     recordComposition(before, after, labels[edit.operation]);
   }
   function recordComposition(before: PlacementSnapshot, after: PlacementSnapshot, label: string) {
-    if (sameComposition(before, after)) return;
+    if (isSameComposition(before, after)) return;
     const context = (): PlacementContext => (before.kind === "cover" ? { kind: "cover" } : { kind: "spread", id: resolveSpreadId(before.id) });
     history.record(
       createPlacementCompensation({
@@ -288,7 +290,7 @@ export function AlbumWorkspace(props: {
     },
     onCompleted: (photoId, before, after) => {
       if (before === after) return;
-      const destination = part();
+      const destination = selectedPart();
       history.record(
         createContentCompensation({
           label: "Edit caption",
@@ -318,7 +320,7 @@ export function AlbumWorkspace(props: {
     const compositionSnapshot = placement.snapshot();
     return compositionSnapshot?.kind === "cover" ? compositionSnapshot.geometry.width / compositionSnapshot.geometry.height : coverAspectRatio;
   });
-  const selection = createMemo(() => findSelection(props.workspace.spreads, part()));
+  const selection = createMemo(() => findSelection(props.workspace.spreads, selectedPart()));
   const selectedSpread = createMemo(() => {
     const selected = selection();
     return selected.kind === "spread" ? selected.spread : undefined;
@@ -326,7 +328,11 @@ export function AlbumWorkspace(props: {
   const editingTarget = createMemo<EditingTarget | undefined>(
     () => {
       const spread = selectedSpread();
-      return part() === "cover" ? { kind: "cover", id: props.album.id } : spread === undefined ? undefined : { kind: "spread", id: spread.id };
+      return selectedPart() === "cover"
+        ? { kind: "cover", id: props.album.id }
+        : spread === undefined
+          ? undefined
+          : { kind: "spread", id: spread.id };
     },
     undefined,
     { equals: (maybePrevious, maybeNext) => maybePrevious?.kind === maybeNext?.kind && maybePrevious?.id === maybeNext?.id },
@@ -343,17 +349,17 @@ export function AlbumWorkspace(props: {
     placement.saving() ? "Saving photos. Please wait." : placement.loading() ? "Reading saved photos. Please wait." : undefined,
   );
   const photoApplyReason = createMemo(() => ownershipReason() ?? photoRecoveryReason());
-  async function confirmOwnership(maybeTarget: EditingTarget | null | undefined, explicit: boolean, reconnect = false) {
+  async function confirmOwnership(maybeTarget: EditingTarget | null | undefined, explicit: boolean, reconnecting = false) {
     const generation = ++ownershipGeneration;
     const before = props.session.authority();
     setOwnershipLoading(true);
     await props.session.select(maybeTarget ?? null, explicit);
     if (!active || generation !== ownershipGeneration) return;
-    if (explicit || reconnect || before !== props.session.authority()) await refresh();
+    if (explicit || reconnecting || before !== props.session.authority()) await refresh();
     if (generation === ownershipGeneration) setOwnershipLoading(false);
   }
   createEffect(
-    on([editingTarget, reader, () => props.session.available()], () => {
+    on([editingTarget, isReaderOpen, () => props.session.available()], () => {
       const target = editingTarget();
       if (!props.session.available()) {
         sessionWasAvailable = false;
@@ -361,9 +367,9 @@ export function AlbumWorkspace(props: {
         setOwnershipLoading(false);
         return;
       }
-      const reconnect = !sessionWasAvailable;
+      const reconnecting = !sessionWasAvailable;
       sessionWasAvailable = true;
-      ownershipRequest = confirmOwnership(reader() ? null : target, false, reconnect);
+      ownershipRequest = confirmOwnership(isReaderOpen() ? null : target, false, reconnecting);
     }),
   );
   const displayedSpread = createMemo(() => {
@@ -396,7 +402,7 @@ export function AlbumWorkspace(props: {
     setGearLoading(owner !== undefined);
     if (owner === undefined) return;
     try {
-      const [catalog, cameras] = await Promise.all([props.client.gearCatalog(), props.client.chapterGear(props.album.id, owner.id)]);
+      const [catalog, cameras] = await Promise.all([props.client.readGearCatalog(), props.client.readChapterGear(props.album.id, owner.id)]);
       if (!active || generation !== gearGeneration) return;
       const invalid = validateGear(cameras, catalog);
       if (invalid !== undefined) setGearError(invalid);
@@ -441,7 +447,7 @@ export function AlbumWorkspace(props: {
   const readerLabel = createMemo(() =>
     selection().kind === "invalid"
       ? ""
-      : part() === "cover"
+      : selectedPart() === "cover"
         ? "Cover"
         : selectedSpread()?.kind === "photos_only"
           ? `${label()} · Photo spread`
@@ -449,15 +455,15 @@ export function AlbumWorkspace(props: {
   );
   const navigation = createMemo(() => findReaderNavigation(props.workspace.spreads, selection()));
   const spreadNavigation = createMemo(() => findSpreadNavigation(props.workspace.spreads, selection()));
-  const placementTarget = createMemo(() => (part() === "cover" ? props.workspace.spreads : selectedSpread()));
+  const placementTarget = createMemo(() => (selectedPart() === "cover" ? props.workspace.spreads : selectedSpread()));
   createEffect(() => {
     placementTarget();
     const canReconcile = placement.navigationReason() === undefined;
     if (props.workspaceLoading || refreshing() || !canReconcile) return;
     untrack(() => {
-      setChoice(undefined);
+      setPhotoChoice(undefined);
       const spread = selectedSpread();
-      if (part() === "cover") {
+      if (selectedPart() === "cover") {
         if (!placement.loading()) void placement.load(props.album.id, { kind: "cover" });
       } else if (spread !== undefined) {
         const savedSpread = snapshotSpread(spread);
@@ -470,8 +476,8 @@ export function AlbumWorkspace(props: {
   const editing = createMemo<CanvasPhotos>(() => ({
     session: placement,
     photos: Object.values(props.workspace.photoInventories).flatMap((inventory) => inventory.photos),
-    choice: choice(),
-    onChoose: setChoice,
+    choice: photoChoice(),
+    onChoose: setPhotoChoice,
     unavailable:
       ownershipReason() ??
       historyReason() ??
@@ -481,14 +487,14 @@ export function AlbumWorkspace(props: {
         : refreshing() || props.workspaceLoading
           ? "Refreshing saved workspace. Please wait."
           : undefined),
-    reader: reader() || ownershipReason() !== undefined,
+    isReadOnly: isReaderOpen() || ownershipReason() !== undefined,
     ownershipUnavailable: ownershipReason(),
     captions,
     onEditText: (opener) => setTextEdit({ kind: "description", chapter: chapter(), opener }),
     get textUnavailable() {
       return contentEditReason();
     },
-    highlightedSlot: exportSlot(),
+    highlightedSlot: exportSlotId(),
   }));
   const navigationReason = createMemo(
     () =>
@@ -528,7 +534,7 @@ export function AlbumWorkspace(props: {
         observedLossRevision = lossRevision;
         const maybeTarget = editingTarget();
         if (
-          !reader() &&
+          !isReaderOpen() &&
           props.session.available() &&
           maybeTarget !== undefined &&
           ownershipReason() !== undefined &&
@@ -563,18 +569,18 @@ export function AlbumWorkspace(props: {
     if (navigationReason() !== undefined) {
       const url = new URL(window.location.href);
       url.pathname = workspacePath;
-      const current = part();
+      const current = selectedPart();
       if (current === null) url.searchParams.delete("part");
       else url.searchParams.set("part", current);
       window.history.replaceState(null, "", url);
       return;
     }
     if (window.location.pathname !== workspacePath) return;
-    const next = readPart();
-    setExportSlot(undefined);
+    const next = readPartFromUrl();
+    setExportSlotId(undefined);
     void refresh();
-    setPart(next);
-    if (next !== "cover") setInterior(next);
+    setSelectedPart(next);
+    if (next !== "cover") rememberInteriorPart(next);
   }
   window.addEventListener("popstate", syncHistory);
   const preventDiscard = (event: BeforeUnloadEvent) => {
@@ -613,7 +619,7 @@ export function AlbumWorkspace(props: {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || document.fullscreenElement) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable], dialog") !== null) return;
-    if (refreshReason() !== undefined || part() === "cover") return;
+    if (refreshReason() !== undefined || selectedPart() === "cover") return;
     event.preventDefault();
     const destination = event.key === "ArrowLeft" ? spreadNavigation().previous : spreadNavigation().next;
     if (destination !== undefined) select(destination);
@@ -626,16 +632,16 @@ export function AlbumWorkspace(props: {
   }
 
   function showSelection(next: string | null) {
-    setExportSlot(undefined);
+    setExportSlotId(undefined);
     const url = new URL(window.location.href);
     if (next === null) url.searchParams.delete("part");
     else url.searchParams.set("part", next);
-    if (part() !== next) window.history.pushState(null, "", url);
-    setPart(next);
-    if (next !== "cover") setInterior(next);
+    if (selectedPart() !== next) window.history.pushState(null, "", url);
+    setSelectedPart(next);
+    if (next !== "cover") rememberInteriorPart(next);
   }
 
-  function exportIssueLink(issue: ExportIssue) {
+  function buildExportIssueLink(issue: ExportIssue) {
     const destination = findExportDestination(props.workspace, issue);
     if (destination === undefined) return undefined;
     const url = new URL(window.location.href);
@@ -654,12 +660,12 @@ export function AlbumWorkspace(props: {
   function navigateExportIssue(destination: ExportDestination) {
     if (navigationReason() !== undefined) return;
     select(destination.part);
-    setExportSlot(destination.slot);
+    setExportSlotId(destination.slot);
   }
 
   async function refresh(result?: ChapterSave) {
     const generation = ++refreshGeneration;
-    setRefreshAfterSave(result !== undefined);
+    setRefreshPendingAfterSave(result !== undefined);
     setRefreshing(true);
     try {
       if (result === undefined) await props.onRefresh();
@@ -670,7 +676,7 @@ export function AlbumWorkspace(props: {
     }
   }
 
-  function saved(result: ChapterSave, action: { chapter: Chapter | undefined; opener: HTMLElement }) {
+  function closeDialogAfterSave(result: ChapterSave, action: { chapter: Chapter | undefined; opener: HTMLElement }) {
     const opener = action.opener;
     setDialog(undefined);
     if (action.chapter === undefined) showSelection(result.id);
@@ -720,7 +726,7 @@ export function AlbumWorkspace(props: {
     setSpreadError(undefined);
     setFailedAction(undefined);
     try {
-      const destination = await spreadEditing.execute(action, part(), confirmPlacements, navigatorSpreads());
+      const destination = await spreadEditing.execute(action, selectedPart(), confirmPlacements, navigatorSpreads());
       if (!active) return;
       setConfirmation(undefined);
       setReloadTarget({ destination, opener: action.opener });
@@ -785,7 +791,7 @@ export function AlbumWorkspace(props: {
                   read: readAuthors,
                   write: saveAuthors,
                   equal: (left, right) => left.length === right.length && left.every((author) => right.includes(author)),
-                  prepare: () => prepareHistoryTarget(part(), false),
+                  prepare: () => prepareHistoryTarget(selectedPart(), false),
                 }),
               );
             }}
@@ -799,7 +805,7 @@ export function AlbumWorkspace(props: {
           </a>
         </div>
         <div class="workspace-controls" role="group" aria-label="Workspace controls">
-          <Show when={!reader()}>
+          <Show when={!isReaderOpen()}>
             <BookHistoryControls
               history={history}
               unavailable={
@@ -822,26 +828,26 @@ export function AlbumWorkspace(props: {
             client={props.client}
             unavailable={historyReason() ?? contentReason() ?? refreshReason() ?? spreadReadReason() ?? placement.navigationReason()}
             feedbackMount={exportFeedback()}
-            issueLink={exportIssueLink}
+            issueLink={buildExportIssueLink}
             onDismiss={() => {
-              setExportSlot(undefined);
+              setExportSlotId(undefined);
             }}
           />
           <div class="workspace-mode" role="group" aria-label="Canvas view">
             <button
               type="button"
-              aria-pressed={part() !== "cover"}
+              aria-pressed={selectedPart() !== "cover"}
               disabled={navigationReason() !== undefined}
               aria-describedby={navigationReason() === undefined ? undefined : "photo-navigation-reason"}
               onClick={() => {
-                select(interior());
+                select(rememberedInteriorPart());
               }}
             >
               Spreads
             </button>
             <button
               type="button"
-              aria-pressed={part() === "cover"}
+              aria-pressed={selectedPart() === "cover"}
               disabled={navigationReason() !== undefined}
               aria-describedby={navigationReason() === undefined ? undefined : "photo-navigation-reason"}
               onClick={() => {
@@ -925,14 +931,14 @@ export function AlbumWorkspace(props: {
           </p>
         )}
       </Show>
-      <Show when={choice()}>
+      <Show when={photoChoice()}>
         {(selected) => (
           <p role="status">
             {selected().kind === "photo" ? "Photo selected. Choose a destination slot." : "Move selected. Choose a destination slot to move or swap."}{" "}
             <button
               type="button"
               onClick={() => {
-                setChoice(undefined);
+                setPhotoChoice(undefined);
               }}
             >
               Cancel photo choice
@@ -957,7 +963,7 @@ export function AlbumWorkspace(props: {
         <div role="alert">
           {reloadTarget() !== undefined
             ? "Spread saved, but the workspace could not be refreshed."
-            : refreshAfterSave()
+            : refreshPendingAfterSave()
               ? "Chapter saved, but the workspace could not be refreshed."
               : "Saved workspace could not be refreshed. Displayed photos may be out of date."}{" "}
           <button
@@ -1012,20 +1018,25 @@ export function AlbumWorkspace(props: {
           void props.onPhotoRefresh(photoChapters().map((owner) => owner.id));
         }}
         onRetryInventory={props.onInventoryRetry}
-        onChoosePhoto={(photoId) => setChoice({ kind: "photo", photoId })}
+        onChoosePhoto={(photoId) => setPhotoChoice({ kind: "photo", photoId })}
         unavailable={ownershipReason() ?? refreshReason() ?? placement.unavailable() ?? navigationReason()}
         quietUnavailable={ownershipReason() !== undefined}
       >
         <div class="workspace-editor">
-          <Show when={part() === "cover"}>
-            <CompositionControls session={placement} unavailable={editing().unavailable} reader={reader()} feedbackId="photo-save-feedback" />
+          <Show when={selectedPart() === "cover"}>
+            <CompositionControls
+              session={placement}
+              unavailable={editing().unavailable}
+              readerOpen={isReaderOpen()}
+              feedbackId="photo-save-feedback"
+            />
           </Show>
           <Show when={displayedSpread()}>
             {(spread) => (
               <TemplateSelector
                 context={spread().kind}
                 appliedTemplateId={spread().templateId}
-                load={props.client.templates}
+                load={props.client.readTemplates}
                 unavailable={ownershipReason() ?? refreshReason() ?? navigationReason()}
                 onChange={(templateId, opener) => {
                   if (templateId !== spread().templateId) void mutateSpread({ kind: "template", spreadId: spread().id, templateId, opener });
@@ -1049,7 +1060,7 @@ export function AlbumWorkspace(props: {
                 </div>
               </Show>
               <FullscreenReader
-                aspectRatio={part() === "cover" ? savedCoverAspectRatio() : spreadAspectRatio}
+                aspectRatio={selectedPart() === "cover" ? savedCoverAspectRatio() : spreadAspectRatio}
                 label={readerLabel()}
                 entryMount={readerEntry()}
                 unavailable={
@@ -1057,7 +1068,7 @@ export function AlbumWorkspace(props: {
                     ? "Choose an available album part to enter reader mode."
                     : (refreshReason() ?? navigationReason() ?? (gearLoading() ? "Loading saved chapter gear." : gearError()))
                 }
-                onActive={setReader}
+                onActive={setReaderOpen}
                 canPrevious={navigation().previous !== undefined}
                 canNext={navigation().next !== undefined}
                 onNavigate={(direction) => {
@@ -1087,7 +1098,7 @@ export function AlbumWorkspace(props: {
                   )}
                 </Show>
                 <div>
-                  <Show when={part() === "cover"}>
+                  <Show when={selectedPart() === "cover"}>
                     <CoverCanvas title={props.album.title} year={props.workspace.year} authors={props.album.authors} editing={editing()} />
                   </Show>
                   <Show when={displayedSpread()}>
@@ -1121,7 +1132,7 @@ export function AlbumWorkspace(props: {
                           <CompositionControls
                             session={placement}
                             unavailable={editing().unavailable}
-                            reader={reader()}
+                            readerOpen={isReaderOpen()}
                             feedbackId="photo-save-feedback"
                           />
                         }
@@ -1137,10 +1148,15 @@ export function AlbumWorkspace(props: {
                   </Show>
                 )}
               </Show>
-              <Show when={chapter() === undefined && part() !== "cover" && !reader()}>
+              <Show when={chapter() === undefined && selectedPart() !== "cover" && !isReaderOpen()}>
                 <div class="chapter-metadata-row">
                   <div class="spread-commands" role="group" aria-label="Spread commands">
-                    <CompositionControls session={placement} unavailable={editing().unavailable} reader={reader()} feedbackId="photo-save-feedback" />
+                    <CompositionControls
+                      session={placement}
+                      unavailable={editing().unavailable}
+                      readerOpen={isReaderOpen()}
+                      feedbackId="photo-save-feedback"
+                    />
                     <button
                       type="button"
                       class="icon-button"
@@ -1161,7 +1177,7 @@ export function AlbumWorkspace(props: {
               </Show>
             </Show>
           </article>
-          <Show when={part() !== "cover"}>
+          <Show when={selectedPart() !== "cover"}>
             <ChapterOutline
               albumId={props.album.id}
               chapters={props.workspace.chapters}
@@ -1170,7 +1186,7 @@ export function AlbumWorkspace(props: {
               onRetry={() => {
                 void refresh();
               }}
-              part={part()}
+              part={selectedPart()}
               creationReason={creationReason()}
               unavailable={refreshReason() ?? navigationReason()}
               destructiveUnavailable={ownershipReason()}
@@ -1242,19 +1258,19 @@ export function AlbumWorkspace(props: {
                         grouped.before.gear = before.gear;
                         grouped.after.details = after.details;
                         grouped.after.gear = after.gear;
-                      } else if (!sameChapterBook(before, after)) {
+                      } else if (!isSameChapterBook(before, after)) {
                         const recorded = { ...after };
                         const entry = createChapterCompensation({
                           before,
                           after: recorded,
                           prepare: () => prepareHistoryTarget(editedChapter.id, false),
                           readDetails: async () => {
-                            const chapters = await props.client.chapters(props.album.id, new AbortController().signal);
+                            const chapters = await props.client.readChapters(props.album.id, new AbortController().signal);
                             const savedChapter = chapters.find((item) => item.id === editedChapter.id);
                             if (savedChapter === undefined) throw new AlbumRequestError(404, "The chapter is no longer available.");
-                            return chapterDetails(savedChapter);
+                            return extractChapterDetails(savedChapter);
                           },
-                          readGear: () => props.client.chapterGear(props.album.id, editedChapter.id),
+                          readGear: () => props.client.readChapterGear(props.album.id, editedChapter.id),
                           saveDetails: (details) => props.client.updateChapter(props.album.id, editedChapter.id, details),
                           saveGear: (gear) => props.client.saveChapterGear(props.album.id, editedChapter.id, gear),
                         });
@@ -1264,7 +1280,7 @@ export function AlbumWorkspace(props: {
                     }
               }
               onSaved={(result) => {
-                saved(result, action);
+                closeDialogAfterSave(result, action);
               }}
               onReconciled={(chapterId) => {
                 setDialog(undefined);

@@ -45,20 +45,20 @@ describe("gear catalog editor", () => {
     const pending = new Promise<GearCatalog>((_resolve, reject) => {
       fail = reject;
     });
-    const client = buildClient({ gearCatalog: vi.fn().mockReturnValue(pending) });
+    const client = buildClient({ readGearCatalog: vi.fn().mockReturnValue(pending) });
     const changed = vi.fn();
     const view = render(() => <GearCatalogDialog client={client} onChanged={changed} onClose={vi.fn()} returnFocus={vi.fn()} />);
     view.unmount();
     fail(new Error("Offline after closing"));
     await expect(pending).rejects.toThrow("Offline after closing");
-    expect(vi.mocked(client.gearCatalog).mock.calls[0]?.[0]?.aborted).toBe(true);
+    expect(vi.mocked(client.readGearCatalog).mock.calls[0]?.[0]?.aborted).toBe(true);
     expect(changed).not.toHaveBeenCalled();
   });
   it("should reconcile an uncertain create by code before permitting a retry and ignore a late acknowledged read after disposal", async () => {
     const created: Camera = { id: "created", code: "New phone", name: "New phone", kind: "fixed_lens" };
     const client = buildClient({
       createCamera: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(created),
-      gearCatalog: vi
+      readGearCatalog: vi
         .fn()
         .mockResolvedValueOnce(catalog)
         .mockResolvedValueOnce(catalog)
@@ -84,7 +84,7 @@ describe("gear catalog editor", () => {
     });
     const lateClient = buildClient({
       createCamera: vi.fn().mockResolvedValue(created),
-      gearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockReturnValue(pending),
+      readGearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockReturnValue(pending),
     });
     const published = vi.fn();
     const late = render(() => <GearCatalogDialog client={lateClient} onChanged={published} onClose={vi.fn()} returnFocus={vi.fn()} />);
@@ -94,7 +94,7 @@ describe("gear catalog editor", () => {
     fireEvent.submit(screen.getByRole("form", { name: "Camera details" }));
     fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     await waitFor(() => {
-      expect(lateClient.gearCatalog).toHaveBeenCalledTimes(2);
+      expect(lateClient.readGearCatalog).toHaveBeenCalledTimes(2);
     });
     late.unmount();
     complete({ ...catalog, cameras: [...catalog.cameras, created] });
@@ -107,7 +107,7 @@ describe("gear catalog editor", () => {
     const created = kind === "camera" ? { ...camera, name: createdName, code: createdName } : { ...lens, name: createdName, code: createdName };
     const saved = kind === "camera" ? { ...catalog, cameras: [created, fixed] } : { ...catalog, lenses: [created] };
     const client = buildClient({
-      gearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue(saved),
+      readGearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue(saved),
       createCamera: vi.fn().mockResolvedValue(created),
       createLens: vi.fn().mockResolvedValue(created),
     });
@@ -146,7 +146,7 @@ describe("gear catalog editor", () => {
     const changed = { ...entry, name: "Renamed" };
     const saved = kind === "lens" ? { ...catalog, lenses: [changed] } : { ...catalog, cameras: [changed] };
     const empty: GearCatalog = { cameras: [], lenses: [] };
-    const client = buildClient({ gearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValueOnce(saved).mockResolvedValue(empty) });
+    const client = buildClient({ readGearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValueOnce(saved).mockResolvedValue(empty) });
     render(() => <GearCatalogDialog client={client} onChanged={vi.fn()} onClose={vi.fn()} returnFocus={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: `Edit ${entry.name}` }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled());
@@ -162,7 +162,7 @@ describe("gear catalog editor", () => {
     const { id, ...details } = changed;
     expect(kind === "lens" ? client.updateLens : client.updateCamera).toHaveBeenCalledExactlyOnceWith(id, details);
     expect(kind === "lens" ? client.deleteLens : client.deleteCamera).toHaveBeenCalledExactlyOnceWith(id);
-    expect(client.gearCatalog).toHaveBeenCalledTimes(3);
+    expect(client.readGearCatalog).toHaveBeenCalledTimes(3);
   });
   it.each([
     { failure: new AlbumRequestError(409, "Used catalog entry"), phase: "rejected" },
@@ -172,7 +172,7 @@ describe("gear catalog editor", () => {
     const saved = { ...catalog, cameras: [{ ...fixed, name: "Changed" }] };
     const client = buildClient({
       updateCamera: vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined),
-      gearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue(saved),
+      readGearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue(saved),
     });
     render(() => <GearCatalogDialog client={client} onChanged={vi.fn()} onClose={vi.fn()} returnFocus={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Phone" }));
@@ -199,7 +199,7 @@ describe("gear catalog editor", () => {
   it("should preserve acknowledged creates through missing/failed refresh and retry reads only", async () => {
     const client = buildClient({
       createCamera: vi.fn().mockResolvedValue(fixed),
-      gearCatalog: vi
+      readGearCatalog: vi
         .fn()
         .mockResolvedValueOnce(catalog)
         .mockRejectedValueOnce(new Error("offline"))
@@ -218,10 +218,12 @@ describe("gear catalog editor", () => {
     await screen.findByRole("button", { name: "Edit Phone" });
 
     expect(client.createCamera).toHaveBeenCalledOnce();
-    expect(client.gearCatalog).toHaveBeenCalledTimes(4);
+    expect(client.readGearCatalog).toHaveBeenCalledTimes(4);
   });
   it("should distinguish failed acquisition from an empty catalog and ignore late acquisition after closing", async () => {
-    const client = buildClient({ gearCatalog: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ cameras: [], lenses: [] }) });
+    const client = buildClient({
+      readGearCatalog: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ cameras: [], lenses: [] }),
+    });
     const close = vi.fn();
     const changed = vi.fn();
     const view = render(() => <GearCatalogDialog client={client} onChanged={changed} onClose={close} returnFocus={vi.fn()} />);
@@ -242,7 +244,7 @@ describe("gear catalog editor", () => {
     });
     const late = render(() => (
       <GearCatalogDialog
-        client={buildClient({ gearCatalog: vi.fn().mockReturnValue(pending) })}
+        client={buildClient({ readGearCatalog: vi.fn().mockReturnValue(pending) })}
         onChanged={changed}
         onClose={vi.fn()}
         returnFocus={vi.fn()}
@@ -257,8 +259,8 @@ describe("gear catalog editor", () => {
 
 function buildClient(overrides: Partial<GearClient> = {}): GearClient {
   return {
-    gearCatalog: vi.fn().mockResolvedValue(catalog),
-    chapterGear: vi.fn(),
+    readGearCatalog: vi.fn().mockResolvedValue(catalog),
+    readChapterGear: vi.fn(),
     saveChapterGear: vi.fn(),
     createCamera: vi.fn(),
     updateCamera: vi.fn().mockResolvedValue(undefined),

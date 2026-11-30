@@ -54,7 +54,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
     val checkCameras = cameras.traverse_ { value =>
       val refs           = Refs()
-      val server         = buildGearApi(refs, cameraCreate = CameraCreateResult.Created(value))
+      val server         = buildGearApi(refs, cameraCreateResult = CameraCreateResult.Created(value))
       val expectedCamera = encodeCamera(value)
       val creationInput  = expectedCamera.mapObject(_.remove(key = "id"))
       val updateInput    = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
@@ -71,7 +71,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     }
     val checkLenses = lenses.traverse_ { value =>
       val refs          = Refs()
-      val server        = buildGearApi(refs, lensCreate = LensCreateResult.Created(value))
+      val server        = buildGearApi(refs, lensCreateResult = LensCreateResult.Created(value))
       val expectedLens  = encodeLens(value)
       val creationInput = expectedLens.mapObject(_.remove(key = "id"))
       val updateInput   = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
@@ -111,7 +111,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case CreationScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera creation $cameraResult and lens creation $lensResult"):
       val refs          = Refs()
-      val server        = buildGearApi(refs, cameraCreate = cameraResult, lensCreate = lensResult)
+      val server        = buildGearApi(refs, cameraCreateResult = cameraResult, lensCreateResult = lensResult)
       val expectedCalls = Vector(
         Call.CreateCamera(camera.code, camera.friendlyName, camera.kind),
         Call.CreateLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)
@@ -156,7 +156,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case UpdateScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera update $cameraResult and lens update $lensResult"):
       val refs   = Refs()
-      val server = buildGearApi(refs, cameraUpdate = cameraResult, lensUpdate = lensResult)
+      val server = buildGearApi(refs, cameraUpdateResult = cameraResult, lensUpdateResult = lensResult)
 
       for
         cameraResponse <- send(server, Method.PUT, path = cameraPath, body = fixedInput)
@@ -191,7 +191,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case DeletionScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera deletion $cameraResult and lens deletion $lensResult"):
       val refs   = Refs()
-      val server = buildGearApi(refs, cameraDelete = cameraResult, lensDelete = lensResult)
+      val server = buildGearApi(refs, cameraDeleteResult = cameraResult, lensDeleteResult = lensResult)
 
       for
         cameraResponse <- send(server, Method.DELETE, path = cameraPath, body = "")
@@ -390,23 +390,23 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   private def buildGearApi(
       refs: Refs,
       catalogResult: CatalogResult = CatalogResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
-      cameraCreate: CameraCreateResult = CameraCreateResult.Created(camera),
-      cameraUpdate: CameraUpdateResult = CameraUpdateResult.Updated,
-      cameraDelete: CameraDeleteResult = CameraDeleteResult.Deleted,
-      lensCreate: LensCreateResult = LensCreateResult.Created(lens),
-      lensUpdate: LensUpdateResult = LensUpdateResult.Updated,
-      lensDelete: LensDeleteResult = LensDeleteResult.Deleted
+      cameraCreateResult: CameraCreateResult = CameraCreateResult.Created(camera),
+      cameraUpdateResult: CameraUpdateResult = CameraUpdateResult.Updated,
+      cameraDeleteResult: CameraDeleteResult = CameraDeleteResult.Deleted,
+      lensCreateResult: LensCreateResult = LensCreateResult.Created(lens),
+      lensUpdateResult: LensUpdateResult = LensUpdateResult.Updated,
+      lensDeleteResult: LensDeleteResult = LensDeleteResult.Deleted
   ) =
     val manager = new GearManager[IO]:
       override def readCatalog: IO[CatalogResult] = refs.calls.update(_ :+ Call.Read).as(catalogResult)
       override def createCamera(code: CameraExifCode, name: CameraName, kind: CameraKind): IO[CameraCreateResult] =
-        refs.calls.update(_ :+ Call.CreateCamera(code, name, kind)).as(cameraCreate)
-      override def updateCamera(value: Camera): IO[CameraUpdateResult] = refs.calls.update(_ :+ Call.UpdateCamera(value)).as(cameraUpdate)
-      override def deleteCamera(id: CameraId): IO[CameraDeleteResult]  = refs.calls.update(_ :+ Call.DeleteCamera(id)).as(cameraDelete)
+        refs.calls.update(_ :+ Call.CreateCamera(code, name, kind)).as(cameraCreateResult)
+      override def updateCamera(value: Camera): IO[CameraUpdateResult] = refs.calls.update(_ :+ Call.UpdateCamera(value)).as(cameraUpdateResult)
+      override def deleteCamera(id: CameraId): IO[CameraDeleteResult]  = refs.calls.update(_ :+ Call.DeleteCamera(id)).as(cameraDeleteResult)
       override def createLens(code: LensExifCode, name: LensName, mount: LensMount, coverage: SensorFormat): IO[LensCreateResult] =
-        refs.calls.update(_ :+ Call.CreateLens(code, name, mount, coverage)).as(lensCreate)
-      override def updateLens(value: Lens): IO[LensUpdateResult] = refs.calls.update(_ :+ Call.UpdateLens(value)).as(lensUpdate)
-      override def deleteLens(id: LensId): IO[LensDeleteResult]  = refs.calls.update(_ :+ Call.DeleteLens(id)).as(lensDelete)
+        refs.calls.update(_ :+ Call.CreateLens(code, name, mount, coverage)).as(lensCreateResult)
+      override def updateLens(value: Lens): IO[LensUpdateResult] = refs.calls.update(_ :+ Call.UpdateLens(value)).as(lensUpdateResult)
+      override def deleteLens(id: LensId): IO[LensDeleteResult]  = refs.calls.update(_ :+ Call.DeleteLens(id)).as(lensDeleteResult)
     PublicRoutes(GearApi.make(manager)).orNotFound
   // scalafix:on DisableSyntax.defaultArgs
 

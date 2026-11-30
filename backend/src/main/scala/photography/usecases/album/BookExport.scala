@@ -66,7 +66,7 @@ object BookExport:
         SavedBook(album, cover, inventory.flatten.filter(photo => references.contains(photo.id)), catalog)
 
     private def readMetadata(id: AlbumId) =
-      albums.metadata(id).map:
+      albums.readMetadata(id).map:
         case AlbumRepository.MetadataResult.Found(saved) => saved.asRight[Result]
         case AlbumRepository.MetadataResult.NotFound     => Result.NotFound.asLeft[AlbumRepository.Metadata]
         case _: AlbumRepository.MetadataResult.Failed    => Result.Failed.asLeft[AlbumRepository.Metadata]
@@ -95,19 +95,19 @@ object BookExport:
       yield Album(metadata.id, metadata.year, metadata.title, metadata.synopsis, metadata.authors, metadata.createdAt, opening, loaded)
 
     private def readChapters(album: AlbumId) =
-      albums.chapters(album).flatMap:
+      albums.readChapters(album).flatMap:
         case AlbumRepository.ChaptersResult.Found(values) => values.pure[F]
-        case _                                            => unavailable[Vector[AlbumRepository.ChapterMetadata]]("Album chapters unavailable")
+        case _                                            => raiseUnavailable[Vector[AlbumRepository.ChapterMetadata]]("Album chapters unavailable")
 
     private def readComposition(album: AlbumId) =
-      Transaction[Db, F].run(composition.composition(album)).flatMap:
+      Transaction[Db, F].run(composition.readComposition(album)).flatMap:
         case CompositionResult.Found(values) => values.toList.traverse(member => readSpread(album, member.id))
-        case _                               => unavailable[List[Located]]("Album composition unavailable")
+        case _                               => raiseUnavailable[List[Located]]("Album composition unavailable")
 
     private def readSpread(album: AlbumId, spread: SpreadId) =
       Transaction[Db, F].run(composition.findSpread(album, spread)).flatMap:
         case SpreadResult.Found(value) => value.pure[F]
-        case SpreadResult.NotFound     => unavailable[Located]("Missing saved spread")
+        case SpreadResult.NotFound     => raiseUnavailable[Located]("Missing saved spread")
 
     private def findAlbumOpening(members: List[Located]) = members match
       case Located.AlbumOpening(value) :: rest if !rest.exists {
@@ -134,9 +134,9 @@ object BookExport:
     private def readChapterGear(album: AlbumId, chapter: ChapterId) =
       Transaction[Db, F].run(chapters.readGear(album, chapter)).flatMap:
         case ChapterRepository.GearReadResult.Found(value) => value.pure[F]
-        case _                                             => unavailable[GearSelection]("Chapter gear unavailable")
+        case _                                             => raiseUnavailable[GearSelection]("Chapter gear unavailable")
 
-    private def unavailable[A](message: String): F[A] =
+    private def raiseUnavailable[A](message: String): F[A] =
       new IllegalStateException(message).raiseError[F, A]
 
     private def validate(book: SavedBook) =
@@ -179,7 +179,7 @@ object BookExport:
                 photo <- book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable")
               yield
                 val frame = InteriorDimensions.photoFrame(box, slot.bleed)
-                resolutionWarning(photo, placement.transform, frame.width, frame.height, target, location)
+                checkResolution(photo, placement.transform, frame.width, frame.height, target, location)
         }
       }
 
@@ -196,11 +196,11 @@ object BookExport:
           case None            => Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed.")).asRight[String]
           case Some(placement) =>
             book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable").map { photo =>
-              resolutionWarning(photo, placement.transform, frame.width, frame.height, target, location)
+              checkResolution(photo, placement.transform, frame.width, frame.height, target, location)
             }
       }
 
-    private def resolutionWarning(photo: Photo, transform: PhotoTransform, width: Double, height: Double, target: Target, location: String) =
+    private def checkResolution(photo: Photo, transform: PhotoTransform, width: Double, height: Double, target: Target, location: String) =
       val scale   = math.max(width / photo.metadata.dimensions.width, height / photo.metadata.dimensions.height) * transform.zoom
       val dpi     = 72.0 / scale
       val message = s"$location: ${photo.original.filename} is ${math.floor(dpi).toLong} DPI (recommended 300 DPI)."

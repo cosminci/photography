@@ -17,7 +17,7 @@ export interface CanvasPhotos {
   readonly onChoose: (choice: PhotoChoice | undefined) => void;
   readonly unavailable: string | undefined;
   readonly ownershipUnavailable?: string | undefined;
-  readonly reader: boolean;
+  readonly isReadOnly: boolean;
   readonly captions?: CaptionEditing;
   readonly onEditText?: (opener: HTMLButtonElement) => void;
   readonly textUnavailable?: string | undefined;
@@ -49,7 +49,7 @@ export function SpreadCanvas(props: {
     <div class="canvas-frame">
       <div
         class="spread-canvas-stage"
-        role={props.editing !== undefined && !props.editing.reader ? "group" : "img"}
+        role={props.editing !== undefined && !props.editing.isReadOnly ? "group" : "img"}
         aria-label={`${props.label} composition`}
       >
         <svg
@@ -93,7 +93,7 @@ export function SpreadCanvas(props: {
                             title={props.title}
                             text={props.text}
                             gear={props.gear}
-                            synopsis={props.synopsisCountries !== undefined}
+                            isSynopsis={props.synopsisCountries !== undefined}
                             textWidth={props.synopsisCountries === undefined ? undefined : (20 / slot().width) * 100}
                           />
                         </foreignObject>
@@ -141,7 +141,7 @@ export function SpreadCanvas(props: {
             )}
           </Show>
         </svg>
-        <Show when={props.editing !== undefined && !props.editing.reader && props.editing.onEditText !== undefined}>
+        <Show when={props.editing !== undefined && !props.editing.isReadOnly && props.editing.onEditText !== undefined}>
           <For each={props.slots.filter((slot) => slot.kind === "text").map((slot) => slot.id)}>
             {(slotId) => (
               <Show when={props.slots.find((slot) => slot.id === slotId)}>
@@ -218,7 +218,7 @@ export function CoverCanvas(props: { title: string; year: number; authors: reado
   return (
     <div
       class="cover-canvas"
-      role={props.editing !== undefined && !props.editing.reader ? "group" : "img"}
+      role={props.editing !== undefined && !props.editing.isReadOnly ? "group" : "img"}
       aria-label={`Cover: back on the left; front on the right. ${props.title}. ${getCoverCredits(props.authors)}`}
       aria-busy={composition() === undefined}
       style={{ "aspect-ratio": composition() === undefined ? coverAspectRatio : undefined }}
@@ -304,7 +304,7 @@ function SlotPhoto(props: { slotId: string; label: string; width: number; height
       onChoose={props.editing.onChoose}
       unavailable={props.editing.unavailable}
       ownershipUnavailable={props.editing.ownershipUnavailable}
-      reader={props.editing.reader}
+      isReadOnly={props.editing.isReadOnly}
       captions={props.editing.captions}
       highlighted={props.editing.highlightedSlot === props.slotId}
     />

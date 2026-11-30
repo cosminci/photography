@@ -53,10 +53,10 @@ export function matchesChapterDetails(
   chapter: Pick<Chapter, "kind" | "sourceFolder" | "countries" | "name" | "start" | "end"> | undefined,
   details: ChapterDetails,
 ): boolean {
-  return chapter !== undefined && sameChapterDetails(chapterDetails(chapter), details);
+  return chapter !== undefined && isSameChapterDetails(extractChapterDetails(chapter), details);
 }
 
-export function chapterDetails(chapter: Pick<Chapter, "kind" | "name" | "countries" | "start" | "end" | "sourceFolder">): ChapterDetails {
+export function extractChapterDetails(chapter: Pick<Chapter, "kind" | "name" | "countries" | "start" | "end" | "sourceFolder">): ChapterDetails {
   const common = { countries: chapter.countries, sourceFolder: chapter.sourceFolder };
   return chapter.kind === "home"
     ? { kind: "home", ...common }
@@ -69,7 +69,7 @@ export function chapterDetails(chapter: Pick<Chapter, "kind" | "name" | "countri
       };
 }
 
-export function sameChapterDetails(chapter: ChapterDetails, details: ChapterDetails): boolean {
+export function isSameChapterDetails(chapter: ChapterDetails, details: ChapterDetails): boolean {
   if (
     chapter.kind !== details.kind ||
     chapter.sourceFolder !== details.sourceFolder ||

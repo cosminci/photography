@@ -30,7 +30,7 @@ describe("saved composition controls", () => {
     render(() => (
       <>
         <p id="shared">Read failed</p>
-        <CompositionControls session={refs.session} unavailable={undefined} reader={false} feedbackId="shared" />
+        <CompositionControls session={refs.session} unavailable={undefined} readerOpen={false} feedbackId="shared" />
       </>
     ));
 
@@ -59,7 +59,7 @@ describe("saved composition controls", () => {
     session.selectSpread("album", spread);
     render(() => (
       <>
-        <CompositionControls session={session} unavailable={undefined} reader={reader()} />
+        <CompositionControls session={session} unavailable={undefined} readerOpen={reader()} />
         <button type="button">Continue viewing</button>
       </>
     ));
@@ -103,7 +103,7 @@ describe("saved composition controls", () => {
     const refresh = vi.fn();
     const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, refresh));
     session.selectSpread("album", mixed);
-    render(() => <CompositionControls session={session} unavailable={undefined} reader={false} />);
+    render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
     const toggle = screen.getByRole("checkbox", { name: "Spread bleed" });
 
     expect(toggle).toHaveAttribute("aria-checked", "mixed");
@@ -135,7 +135,7 @@ describe("saved composition controls", () => {
     );
     const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, vi.fn()));
     session.selectSpread("album", { ...spread, layout: { ...spread.layout, bleed: { state, available: true } } });
-    render(() => <CompositionControls session={session} unavailable={undefined} reader={false} />);
+    render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
     const toggle = screen.getByRole("checkbox", { name: "Spread bleed" });
     expect(toggle).toHaveAttribute("aria-checked", String(!enabled));
     expect(toggle).toHaveAttribute("title", `Spread bleed: ${state}`);
@@ -161,7 +161,7 @@ describe("saved composition controls", () => {
   it("should reject an unavailable spread and expose ownership feedback without acquiring access", () => {
     const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: vi.fn() }, vi.fn()));
     session.selectSpread("album", { ...spread, layout: { ...spread.layout, bleed: { state: "disabled", available: false } } });
-    render(() => <CompositionControls session={session} unavailable={undefined} reader={false} />);
+    render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
     expect(screen.getByRole("checkbox", { name: "Spread bleed" })).toHaveAccessibleDescription("This spread has no eligible outer photo slots.");
     expect(screen.getByRole("checkbox", { name: "Spread bleed" })).toBeDisabled();
   });
@@ -181,7 +181,7 @@ describe("saved composition controls", () => {
       );
       const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn().mockResolvedValue(initial), editPlacements: edit }, vi.fn()));
       await session.load("album", { kind: "cover" });
-      const view = render(() => <CompositionControls session={session} unavailable={undefined} reader={false} />);
+      const view = render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
       const current = screen.getByRole("button", { name: initialOwner === "front" ? "Front" : "Back" });
       const owner = screen.getByRole("button", { name: nextOwner === "front" ? "Front" : "Back" });
       expect(screen.getByRole("group", { name: "Spine/gutter owner" })).toContainElement(owner);
@@ -203,7 +203,7 @@ describe("saved composition controls", () => {
       expect(current).toHaveAttribute("aria-pressed", "false");
       expect(edit).toHaveBeenCalledExactlyOnceWith("album", { kind: "cover" }, { operation: "spineOwner", owner: nextOwner });
       view.unmount();
-      render(() => <CompositionControls session={session} unavailable="Another editor owns this cover." reader={true} />);
+      render(() => <CompositionControls session={session} unavailable="Another editor owns this cover." readerOpen={true} />);
       expect(screen.queryByRole("group", { name: "Spine/gutter owner" })).not.toBeInTheDocument();
     },
   );

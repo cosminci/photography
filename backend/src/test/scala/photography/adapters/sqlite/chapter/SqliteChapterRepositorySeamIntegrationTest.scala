@@ -61,13 +61,13 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         _       <- chapters.create(album, second, NonEmptyList.of(first.id, second.id)).transact(xa)
         _       <- Vector(body, fixedBody).traverse_(catalog.createCamera)
         _       <- Vector(lens, otherLens).traverse_(catalog.createLens)
-        before  <- albums.chapters(album)
+        before  <- albums.readChapters(album)
         saved   <- chapters.replaceGear(album, first.id, selection).transact(xa)
         read    <- chapters.readGear(album, first.id).transact(xa)
         all     <- chapters.readSelections.transact(xa)
         cleared <- chapters.replaceGear(album, first.id, Vector.empty[CameraSelection]).transact(xa)
         empty   <- chapters.readGear(album, first.id).transact(xa)
-        after   <- albums.chapters(album)
+        after   <- albums.readChapters(album)
       yield
         val expected = Vector(ChapterGearSelection(first.id, selection), ChapterGearSelection(second.id, Vector.empty[CameraSelection]))
         assertEquals(saved, GearWriteResult.Saved)
@@ -111,7 +111,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       val catalog = SqliteGearRepository.make[IO](xa)
       val trigger = sql"""CREATE TRIGGER reject_gear BEFORE INSERT ON chapter_camera_lens BEGIN
         UPDATE chapter SET description = 'Partial'; SELECT RAISE(FAIL, 'Rejected gear'); END""".update.run
-      val abort = sql"""CREATE TRIGGER abort_gear BEFORE INSERT ON chapter_camera_lens BEGIN
+      val abortFailure = sql"""CREATE TRIGGER abort_gear BEFORE INSERT ON chapter_camera_lens BEGIN
         SELECT RAISE(ROLLBACK, 'Gear transaction aborted'); END""".update.run
       val abortCaller = new IllegalStateException("Abort caller").raiseError[ConnectionIO, Unit]
       for
@@ -127,7 +127,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         _           <- sql"DROP TRIGGER reject_gear".update.run.transact(xa)
         callerAbort <- (chapters.replaceGear(album, first.id, selection) >> abortCaller).transact(xa).attempt
         afterAbort  <- chapters.readGear(album, first.id).transact(xa)
-        _           <- abort.transact(xa)
+        _           <- abortFailure.transact(xa)
         aborted     <- chapters.replaceGear(album, first.id, selection).transact(xa).attempt
       yield
         assertEquals(failed, GearWriteResult.Failed)
@@ -190,11 +190,11 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         _              <- catalog.createCamera(fixedBody)
         _              <- chapters.replaceGear(album, first.id, selection.take(1)).transact(xa)
         saved          <- chapters.saveDescription(album, first.id, text = "日本\nVacanță").transact(xa)
-        after          <- albums.chapters(album)
+        after          <- albums.readChapters(album)
         missingAlbum   <- chapters.saveDescription(missing, first.id, text = "wrong album").transact(xa)
         missingChapter <- chapters.saveDescription(album, ChapterId(missing.value), text = "missing").transact(xa)
         cleared        <- chapters.saveDescription(album, first.id, text = "").transact(xa)
-        empty          <- albums.chapters(album)
+        empty          <- albums.readChapters(album)
         gear           <- chapters.readGear(album, first.id).transact(xa)
         opening        <- composition.findSpread(album, first.opening.id).transact(xa)
       yield
@@ -226,7 +226,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
           scoped   <- chapters.saveDescription(otherAlbum, first.id, text = "Wrong owner").transact(xa)
           _        <- trigger.transact(xa)
           failed   <- chapters.saveDescription(album, first.id, text = "Rejected").transact(xa)
-          retained <- albums.chapters(album)
+          retained <- albums.readChapters(album)
         yield
           assertEquals(scoped, SaveDescriptionResult.ChapterNotFound)
           failed match
@@ -244,7 +244,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         second  <- buildChapter(xa, index = 2)
         created <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
         added   <- chapters.create(album, second, NonEmptyList.of(second.id, first.id)).transact(xa)
-        initial <- albums.chapters(album)
+        initial <- albums.readChapters(album)
         _       <- catalog.createCamera(fixedBody)
         _       <- chapters.replaceGear(album, first.id, selection.take(1)).transact(xa)
         updated <- chapters.update(Update(
@@ -256,7 +256,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
           "/photos/changed",
           NonEmptyList.of(first.id, second.id)
         )).transact(xa)
-        loaded        <- albums.chapters(album)
+        loaded        <- albums.readChapters(album)
         gear          <- chapters.readGear(album, first.id).transact(xa)
         firstOpening  <- composition.findSpread(album, first.opening.id).transact(xa)
         secondOpening <- composition.findSpread(album, second.opening.id).transact(xa)
@@ -332,17 +332,19 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       val albums  = SqliteAlbumRepository.make[IO](xa)
       val trigger = sql"""CREATE TRIGGER reject_order BEFORE UPDATE OF position ON chapter WHEN NEW.position = 0 BEGIN
         SELECT RAISE(IGNORE); END""".update.run
-      val abort = new IllegalStateException("Abort composed transaction")
+      val abortFailure = new IllegalStateException("Abort composed transaction")
       for
         first   <- buildChapter(xa, index = 1)
         second  <- buildChapter(xa, index = 2)
         _       <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
         rows    <- countRows.transact(xa)
-        aborted <- (chapters.create(album, second, NonEmptyList.of(first.id, second.id)) >> abort.raiseError[ConnectionIO, Unit]).transact(xa).attempt
-        _       <- trigger.transact(xa)
-        failed  <- chapters.update(buildUpdate(first).copy(name = "Changed", sourceFolder = "/photos/changed")).transact(xa).attempt
-        created <- chapters.create(album, second, NonEmptyList.of(first.id, second.id)).transact(xa).attempt
-        retained <- albums.chapters(album)
+        aborted <- (chapters.create(album, second, NonEmptyList.of(first.id, second.id)) >> abortFailure.raiseError[ConnectionIO, Unit]).transact(
+          xa
+        ).attempt
+        _        <- trigger.transact(xa)
+        failed   <- chapters.update(buildUpdate(first).copy(name = "Changed", sourceFolder = "/photos/changed")).transact(xa).attempt
+        created  <- chapters.create(album, second, NonEmptyList.of(first.id, second.id)).transact(xa).attempt
+        retained <- albums.readChapters(album)
         after    <- countRows.transact(xa)
       yield
         assert(aborted.isLeft)

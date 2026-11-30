@@ -34,7 +34,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
           writer   <- registerConnection(manager, owner, tab)
           viewer   <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
           events   <- Queue.unbounded[IO, OwnershipChangeResult]
-          observed <- manager.ownershipChanges(viewer).evalMap(events.offer).compile.drain.background.use { _ =>
+          observed <- manager.subscribeToOwnershipChanges(viewer).evalMap(events.offer).compile.drain.background.use { _ =>
             for
               initial  <- events.take
               lock     <- manager.select(writer, TargetRevision.initial, target).flatMap(requireLock)
@@ -45,7 +45,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
                 case "switch"  =>
                   manager.select(writer, TargetRevision.initial.next, EditingTarget.Cover(AlbumId(new UUID(0L, 11L)))).void
                 case _ =>
-                  IO.sleep(20.seconds) >> manager.heartbeat(writer) >> manager.heartbeat(viewer) >> IO.sleep(10.seconds)
+                  IO.sleep(20.seconds) >> manager.recordHeartbeat(writer) >> manager.recordHeartbeat(viewer) >> IO.sleep(10.seconds)
               changed <- events.take
             yield Vector(initial, acquired, changed)
           }
@@ -58,7 +58,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       manager    <- buildManager()
       connection <- registerConnection(manager, owner, tab)
       events     <- Queue.unbounded[IO, OwnershipChangeResult]
-      observed   <- manager.ownershipChanges(connection).evalMap(events.offer).compile.drain.background.use { _ =>
+      observed   <- manager.subscribeToOwnershipChanges(connection).evalMap(events.offer).compile.drain.background.use { _ =>
         for
           initial     <- events.take
           replacement <- manager.bind(connection.session, tab).flatMap(requireConnection)
@@ -143,12 +143,12 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         first           <- manager.bind(session.id, tab).flatMap(requireConnection)
         _               <- IO.sleep(20.seconds)
         second          <- manager.bind(session.id, tab).flatMap(requireConnection)
-        oldHeartbeat    <- manager.heartbeat(first)
+        oldHeartbeat    <- manager.recordHeartbeat(first)
         oldCleanup      <- manager.unbind(first)
         duplicateResult <- manager.bind(session.id, duplicate)
         current         <- manager.read(second)
         _               <- IO.sleep(10.seconds)
-        expired         <- manager.heartbeat(second)
+        expired         <- manager.recordHeartbeat(second)
       yield
         assertNotEquals(first.generation.value, second.generation.value)
         assertEquals(oldHeartbeat, HeartbeatResult.Rejected(Failure.ObsoleteConnection))
@@ -171,9 +171,9 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _          <- IO.sleep(5.seconds)
         reloaded   <- manager.bind(session.id, duplicate).flatMap(requireConnection)
         current    <- manager.read(reloaded)
-        old        <- manager.heartbeat(connection)
+        old        <- manager.recordHeartbeat(connection)
         _          <- IO.sleep(5.seconds)
-        expired    <- manager.heartbeat(reloaded)
+        expired    <- manager.recordHeartbeat(reloaded)
       yield
         assertEquals(released, UnbindResult.Released)
         assertEquals(resumed, RegisterResult.Ready(session.copy(maybeConnection = None)))
@@ -191,7 +191,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
           session    <- requireSession(registered)
           connection <- manager.bind(session.id, tab).flatMap(requireConnection)
           _          <- IO.sleep(elapsed)
-          result     <- manager.heartbeat(connection)
+          result     <- manager.recordHeartbeat(connection)
         yield
           if elapsed < 30.seconds then
             val renewed = session.copy(lastHeartbeat = elapsed, expiresAt = elapsed + 30.seconds, maybeConnection = connection.some)
@@ -208,11 +208,11 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         session     <- requireSession(registered)
         connection  <- manager.bind(session.id, tab).flatMap(requireConnection)
         _           <- IO.sleep(20.seconds)
-        renewed     <- manager.heartbeat(connection)
+        renewed     <- manager.recordHeartbeat(connection)
         _           <- IO.sleep(20.seconds)
         alive       <- manager.read(connection)
         _           <- IO.sleep(10.seconds)
-        expired     <- manager.heartbeat(connection)
+        expired     <- manager.recordHeartbeat(connection)
         replacement <- manager.register(owner, alias, maybeSession = session.id.some).flatMap(requireSession)
         oldCleanup  <- manager.unbind(connection)
       yield
@@ -385,7 +385,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _          <- IO.sleep(20.seconds)
         pending    <- mutex.lock.use { _ =>
           for
-            waiting <- (submitted.complete(()).void *> manager.heartbeat(connection)).start
+            waiting <- (submitted.complete(()).void *> manager.recordHeartbeat(connection)).start
             _       <- submitted.get
             _       <- IO.cede
             _       <- IO.sleep(10.seconds)
@@ -519,7 +519,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         connection <- registerConnection(manager, owner, tab)
         original   <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
-        _          <- manager.heartbeat(connection)
+        _          <- manager.recordHeartbeat(connection)
         _          <- IO.sleep(10.seconds)
         expired    <- manager.readTarget(connection)
         late       <- manager.select(connection, TargetRevision.initial.next, target)
@@ -708,8 +708,8 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         second    <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
         lock      <- manager.select(first, TargetRevision.initial, target).flatMap(requireLock)
         _         <- IO.sleep(20.seconds)
-        _         <- manager.heartbeat(first)
-        _         <- manager.heartbeat(second)
+        _         <- manager.recordHeartbeat(first)
+        _         <- manager.recordHeartbeat(second)
         pending   <- mutex.lock.use { _ =>
           for
             waiting <-
@@ -776,7 +776,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         connection <- registerConnection(manager, owner, tab)
         _          <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
-        _          <- manager.heartbeat(connection)
+        _          <- manager.recordHeartbeat(connection)
         result     <- manager.select(connection, TargetRevision.initial.next, destination)
         current    <- manager.readTarget(connection)
       yield
@@ -940,7 +940,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         connection <- registerConnection(manager, owner, tab)
         lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
-        _          <- manager.heartbeat(connection)
+        _          <- manager.recordHeartbeat(connection)
         _          <- IO.sleep(10.seconds)
         direct     <- mutex.lock.surround(manager.authorizeTarget(connection, target, lock.grant))
         stale      <- mutex.lock.surround(manager.authorizeAffected(connection, Set(target), lock.grant.some))

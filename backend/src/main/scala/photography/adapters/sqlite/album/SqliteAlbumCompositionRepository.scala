@@ -29,14 +29,14 @@ object SqliteAlbumCompositionRepository:
 
   final private class LiveSqliteAlbumCompositionRepository[F[_]: MonadThrow: Logger](resolve: FunctionK[ConnectionIO, F])
       extends AlbumCompositionRepository[F] with AlbumCompositionRepository.MembershipRead[F]:
-    override def composition(album: AlbumId): F[CompositionResult] =
+    override def readComposition(album: AlbumId): F[CompositionResult] =
       val read = hasSavedAlbum(album).flatMap:
         case false => (CompositionResult.AlbumNotFound: CompositionResult).pure[ConnectionIO]
         case true  => loadMembership(album).map[CompositionResult](CompositionResult.Found(_))
       resolve(read).handleErrorWith: error =>
         Logger[F].error(error)("SQLite composition read failed").as(CompositionResult.Failed(Failure.Unavailable))
 
-    override def opening(album: AlbumId, maybeChapter: Option[ChapterId]): F[OpeningResult] =
+    override def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): F[OpeningResult] =
       val read = hasSavedAlbum(album).flatMap:
         case false => OpeningResult.AlbumNotFound.pure[ConnectionIO]
         case true  => maybeChapter match

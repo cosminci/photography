@@ -16,7 +16,7 @@ export function AlbumDashboard(props: { client: AlbumClient }) {
   const [adding, setAdding] = createSignal(false);
   let addButton: HTMLButtonElement;
 
-  function handleSavedAlbum() {
+  function showFirstPage() {
     setRequest({ page: 1, direction: undefined });
   }
 
@@ -130,7 +130,7 @@ export function AlbumDashboard(props: { client: AlbumClient }) {
           onClose={() => {
             setAdding(false);
           }}
-          onSaved={handleSavedAlbum}
+          onSaved={showFirstPage}
           returnFocus={() => {
             addButton.focus();
           }}

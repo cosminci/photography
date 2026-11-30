@@ -17,8 +17,8 @@ function mount(action?: HistoryAction) {
   return { ...view, history, traverse, reconcile, setUnavailable };
 }
 const savedAction = (): HistoryAction => ({
-  label: "Edit caption",
-  apply: vi.fn().mockResolvedValue({ kind: "saved" }),
+  actionLabel: "Edit caption",
+  applyHistoryStep: vi.fn().mockResolvedValue({ kind: "saved" }),
   reconcile: vi.fn().mockResolvedValue({ kind: "saved" }),
 });
 
@@ -47,17 +47,17 @@ describe("book history controls", () => {
     await waitFor(() => {
       expect(built.traverse).toHaveBeenCalledExactlyOnceWith("undo");
     });
-    expect(built.history.nextRedo()?.label).toBe("Edit caption");
+    expect(built.history.nextRedo()?.actionLabel).toBe("Edit caption");
   });
 
   it("should undo and redo with accessible labels and retain keyboard focus", async () => {
     mount(savedAction());
-    const undo = screen.getByRole("button", { name: "Undo: Edit caption" });
-    undo.focus();
-    fireEvent.click(undo);
+    const undoButton = screen.getByRole("button", { name: "Undo: Edit caption" });
+    undoButton.focus();
+    fireEvent.click(undoButton);
     await waitFor(() => expect(screen.getByRole("button", { name: "Redo: Edit caption" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Redo: Edit caption" }));
-    await waitFor(() => expect(undo).toBeEnabled());
+    await waitFor(() => expect(undoButton).toBeEnabled());
     expect(screen.getByRole("group", { name: "Book edit history" })).toBeInTheDocument();
   });
 
@@ -110,7 +110,7 @@ describe("book history controls", () => {
     const action = savedAction();
     const built = mount({
       ...action,
-      apply: () =>
+      applyHistoryStep: () =>
         new Promise((resolve) => {
           finish = resolve;
         }),
@@ -120,14 +120,14 @@ describe("book history controls", () => {
     finish({ kind: "uncertain", message: "Read saved book." });
     await screen.findByRole("button", { name: "Read saved history action" });
     expect(screen.getByRole("button", { name: "Undo: Edit caption" })).toHaveAccessibleDescription("Read saved content before continuing.");
-    const recover = screen.getByRole("button", { name: "Read saved history action" });
+    const recoverButton = screen.getByRole("button", { name: "Read saved history action" });
     built.setUnavailable("Refreshing the saved workspace.");
-    expect(recover).toBeDisabled();
-    expect(recover).toHaveAccessibleDescription("Refreshing the saved workspace.");
+    expect(recoverButton).toBeDisabled();
+    expect(recoverButton).toHaveAccessibleDescription("Refreshing the saved workspace.");
     built.setUnavailable(undefined);
-    fireEvent.click(recover);
-    expect(recover).toBeDisabled();
-    expect(recover).toHaveAccessibleDescription("Saving the history action. Please wait.");
+    fireEvent.click(recoverButton);
+    expect(recoverButton).toBeDisabled();
+    expect(recoverButton).toHaveAccessibleDescription("Saving the history action. Please wait.");
     await waitFor(() => {
       expect(built.reconcile).toHaveBeenCalledOnce();
     });
@@ -137,11 +137,11 @@ describe("book history controls", () => {
   it.each(["conflict", "blocked"] as const)("should keep the current book only after explicit recovery from %s", async (kind) => {
     const built = mount({
       ...savedAction(),
-      apply: () =>
+      applyHistoryStep: () =>
         Promise.resolve(kind === "blocked" ? { kind, partial: true, message: "Finish compensation." } : { kind, message: "Saved book changed." }),
     });
     fireEvent.click(screen.getByRole("button", { name: "Undo: Edit caption" }));
-    const clear = await screen.findByRole("button", { name: "Keep current book and clear history" });
+    const clearButton = await screen.findByRole("button", { name: "Keep current book and clear history" });
     if (kind === "blocked")
       expect(screen.getByRole("button", { name: "Redo" })).toHaveAccessibleDescription("Finish the interrupted history action first.");
     else
@@ -149,10 +149,10 @@ describe("book history controls", () => {
         "Resolve the history conflict before continuing.",
       );
     built.setUnavailable("Finishing the saved read.");
-    expect(clear).toBeDisabled();
-    expect(clear).toHaveAccessibleDescription("Finishing the saved read.");
+    expect(clearButton).toBeDisabled();
+    expect(clearButton).toHaveAccessibleDescription("Finishing the saved read.");
     built.setUnavailable(undefined);
-    fireEvent.click(clear);
+    fireEvent.click(clearButton);
     expect(built.history.nextUndo()).toBeUndefined();
     expect(screen.getByRole("status")).toHaveTextContent("Current saved book kept.");
   });

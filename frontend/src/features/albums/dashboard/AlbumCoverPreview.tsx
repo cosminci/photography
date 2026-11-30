@@ -5,7 +5,7 @@ import type { CoverPhotoFrame, PhotoTransform } from "../model/Placement";
 import { SavedPhoto } from "../workspace/SavedPhoto";
 import { CoverSurface } from "../workspace/CoverSurface";
 
-export function AlbumCoverPreview(props: { album: AlbumSummary; client: Pick<AlbumClient, "readPlacements" | "photo"> }) {
+export function AlbumCoverPreview(props: { album: AlbumSummary; client: Pick<AlbumClient, "readPlacements" | "readPhoto"> }) {
   const client = untrack(() => props.client);
   const pageCountId = createUniqueId();
   const [preview, { refetch }] = createResource(
@@ -19,7 +19,7 @@ export function AlbumCoverPreview(props: { album: AlbumSummary; client: Pick<Alb
         if (placement === undefined) return { side, kind: "empty" };
         let reading = photos.get(placement.photoId);
         if (reading === undefined) {
-          reading = client.photo(placement.photoId);
+          reading = client.readPhoto(placement.photoId);
           photos.set(placement.photoId, reading);
         }
         const photo = await reading;

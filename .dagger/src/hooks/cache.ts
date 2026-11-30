@@ -14,14 +14,17 @@ const compiler = [
 
 const volumes = [...dependencies, ["photography-frontend-npm", "/root/.npm"], ...compiler] as const;
 
-export function backendCache(container: Container, coverage = false): Container {
-  return [...dependencies, ...(coverage ? compiler : [])].reduce(
+export function mountBackendCaches(
+  container: Container,
+  shouldMountCompilerCaches = false,
+): Container {
+  return [...dependencies, ...(shouldMountCompilerCaches ? compiler : [])].reduce(
     (current, [name, path]) => current.withMountedCache(path, dag.cacheVolume(name)),
     container,
   );
 }
 
-function transfer(): Container {
+function createTransferContainer(): Container {
   return volumes.reduce(
     (container, [name]) => container.withMountedCache(`/volumes/${name}`, dag.cacheVolume(name)),
     dag.container().from("alpine:3.23.3").withEnvVariable("CACHE_TRANSFER", crypto.randomUUID()),
@@ -29,14 +32,14 @@ function transfer(): Container {
 }
 
 export function restoreCache(source: Directory): Promise<string> {
-  return transfer()
+  return createTransferContainer()
     .withMountedDirectory("/snapshot", source)
     .withExec(["sh", "-ec", "cp -a /snapshot/. /volumes/"])
     .stdout();
 }
 
-export function cacheSnapshot(): Directory {
-  return transfer()
+export function snapshotCache(): Directory {
+  return createTransferContainer()
     .withExec(["sh", "-ec", "mkdir /snapshot; cp -a /volumes/. /snapshot/; du -sk /snapshot/*"])
     .directory("/snapshot");
 }

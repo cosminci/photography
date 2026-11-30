@@ -113,39 +113,39 @@ final class PhotoInventoryComponentTest extends CatsEffectSuite:
       override def resolve[A](program: Db[A]): IO[A] = program.run(())
     val photos = new PhotoRepository[Db]:
       override def find(photo: PhotoId): Db[PhotoRepository.FindResult] =
-        unexpected
+        failUnexpected
       override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): Db[PhotoRepository.SaveCaptionResult] =
-        unexpected
+        failUnexpected
       override def listChapter(id: ChapterId): Db[PhotoRepository.ListResult] =
         Kleisli.liftF[IO, Unit, PhotoRepository.ListResult](refs.calls.update(_ :+ Call.Photos(id)).as(listed))
       override def save(value: Photo): Db[PhotoRepository.WriteResult] =
-        unexpected
+        failUnexpected
       override def remove(value: PhotoId): Db[PhotoRepository.WriteResult] =
-        unexpected
+        failUnexpected
       override def recordWrite(intent: PhotoWriteIntent): Db[PhotoRepository.RecordWriteResult] =
-        unexpected
+        failUnexpected
       override def completeWrite(id: PhotoWriteIntentId): Db[PhotoRepository.CompleteWriteResult] =
-        unexpected
+        failUnexpected
       override def listUnfinishedWrites: Db[PhotoRepository.ListUnfinishedWritesResult] =
-        unexpected
+        failUnexpected
     val placements = new PhotoPlacementRepository[Db]:
       override def findPlacedPhotos(id: ChapterId): Db[PhotoPlacementRepository.FindResult] =
         Kleisli.liftF[IO, Unit, PhotoPlacementRepository.FindResult](refs.calls.update(_ :+ Call.Placements(id)).as(placed))
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): Db[PhotoPlacementRepository.InspectResult] =
-        unexpected
+        failUnexpected
     val chapters = new ChapterRepository.Metadata[Db]:
       override def saveDescription(
           album: AlbumId,
           chapter: ChapterId,
           text: String
       ): Db[ChapterRepository.SaveDescriptionResult] =
-        unexpected
+        failUnexpected
       override def findSource(id: ChapterId): Db[ChapterRepository.SourceResult] =
         Kleisli.liftF[IO, Unit, ChapterRepository.SourceResult](refs.calls.update(_ :+ Call.Source(id)).as(source))
       override def create(album: AlbumId, chapter: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): Db[ChapterRepository.CreateResult] =
-        unexpected
-      override def update(command: ChapterRepository.Update): Db[ChapterRepository.UpdateResult] = unexpected
+        failUnexpected
+      override def update(command: ChapterRepository.Update): Db[ChapterRepository.UpdateResult] = failUnexpected
     PhotoInventory.make[IO, Db](photos, placements, chapters)
   // scalafix:on DisableSyntax.defaultArgs
 
-  private def unexpected[A]: Db[A] = Kleisli.liftF[IO, Unit, A](new AssertionError("Unexpected operation").raiseError[IO, A])
+  private def failUnexpected[A]: Db[A] = Kleisli.liftF[IO, Unit, A](new AssertionError("Unexpected operation").raiseError[IO, A])

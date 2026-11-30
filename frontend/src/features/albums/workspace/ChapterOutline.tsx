@@ -36,7 +36,7 @@ export function ChapterOutline(props: {
     return selected.kind === "spread" ? selected.spread : undefined;
   });
   const navigation = createMemo(() => findSpreadNavigation(props.spreads, selection()));
-  const reasons = createMemo(() => spreadActionReasons(props.spreads, selectedSpread(), props.unavailable));
+  const reasons = createMemo(() => explainSpreadActions(props.spreads, selectedSpread(), props.unavailable));
   const position = createMemo(() =>
     navigation().position === undefined ? "Choose a spread" : `Spread ${String(navigation().position)} / ${String(navigation().total)}`,
   );
@@ -242,7 +242,7 @@ export function ChapterOutline(props: {
   );
 }
 
-export function spreadActionReasons(
+export function explainSpreadActions(
   spreads: readonly Pick<Spread, "id" | "kind" | "chapter">[],
   selected: Pick<Spread, "id" | "kind" | "chapter"> | undefined,
   unavailable: string | undefined,

@@ -103,19 +103,19 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
     }
 
   test("should report cleanup or completion failure and retry supplied unfinished evidence"):
-    Vector(false, true).traverse_ { failCompletion =>
-      Vector(false, true).traverse_ { throwError =>
+    Vector(false, true).traverse_ { completionFails =>
+      Vector(false, true).traverse_ { throwsError =>
         val refs     = Refs()
         val pending  = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
         val cleaning =
-          if failCompletion then ThumbnailStorage.RemoveResult.Removed.pure[IO]
-          else if throwError then error.raiseError[IO, ThumbnailStorage.RemoveResult]
+          if completionFails then ThumbnailStorage.RemoveResult.Removed.pure[IO]
+          else if throwsError then error.raiseError[IO, ThumbnailStorage.RemoveResult]
           else ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
         val completing =
-          if !failCompletion then PhotoRepository.CompleteWriteResult.Completed.pure[IO]
-          else if throwError then error.raiseError[IO, PhotoRepository.CompleteWriteResult]
+          if !completionFails then PhotoRepository.CompleteWriteResult.Completed.pure[IO]
+          else if throwsError then error.raiseError[IO, PhotoRepository.CompleteWriteResult]
           else PhotoRepository.CompleteWriteResult.Failed.pure[IO]
-        val issue = if failCompletion then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
+        val issue = if completionFails then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
 
         for
           failed    <- buildRecovery(refs, pending = pending, cleaning = cleaning, completing = completing).recover
@@ -124,7 +124,7 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
           completed <- refs.completed.get
         yield
           assertEquals(failed, RecoveryResult.Failed(issues = Vector(issue)))
-          assertEquals(attempted, if failCompletion then Vector(writeId) else Vector.empty[PhotoWriteIntentId])
+          assertEquals(attempted, if completionFails then Vector(writeId) else Vector.empty[PhotoWriteIntentId])
           assertEquals(retried, RecoveryResult.Recovered)
           assertEquals(completed, attempted :+ writeId)
       }

@@ -25,7 +25,7 @@ object AlbumPhotoEvents:
       subscribers: Ref[F, Map[AlbumId, Map[UUID, Subscriber[F]]]]
   ) extends AlbumPhotoEvents[F]:
     override def subscribe(album: AlbumId): F[SubscribeResult[F]] =
-      albums.metadata(album).map:
+      albums.readMetadata(album).map:
         case _: AlbumRepository.MetadataResult.Found  => SubscribeResult.Opened(Stream.resource(register(album)).flatMap(readEvents))
         case AlbumRepository.MetadataResult.NotFound  => SubscribeResult.AlbumNotFound()
         case _: AlbumRepository.MetadataResult.Failed => SubscribeResult.Failed()

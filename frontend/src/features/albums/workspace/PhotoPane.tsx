@@ -55,20 +55,20 @@ export function PhotoPane(props: {
   let drag: { start: number; width: number } | undefined;
   let dragged = false;
 
-  function measure() {
+  function measurePaneLayout() {
     const available = group.getBoundingClientRect().width;
     if (available > 0) setAvailableWidth(available);
     const content = thumbnails.getBoundingClientRect().width;
     if (content > 0) setContentWidth(content);
   }
   onMount(() => {
-    measure();
+    measurePaneLayout();
     let frame: number | undefined;
     const observer = new ResizeObserver(() => {
       if (frame !== undefined) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        measure();
+        measurePaneLayout();
       });
     });
     observer.observe(group);
@@ -86,7 +86,7 @@ export function PhotoPane(props: {
     setResizing(true);
     setCollapsed(false);
     setChosenWidth(limitPhotoWidth(drag.width + event.clientX - drag.start, availableWidth()));
-    measure();
+    measurePaneLayout();
   }
   function endResize() {
     drag = undefined;
@@ -262,7 +262,7 @@ export function PhotoPane(props: {
             event.preventDefault();
             setCollapsed(false);
             setChosenWidth(limitPhotoWidth(width() + (event.key === "ArrowRight" ? 16 : -16), availableWidth()));
-            measure();
+            measurePaneLayout();
           }}
         >
           <svg viewBox="0 0 12 20" aria-hidden="true">

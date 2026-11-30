@@ -181,13 +181,13 @@ object SqlitePhotoRepository:
       Read[(UUID, String :| Not[Blank], Long, Long, ThumbnailQuality, Long)].emap {
         case (location, version, width, height, quality, bytes) =>
           for
-            checkedWidth  <- thumbnailInt(width).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
-            checkedHeight <- thumbnailInt(height).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
-            checkedSize   <- thumbnailInt(bytes).flatMap(_.refineEither[ThumbnailByteCountConstraint])
+            checkedWidth  <- narrowThumbnailInt(width).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
+            checkedHeight <- narrowThumbnailInt(height).flatMap(_.refineEither[ThumbnailPixelCountConstraint])
+            checkedSize   <- narrowThumbnailInt(bytes).flatMap(_.refineEither[ThumbnailByteCountConstraint])
             metadata      <- ThumbnailMetadata.from(ThumbnailDimensions(checkedWidth, checkedHeight), quality, checkedSize)
           yield Thumbnail(ThumbnailLocation(location), version = version, metadata)
       }(using Show.fromToString)
-    private def thumbnailInt(raw: Long) =
+    private def narrowThumbnailInt(raw: Long) =
       Either.cond(raw.isValidInt, raw.toInt, "Stored thumbnail value exceeds integer range")
     private given Read[Photo] =
       Read[(UUID, UUID, PhotoSource, PhotoFilename, PhotoMetadata, Thumbnail, Option[String])].map:

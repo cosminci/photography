@@ -553,8 +553,8 @@ final class BookExportComponentTest extends CatsEffectSuite:
       maybeChapters: Option[AlbumRepository.ChaptersResult] = None
   ) =
     new AlbumRepository.MetadataRead[IO] with AlbumRepository.ChapterRead[IO]:
-      override def metadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = calls.update(_ :+ Read.Metadata(id)) >> response
-      override def chapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
+      override def readMetadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = calls.update(_ :+ Read.Metadata(id)) >> response
+      override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
         calls.update(_ :+ Read.Chapters(id)).as(maybeChapters.getOrElse(AlbumRepository.ChaptersResult.Found(saved.chapters.map(chapter =>
           AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, chapter.description)
         ))))
@@ -569,11 +569,11 @@ final class BookExportComponentTest extends CatsEffectSuite:
     val located = maybeLocated.getOrElse(Vector[Located](Located.AlbumOpening(saved.opening)) ++ saved.chapters.flatMap(chapter =>
       Vector[Located](Located.ChapterOpening(chapter.id, chapter.opening)) ++ chapter.spreads.map(Located.Photo(chapter.id, _))
     ))
-    val spreads = next(located.map(value => maybeSpread.getOrElse(SpreadResult.Found(value))))
+    val spreads = replayResponses(located.map(value => maybeSpread.getOrElse(SpreadResult.Found(value))))
     new AlbumCompositionRepository[IO] with AlbumCompositionRepository.MembershipRead[IO]:
-      override def opening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
+      override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         fail("Export reads membership")
-      override def composition(id: AlbumId): IO[CompositionResult] =
+      override def readComposition(id: AlbumId): IO[CompositionResult] =
         calls.update(_ :+ Read.Composition(id)).as(maybeMembership.getOrElse(CompositionResult.Found(NonEmptyList.fromList(located.map(value =>
           Member(value.spread.id, maybeChapter = None)
         ).toList).getOrElse(fail("Expected members")))))
@@ -584,7 +584,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
       override def findChapterOrder(id: AlbumId, chapter: ChapterId): IO[Option[NonEmptyList[SpreadId]]] = fail("Export acquires membership")
 
   private def buildChapters(calls: Ref[IO, Vector[Read]], saved: Album, maybeGear: Option[ChapterRepository.GearReadResult] = None) =
-    val responses = next(saved.chapters.map(value => maybeGear.getOrElse(ChapterRepository.GearReadResult.Found(value.gear))))
+    val responses = replayResponses(saved.chapters.map(value => maybeGear.getOrElse(ChapterRepository.GearReadResult.Found(value.gear))))
     new ChapterRepository[IO]:
       override def readGear(id: AlbumId, chapter: ChapterId): IO[ChapterRepository.GearReadResult] =
         calls.update(_ :+ Read.Gear(id, chapter)) >> responses
@@ -604,7 +604,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
 
   // scalafix:off DisableSyntax.defaultArgs
   private def buildPhotos(calls: Ref[IO, Vector[Read]], response: PhotoRepository.ListResult, chapters: Vector[ChapterId] = Vector(chapterId)) =
-    val responses = next(chapters.map(chapter =>
+    val responses = replayResponses(chapters.map(chapter =>
       response match
         case PhotoRepository.ListResult.Listed(values) => PhotoRepository.ListResult.Listed(values.filter(_.chapter.value === chapter.value))
         case PhotoRepository.ListResult.Failed         => PhotoRepository.ListResult.Failed
@@ -629,7 +629,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
     override def updateLens(lens: Lens): IO[GearRepository.LensUpdateResult]         = fail("Read-only export")
     override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]         = fail("Read-only export")
 
-  private def next[A](responses: Vector[A]): IO[A] =
+  private def replayResponses[A](responses: Vector[A]): IO[A] =
     val remaining = new AtomicReference(responses)
     IO(remaining.getAndUpdate(values => if values.size === 1 then responses else values.drop(1)))
       .flatMap(_.headOption.liftTo[IO](new AssertionError("Unarranged export read")))

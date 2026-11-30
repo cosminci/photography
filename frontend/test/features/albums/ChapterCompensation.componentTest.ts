@@ -17,7 +17,7 @@ describe("chapter book compensation", () => {
       saveGear,
     });
 
-    expect(await action.apply("undo")).toEqual({ kind: "saved" });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(await action.reconcile("undo")).toEqual({ kind: "saved" });
     expect(saveDetails).not.toHaveBeenCalled();
     expect(saveGear).not.toHaveBeenCalled();
@@ -38,7 +38,7 @@ describe("chapter book compensation", () => {
       saveGear,
     });
 
-    expect(await action.apply("undo")).toMatchObject({ kind: "uncertain" });
+    expect(await action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
     expect(await action.reconcile("undo")).toEqual({ kind: "unchanged" });
     expect(saveDetails).toHaveBeenCalledOnce();
     expect(saveGear).not.toHaveBeenCalled();
@@ -60,12 +60,12 @@ describe("chapter book compensation", () => {
       saveDetails,
       saveGear,
     });
-    expect(await action.apply("undo")).toMatchObject({ kind: "uncertain" });
-    expect(await action.apply("redo")).toMatchObject({ kind: "blocked", partial: true });
+    expect(await action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
+    expect(await action.applyHistoryStep("redo")).toMatchObject({ kind: "blocked", partial: true });
     expect(await action.reconcile("undo")).toEqual({ kind: "unchanged" });
     expect(saveDetails).toHaveBeenCalledExactlyOnceWith(before.details);
     expect(saveGear).not.toHaveBeenCalled();
-    expect(await action.apply("undo")).toMatchObject({ kind: "uncertain" });
+    expect(await action.applyHistoryStep("undo")).toMatchObject({ kind: "uncertain" });
     expect(await action.reconcile("undo")).toEqual({ kind: "saved" });
     expect(saveGear).toHaveBeenCalledExactlyOnceWith(before.gear);
   });
@@ -86,7 +86,7 @@ describe("chapter book compensation", () => {
       readGear: () => Promise.resolve(after.gear),
       saveGear,
     });
-    expect(await action.apply("undo")).toEqual({ kind: "saved" });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(saveGear).toHaveBeenCalledExactlyOnceWith([]);
     expect(readDetails).not.toHaveBeenCalled();
     expect(saveDetails).not.toHaveBeenCalled();
@@ -113,11 +113,11 @@ describe("chapter book compensation", () => {
       saveDetails,
       saveGear,
     });
-    expect(await action.apply("undo")).toMatchObject({ kind: "blocked", partial: true });
-    expect(await action.apply("undo")).toEqual({ kind: "saved" });
+    expect(await action.applyHistoryStep("undo")).toMatchObject({ kind: "blocked", partial: true });
+    expect(await action.applyHistoryStep("undo")).toEqual({ kind: "saved" });
     expect(saveDetails).toHaveBeenCalledOnce();
     expect(saveGear.mock.calls).toEqual([[before.gear], [before.gear]]);
-    expect(await action.apply("redo")).toEqual({ kind: "saved" });
+    expect(await action.applyHistoryStep("redo")).toEqual({ kind: "saved" });
     expect(saveDetails.mock.calls).toEqual([[before.details], [after.details]]);
     expect(saveGear.mock.calls).toEqual([[before.gear], [before.gear], [after.gear]]);
   });
