@@ -38,15 +38,15 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
   )
 
   test("should create a spread after the target and answer with the inserted identity"):
-    Ref.of[IO, Vector[String]](Vector.empty).flatMap: calls =>
-      val server = buildApi(Refs(calls), add = AddResult.Added(SpreadId(spread)))
+    val refs   = Refs()
+    val server = buildApi(refs, add = AddResult.Added(SpreadId(spread)))
 
-      for
-        result <- send(server, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))))
-        seen   <- calls.get
-      yield
-        assertEquals(result, Status.Created -> parseJson(s"""{"id":"$spread"}""").some)
-        assertEquals(seen, Vector(s"add:$album:$chapter:$spread"))
+    for
+      result <- send(server, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))))
+      seen   <- refs.calls.get
+    yield
+      assertEquals(result, Status.Created -> parseJson(s"""{"id":"$spread"}""").some)
+      assertEquals(seen, Vector(s"add:$album:$chapter:$spread"))
 
   test("should explain rejected or unavailable additions and malformed targets"):
     val invalidAddTarget = (
@@ -62,48 +62,47 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       (AddResult.SpreadNotFound, Status.NotFound, parseJson("""{"code":"spread_not_found"}""")),
       (AddResult.Failed, Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
     ).traverse_ { case (outcome, status, expected) =>
-      Ref.of[IO, Vector[String]](Vector.empty).flatMap: calls =>
-        val server = buildApi(Refs(calls), add = outcome)
+      val server = buildApi(Refs(), add = outcome)
 
-        send(server, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString)))).map: result =>
-          assertEquals(result, status -> expected.some)
+      send(server, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString)))).map: result =>
+        assertEquals(result, status -> expected.some)
     } >> {
       val malformed = Request[IO](Method.POST, Uri.unsafeFromString(s"$albumUrl/chapters/$chapter/spreads"))
         .withHeaders(credentials).withBodyStream(buildRawJson).putHeaders(`Content-Type`(MediaType.application.json))
 
-      Ref.of[IO, Vector[String]](Vector.empty).flatMap: calls =>
-        val server = buildApi(Refs(calls))
+      val refs   = Refs()
+      val server = buildApi(refs)
 
-        for
-          invalid <- send(server, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString("not-a-uuid"))))
-          notJson <- send(server, malformed)
-          seen    <- calls.get
-        yield
-          assertEquals(invalid, Status.BadRequest -> parseJson("""{"message":"Spread IDs must be canonical UUIDs"}""").some)
-          assertEquals(notJson, Status.BadRequest -> parseJson("""{"message":"Supply a valid JSON spread request"}""").some)
-          assertEquals(seen, Vector.empty[String])
+      for
+        invalid <- send(server, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString("not-a-uuid"))))
+        notJson <- send(server, malformed)
+        seen    <- refs.calls.get
+      yield
+        assertEquals(invalid, Status.BadRequest -> parseJson("""{"message":"Spread IDs must be canonical UUIDs"}""").some)
+        assertEquals(notJson, Status.BadRequest -> parseJson("""{"message":"Supply a valid JSON spread request"}""").some)
+        assertEquals(seen, Vector.empty[String])
     }
 
   test("should change templates with explicit confirmation and report occupied and invalid targets"):
     val body     = Json.obj("templateId" -> Json.fromString(layout.toString))
     val declined = buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=false", body)
 
-    Ref.of[IO, Vector[String]](Vector.empty).flatMap: calls =>
-      val server   = buildApi(Refs(calls), change = ChangeTemplateResult.Changed(SpreadId(spread), SpreadTemplateId(layout)))
-      val occupied = buildApi(Refs(calls), change = ChangeTemplateResult.Occupied(2))
+    val refs     = Refs()
+    val server   = buildApi(refs, change = ChangeTemplateResult.Changed(SpreadId(spread), SpreadTemplateId(layout)))
+    val occupied = buildApi(refs, change = ChangeTemplateResult.Occupied(2))
 
-      for
-        changed  <- send(server, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=true", body))
-        warned   <- send(occupied, buildPut(s"$albumUrl/spreads/$spread/template", body))
-        rejected <- send(occupied, declined)
-        seen     <- calls.get
-      yield
-        val expectedCalls =
-          Vector(s"change:$album:$spread:$layout:true", s"change:$album:$spread:$layout:false", s"change:$album:$spread:$layout:false")
-        assertEquals(changed, Status.Ok      -> parseJson(s"""{"id":"$spread","templateId":"$layout"}""").some)
-        assertEquals(warned, Status.Conflict -> parseJson("""{"code":"spread_occupied","placements":2}""").some)
-        assertEquals(rejected, warned)
-        assertEquals(seen, expectedCalls)
+    for
+      changed  <- send(server, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=true", body))
+      warned   <- send(occupied, buildPut(s"$albumUrl/spreads/$spread/template", body))
+      rejected <- send(occupied, declined)
+      seen     <- refs.calls.get
+    yield
+      val expectedCalls =
+        Vector(s"change:$album:$spread:$layout:true", s"change:$album:$spread:$layout:false", s"change:$album:$spread:$layout:false")
+      assertEquals(changed, Status.Ok      -> parseJson(s"""{"id":"$spread","templateId":"$layout"}""").some)
+      assertEquals(warned, Status.Conflict -> parseJson("""{"code":"spread_occupied","placements":2}""").some)
+      assertEquals(rejected, warned)
+      assertEquals(seen, expectedCalls)
 
   test("should explain rejected template changes, unknown identities and invalid template requests"):
     val body = Json.obj("templateId" -> Json.fromString(layout.toString))
@@ -120,24 +119,25 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       (ChangeTemplateResult.AlbumNotFound, Status.NotFound, parseJson("""{"code":"album_not_found"}""")),
       (ChangeTemplateResult.Failed, Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
     ).traverse_ { case (outcome, status, expected) =>
-      send(buildApi(Refs(Ref.unsafe[IO, Vector[String]](Vector.empty)), change = outcome), buildPut(s"$albumUrl/spreads/$spread/template", body))
+      send(buildApi(Refs(), change = outcome), buildPut(s"$albumUrl/spreads/$spread/template", body))
         .map(result => assertEquals(result, status -> expected.some))
     } >> send(
-      buildApi(Refs(Ref.unsafe[IO, Vector[String]](Vector.empty))),
+      buildApi(Refs()),
       buildPut(s"$albumUrl/spreads/$spread/template", Json.obj("templateId" -> Json.fromString("layout")))
     )
       .map(result => assertEquals(result, Status.BadRequest -> parseJson("""{"message":"Template IDs must be canonical UUIDs"}""").some))
 
   test("should delete spreads with explicit confirmation and explain occupied, opening, and missing targets"):
+    val refs = Refs()
+
     for
-      calls    <- Ref.of[IO, Vector[String]](Vector.empty)
-      deleted  <- send(buildApi(Refs(calls), delete = DeleteResult.Deleted), buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=true"))
-      seen     <- calls.get
-      occupied <- send(buildApi(Refs(calls), delete = DeleteResult.Occupied(3)), buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=false"))
-      opening  <- send(buildApi(Refs(calls), delete = DeleteResult.Rejected(Conflict.OpeningDelete)), buildDelete(s"$albumUrl/spreads/$spread"))
-      missing  <- send(buildApi(Refs(calls), delete = DeleteResult.SpreadNotFound), buildDelete(s"$albumUrl/spreads/$spread"))
-      unknown  <- send(buildApi(Refs(calls), delete = DeleteResult.AlbumNotFound), buildDelete(s"$albumUrl/spreads/$spread"))
-      failed   <- send(buildApi(Refs(calls), delete = DeleteResult.Failed), buildDelete(s"$albumUrl/spreads/$spread"))
+      deleted  <- send(buildApi(refs, delete = DeleteResult.Deleted), buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=true"))
+      seen     <- refs.calls.get
+      occupied <- send(buildApi(refs, delete = DeleteResult.Occupied(3)), buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=false"))
+      opening  <- send(buildApi(refs, delete = DeleteResult.Rejected(Conflict.OpeningDelete)), buildDelete(s"$albumUrl/spreads/$spread"))
+      missing  <- send(buildApi(refs, delete = DeleteResult.SpreadNotFound), buildDelete(s"$albumUrl/spreads/$spread"))
+      unknown  <- send(buildApi(refs, delete = DeleteResult.AlbumNotFound), buildDelete(s"$albumUrl/spreads/$spread"))
+      failed   <- send(buildApi(refs, delete = DeleteResult.Failed), buildDelete(s"$albumUrl/spreads/$spread"))
     yield
       assertEquals(deleted, Status.NoContent -> None)
       assertEquals(seen, Vector(s"delete:$album:$spread:true"))
@@ -150,21 +150,21 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
   test("should reject malformed placement confirmation without invoking spread actions"):
     val body = Json.obj("templateId" -> Json.fromString(layout.toString))
 
-    Ref.of[IO, Vector[String]](Vector.empty).flatMap: calls =>
-      val server = buildApi(Refs(calls))
+    val refs   = Refs()
+    val server = buildApi(refs)
 
-      for
-        changed <- send(server, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=yes", body))
-        deleted <- send(server, buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=yes"))
-        seen    <- calls.get
-      yield
-        val expected = Status.BadRequest -> parseJson("""{"message":"confirmPlacements must be true or false"}""").some
-        assertEquals(changed, expected)
-        assertEquals(deleted, expected)
-        assertEquals(seen, Vector.empty[String])
+    for
+      changed <- send(server, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=yes", body))
+      deleted <- send(server, buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=yes"))
+      seen    <- refs.calls.get
+    yield
+      val expected = Status.BadRequest -> parseJson("""{"message":"confirmPlacements must be true or false"}""").some
+      assertEquals(changed, expected)
+      assertEquals(deleted, expected)
+      assertEquals(seen, Vector.empty[String])
 
   test("should declare and admit additions, template changes and removals at their exact editing targets"):
-    val refs      = Refs(Ref.unsafe[IO, Vector[String]](Vector.empty))
+    val refs      = Refs()
     val api       = buildApi(refs)
     val target    = EditingTarget.Spread(SpreadId(spread))
     val addSpread = EditRoute(
@@ -210,7 +210,8 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     api.app.run(request).flatMap: response =>
       response.bodyText.compile.toList.map(chunks => (response.status, parse(chunks.mkString).toOption))
 
-  final private case class Refs(calls: Ref[IO, Vector[String]]):
+  final private case class Refs():
+    val calls: Ref[IO, Vector[String]]         = Ref.unsafe(Vector.empty)
     val admissions: Ref[IO, Vector[Admission]] = Ref.unsafe(Vector.empty)
   final private case class Admission(editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])
   final private case class Api(definition: Routes[IO], app: HttpApp[IO])

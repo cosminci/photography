@@ -47,40 +47,40 @@ final class EditingAccessComponentTest extends CatsEffectSuite:
           Ref.of[IO, ConnectionAuthorizationResult](ConnectionAuthorizationResult.Authorized),
           Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized),
           Ref.of[IO, TargetResult](TargetResult.Found(maybeTarget))
-        ).flatMapN { (connected, authorized, current) =>
-          val sessions = new AuthorizationStub(refs.calls, connected.get, authorized.get)
-          val targets  = buildTargets(refs.calls, current.get)
-          val access   = EditingAccess.make(sessions, unusedMembership, targets)
-          val save     = access.run(connection, Protection.OwnPhotoSpread(chapter, photo), grant.some)(refs.calls.update(_ :+ Call.Written))
+        ).flatMapN { (connectionAuthorization, grantAuthorization, photoTarget) =>
+          val sessions     = new AuthorizationStub(refs.calls, connectionAuthorization.get, grantAuthorization.get)
+          val targets      = buildTargets(refs.calls, photoTarget.get)
+          val access       = EditingAccess.make(sessions, unusedMembership, targets)
+          val guardedWrite = access.run(connection, Protection.OwnPhotoSpread(chapter, photo), grant.some)(refs.calls.update(_ :+ Call.Written))
 
           for
-            saved    <- save
-            _        <- current.set(TargetResult.Found(maybeTarget = None))
+            saved    <- guardedWrite
+            _        <- photoTarget.set(TargetResult.Found(maybeTarget = None))
             unplaced <- access.run(connection, Protection.OwnPhotoSpread(chapter, photo), maybeGrant = None)(refs.calls.update(_ :+ Call.Written))
-            _        <- current.set(TargetResult.Found(maybeTarget))
-            _        <- authorized.set(AuthorizationResult.Rejected(Failure.StaleGrant))
-            rejected <- save
-            _        <- current.set(TargetResult.PhotoNotFound)
-            missing  <- save
-            _        <- current.set(TargetResult.Failed)
-            failed   <- save
-            _        <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
-            obsolete <- save
-            observed <- refs.calls.get
+            _        <- photoTarget.set(TargetResult.Found(maybeTarget))
+            _        <- grantAuthorization.set(AuthorizationResult.Rejected(Failure.StaleGrant))
+            rejected <- guardedWrite
+            _        <- photoTarget.set(TargetResult.PhotoNotFound)
+            missing  <- guardedWrite
+            _        <- photoTarget.set(TargetResult.Failed)
+            failed   <- guardedWrite
+            _        <- connectionAuthorization.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
+            obsolete <- guardedWrite
+            calls    <- refs.calls.get
           yield
-            val authorization = maybeTarget.fold[Call](Call.Affected(connection, Set.empty, grant.some))(Call.Target(connection, _, grant))
-            val resolved      = Vector(Call.Connection(connection), Call.PhotoTarget(chapter, photo))
-            val expected      =
-              resolved ++ Vector(authorization, Call.Written) ++ resolved ++
+            val grantCheck    = maybeTarget.fold[Call](Call.Affected(connection, Set.empty, grant.some))(Call.Target(connection, _, grant))
+            val targetLookup  = Vector(Call.Connection(connection), Call.PhotoTarget(chapter, photo))
+            val expectedCalls =
+              targetLookup ++ Vector(grantCheck, Call.Written) ++ targetLookup ++
                 Vector(Call.Affected(connection, Set.empty, maybeGrant = None), Call.Written) ++
-                resolved ++ Vector(authorization) ++ resolved ++ resolved ++ Vector(Call.Connection(connection))
+                targetLookup ++ Vector(grantCheck) ++ targetLookup ++ targetLookup ++ Vector(Call.Connection(connection))
             assertEquals(saved, Result.Completed(()))
             assertEquals(unplaced, Result.Completed(()))
             assertEquals(rejected, Result.Rejected[Unit](Failure.StaleGrant))
             assertEquals(missing, Result.PhotoNotFound[Unit]())
             assertEquals(failed, Result.Failed[Unit]())
             assertEquals(obsolete, Result.Rejected[Unit](Failure.ObsoleteConnection))
-            assertEquals(observed, expected)
+            assertEquals(calls, expectedCalls)
         }
   }
 

@@ -34,38 +34,38 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   )
 
   test("should encode registration contention and binding rejection from the session port"):
-    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
-      val service = buildService(refs, registeredSession, RegisterResult.CredentialRequired, BindResult.StaleSession)
-      val app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
+    val refs    = Refs()
+    val service = buildService(refs, registeredSession, RegisterResult.CredentialRequired, BindResult.StaleSession)
+    val app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
 
-      for
-        registration <- app.run(register("Cosmin"))
-        body         <- registration.as[Json]
-        stream       <- app.run(bind(activeConnection.session, tab))
-        events       <- stream.body.through(ServerSentEvent.decoder[IO]).compile.toVector
-      yield
-        assertEquals(registration.status, Status.Conflict)
-        assertEquals(body, Json.obj("code" -> Json.fromString("credential_required")))
-        val typedEvents    = events.filter(_.eventType.nonEmpty)
-        val expectedEvents = Vector(ServerSentEvent(data = """{"code":"stale_session"}""".some, eventType = "session_lost".some))
-        assertEquals(typedEvents, expectedEvents)
+    for
+      registrationResponse <- app.run(buildRegistrationRequest("Cosmin"))
+      registrationError    <- registrationResponse.as[Json]
+      bindingResponse      <- app.run(buildBindingRequest(activeConnection.session, tab))
+      events               <- bindingResponse.body.through(ServerSentEvent.decoder[IO]).compile.toVector
+    yield
+      assertEquals(registrationResponse.status, Status.Conflict)
+      assertEquals(registrationError, Json.obj("code" -> Json.fromString("credential_required")))
+      val typedEvents    = events.filter(_.eventType.nonEmpty)
+      val expectedEvents = Vector(ServerSentEvent(data = """{"code":"stale_session"}""".some, eventType = "session_lost".some))
+      assertEquals(typedEvents, expectedEvents)
 
   test("should encode a blocked binding without exposing credentials or acquiring a stream"):
     val registration = RegisterResult.Ready(registeredSession)
     val blocked      = BindResult.Blocked(registeredSession.owner, registeredSession.alias)
-    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
-      val service = buildService(refs, registeredSession, registration, blocked)
+    val refs         = Refs()
+    val service      = buildService(refs, registeredSession, registration, blocked)
 
-      for
-        stream <- PublicRoutes(EditorSessionApi.make(service)).orNotFound.run(bind(activeConnection.session, tab))
-        events <- stream.body.through(ServerSentEvent.decoder[IO]).compile.toVector
-        calls  <- refs.get
-      yield
-        assertEquals(events.flatMap(_.eventType), Vector("tab_blocked"))
-        assertEquals(events.flatMap(_.data), Vector(s"""{"ownerId":"$owner","alias":"Cosmin"}"""))
-        assertEquals(calls.bindings, Vector((activeConnection.session, activeConnection.tab)))
-        assertEquals(calls.reads, Vector.empty)
-        assertEquals(calls.releases, Vector.empty)
+    for
+      bindingResponse <- PublicRoutes(EditorSessionApi.make(service)).orNotFound.run(buildBindingRequest(activeConnection.session, tab))
+      events          <- bindingResponse.body.through(ServerSentEvent.decoder[IO]).compile.toVector
+      calls           <- refs.calls.get
+    yield
+      assertEquals(events.flatMap(_.eventType), Vector("tab_blocked"))
+      assertEquals(events.flatMap(_.data), Vector(s"""{"ownerId":"$owner","alias":"Cosmin"}"""))
+      assertEquals(calls.bindings, Vector((activeConnection.session, activeConnection.tab)))
+      assertEquals(calls.reads, Vector.empty)
+      assertEquals(calls.releases, Vector.empty)
 
   test("should reject malformed identity, blank alias and malformed or duplicate private headers"):
     val invalidBodies = Vector(
@@ -81,9 +81,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       Header.Raw(CIString("X-Editor-Session"), owner)
     )
 
-    val malformedRegistration = Request[IO](Method.POST, Uri.unsafeFromString(base))
+    val malformedJsonRequest = Request[IO](Method.POST, Uri.unsafeFromString(base))
       .withBodyStream(Stream.emit("{").covary[IO].through(text.utf8.encode)).putHeaders("Content-Type" -> "application/json")
-    def registerInvalidBodies(app: HttpApp[IO]) =
+    def submitInvalidRegistrations(app: HttpApp[IO]) =
       invalidBodies.traverse { body =>
         val request = Request[IO](Method.POST, Uri.unsafeFromString(base)).withEntity(body)
         app.run(request).flatMap: response =>
@@ -94,28 +94,28 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       val app = PublicRoutes(EditorSessionApi.make(manager)).orNotFound
 
       for
-        results           <- registerInvalidBodies(app)
-        malformed         <- app.run(register("Cosmin").putHeaders("X-Editor-Session" -> "invalid"))
-        malformedJson     <- malformed.as[Json]
-        malformedBody     <- app.run(malformedRegistration)
-        missingStream     <- app.run(Request[IO](uri = Uri.unsafeFromString(s"$base/events")))
-        malformedBodyJson <- malformedBody.as[Json]
-        missingStreamJson <- missingStream.as[Json]
-        duplicate         <- app.run(register("Cosmin").withHeaders(duplicateSessionHeaders))
-        duplicateJson     <- duplicate.as[Json]
+        invalidRegistrations     <- submitInvalidRegistrations(app)
+        invalidSessionResponse   <- app.run(buildRegistrationRequest("Cosmin").putHeaders("X-Editor-Session" -> "invalid"))
+        invalidSessionError      <- invalidSessionResponse.as[Json]
+        malformedJsonResponse    <- app.run(malformedJsonRequest)
+        missingSessionResponse   <- app.run(Request[IO](uri = Uri.unsafeFromString(s"$base/events")))
+        malformedJsonError       <- malformedJsonResponse.as[Json]
+        missingSessionError      <- missingSessionResponse.as[Json]
+        duplicateSessionResponse <- app.run(buildRegistrationRequest("Cosmin").withHeaders(duplicateSessionHeaders))
+        duplicateSessionError    <- duplicateSessionResponse.as[Json]
       yield
         val invalidRegistration = Json.obj("code" -> Json.fromString("invalid_registration"))
         val invalidCredentials  = Json.obj("code" -> Json.fromString("invalid_credentials"))
-        assertEquals(results, Vector.fill(invalidBodies.size)((Status.BadRequest, invalidRegistration)))
-        assertEquals(malformed.status, Status.BadRequest)
-        assertEquals(malformedJson, invalidCredentials)
-        assertEquals(malformedBody.status, Status.BadRequest)
-        assertEquals(malformedBodyJson, Json.obj("code" -> Json.fromString("invalid_registration")))
-        assertEquals(missingStream.status, Status.BadRequest)
-        assertEquals(missingStreamJson, Json.obj("code" -> Json.fromString("missing_credentials")))
-        assertEquals(missingStream.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-        assertEquals(duplicate.status, Status.BadRequest)
-        assertEquals(duplicateJson, invalidCredentials)
+        assertEquals(invalidRegistrations, Vector.fill(invalidBodies.size)((Status.BadRequest, invalidRegistration)))
+        assertEquals(invalidSessionResponse.status, Status.BadRequest)
+        assertEquals(invalidSessionError, invalidCredentials)
+        assertEquals(malformedJsonResponse.status, Status.BadRequest)
+        assertEquals(malformedJsonError, Json.obj("code" -> Json.fromString("invalid_registration")))
+        assertEquals(missingSessionResponse.status, Status.BadRequest)
+        assertEquals(missingSessionError, Json.obj("code" -> Json.fromString("missing_credentials")))
+        assertEquals(missingSessionResponse.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        assertEquals(duplicateSessionResponse.status, Status.BadRequest)
+        assertEquals(duplicateSessionError, invalidCredentials)
 
   Vector(
     Failure.StaleSession       -> "stale_session",
@@ -127,12 +127,12 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       TestControl.executeEmbed {
         buildManager.flatMap: manager =>
           registerSession(manager).flatMap: session =>
-            val service = rejectRequests(manager, failure)
+            val service = buildRejectingSessionManager(manager, failure)
             val app     = PublicRoutes(EditorSessionApi.make(service)).orNotFound
 
             for
-              response  <- app.run(bind(session.id, tab))
-              events    <- response.body.through(ServerSentEvent.decoder[IO]).compile.toVector
+              bindingResponse <- app.run(buildBindingRequest(session.id, tab))
+              events          <- bindingResponse.body.through(ServerSentEvent.decoder[IO]).compile.toVector
               bound     <- events.flatMap(_.data).headOption.toRight[Throwable](new AssertionError("Missing bound event")).flatMap(parse).liftTo[IO]
               read      <- app.run(buildConnectedRequest(Method.GET, suffix = "", bound))
               readBody  <- read.as[Json]
@@ -168,62 +168,65 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         "tabId"      -> Json.fromString(tab),
         "generation" -> Json.fromString(connection.generation.value.toString)
       )
-      val registration                         = RegisterResult.Ready(session)
-      val active                               = BindResult.Active(connection)
-      def rejectInvalidNames(app: HttpApp[IO]) =
+      val registration                           = RegisterResult.Ready(session)
+      val activeBinding                          = BindResult.Active(connection)
+      def submitInvalidAliases(app: HttpApp[IO]) =
         Vector(Json.obj("alias" -> Json.fromString(" ")), Json.obj("alias" -> Json.fromInt(1)), Json.obj("extra" -> Json.True)).traverse { body =>
           app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(body)).map(_.status)
         }
 
-      Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty)).flatMap: refs =>
-        val app = PublicRoutes(EditorSessionApi.make(buildService(refs, session, registration, active))).orNotFound
+      val refs = Refs()
+      val app  = PublicRoutes(EditorSessionApi.make(buildService(refs, session, registration, activeBinding))).orNotFound
 
-        for
-          registered     <- app.run(register("Cosmin").putHeaders("X-Editor-Session" -> sessionId.value.toString))
-          registeredBody <- registered.as[Json]
-          response       <- app.run(bind(sessionId, tab))
-          before         <- refs.get
-          events         <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
-          elapsed        <- IO.monotonic
-          read           <- app.run(buildConnectedRequest(Method.GET, suffix = "", binding))
-          heartbeat      <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", binding))
-          renamed       <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
-          renamedBody   <- renamed.as[Json]
-          invalidNames  <- rejectInvalidNames(app)
-          departure     <- app.run(buildConnectedRequest(Method.DELETE, "/binding", binding))
-          departureBody <- departure.as[Json]
-          after         <- refs.get
-        yield
-          val expectedBefore = Calls(Vector((session.owner, session.alias, sessionId.some)), Vector.empty, Vector.empty, Vector.empty, Vector.empty)
-          val expectedAfter  = expectedBefore.copy(
-            bindings = Vector((sessionId, connection.tab)),
-            reads = Vector(connection, connection),
-            heartbeats = Vector(connection),
-            releases = Vector(connection, connection)
-          )
-          assertEquals(registered.status, Status.Ok)
-          assertEquals(before, expectedBefore)
-          assertEquals(after, expectedAfter)
-          assertEquals(read.status, Status.Ok)
-          assertEquals(heartbeat.status, Status.Ok)
-          assertEquals(renamed.status, Status.Ok)
-          assertEquals(renamedBody, registeredBody.deepMerge(Json.obj("alias" -> Json.fromString("Mara"))))
-          assertEquals(renamed.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-          assertEquals(invalidNames, Vector.fill(3)(Status.BadRequest))
-          assertEquals(departure.status, Status.Ok)
-          assertEquals(departureBody, Json.obj("released" -> Json.True))
-          assertEquals(departure.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-          assertEquals(elapsed, 1.second)
-          assertEquals(response.contentType.map(_.mediaType), MediaType.`text/event-stream`.some)
-          assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-          assertEquals(response.headers.get(CIString("X-Accel-Buffering")).map(_.head.value), "no".some)
-          val expectedEvents = Vector(
-            ServerSentEvent(data = binding.noSpaces.some, eventType = "bound".some),
-            ServerSentEvent(data = "{}".some, eventType = "ownership_changed".some),
-            ServerSentEvent(comment = "heartbeat".some)
-          )
-          assertEquals(events, expectedEvents)
+      for
+        registered     <- app.run(buildRegistrationRequest("Cosmin").putHeaders("X-Editor-Session" -> sessionId.value.toString))
+        registeredBody <- registered.as[Json]
+        response       <- app.run(buildBindingRequest(sessionId, tab))
+        before         <- refs.calls.get
+        events         <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
+        elapsed        <- IO.monotonic
+        read           <- app.run(buildConnectedRequest(Method.GET, suffix = "", binding))
+        heartbeat      <- app.run(buildConnectedRequest(Method.POST, "/heartbeat", binding))
+        renamed        <- app.run(buildConnectedRequest(Method.PATCH, suffix = "", binding).withEntity(Json.obj("alias" -> Json.fromString("Mara"))))
+        renamedBody    <- renamed.as[Json]
+        invalidAliasStatuses <- submitInvalidAliases(app)
+        departure            <- app.run(buildConnectedRequest(Method.DELETE, "/binding", binding))
+        departureBody        <- departure.as[Json]
+        after                <- refs.calls.get
+      yield
+        val expectedBefore = Calls(Vector((session.owner, session.alias, sessionId.some)), Vector.empty, Vector.empty, Vector.empty, Vector.empty)
+        val expectedAfter  = expectedBefore.copy(
+          bindings = Vector((sessionId, connection.tab)),
+          reads = Vector(connection, connection),
+          heartbeats = Vector(connection),
+          releases = Vector(connection, connection)
+        )
+        assertEquals(registered.status, Status.Ok)
+        assertEquals(before, expectedBefore)
+        assertEquals(after, expectedAfter)
+        assertEquals(read.status, Status.Ok)
+        assertEquals(heartbeat.status, Status.Ok)
+        assertEquals(renamed.status, Status.Ok)
+        assertEquals(renamedBody, registeredBody.deepMerge(Json.obj("alias" -> Json.fromString("Mara"))))
+        assertEquals(renamed.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        assertEquals(invalidAliasStatuses, Vector.fill(3)(Status.BadRequest))
+        assertEquals(departure.status, Status.Ok)
+        assertEquals(departureBody, Json.obj("released" -> Json.True))
+        assertEquals(departure.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        assertEquals(elapsed, 1.second)
+        assertEquals(response.contentType.map(_.mediaType), MediaType.`text/event-stream`.some)
+        assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
+        assertEquals(response.headers.get(CIString("X-Accel-Buffering")).map(_.head.value), "no".some)
+        val expectedEvents = Vector(
+          ServerSentEvent(data = binding.noSpaces.some, eventType = "bound".some),
+          ServerSentEvent(data = "{}".some, eventType = "ownership_changed".some),
+          ServerSentEvent(comment = "heartbeat".some)
+        )
+        assertEquals(events, expectedEvents)
     }
+
+  final private case class Refs():
+    val calls: Ref[IO, Calls] = Ref.unsafe(Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty))
 
   private case class Calls(
       registrations: Vector[(EditorId, EditorAlias, Option[SessionId])],
@@ -233,24 +236,24 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       releases: Vector[EditorConnection]
   )
 
-  private def register(alias: String) =
+  private def buildRegistrationRequest(alias: String) =
     Request[IO](Method.POST, Uri.unsafeFromString(base))
       .withEntity(Json.obj("editorId" -> Json.fromString(owner), "alias" -> Json.fromString(alias)))
 
-  private def bind(session: SessionId, document: String) =
+  private def buildBindingRequest(session: SessionId, tabId: String) =
     Request[IO](uri = Uri.unsafeFromString(s"$base/events"))
-      .putHeaders("X-Editor-Session" -> session.value.toString, "X-Editor-Tab" -> document)
+      .putHeaders("X-Editor-Session" -> session.value.toString, "X-Editor-Tab" -> tabId)
 
   private def buildConnectedRequest(method: Method, suffix: String, binding: Json) =
     val cursor        = binding.hcursor
     val headersResult =
       for
         session    <- cursor.get[String]("sessionId")
-        document   <- cursor.get[String]("tabId")
+        tabId      <- cursor.get[String]("tabId")
         generation <- cursor.get[String]("generation")
       yield Headers(
         Header.Raw(CIString("X-Editor-Session"), session),
-        Header.Raw(CIString("X-Editor-Tab"), document),
+        Header.Raw(CIString("X-Editor-Tab"), tabId),
         Header.Raw(CIString("X-Editor-Generation"), generation)
       )
     Request[IO](method, Uri.unsafeFromString(base + suffix)).withHeaders(headersResult.fold(error => fail(error.message), identity))
@@ -262,10 +265,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     }
 
   private def buildManager =
-    Ref.of[IO, Calls](Calls(Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty))
-      .map(refs => buildService(refs, registeredSession, RegisterResult.Ready(registeredSession), BindResult.Active(activeConnection)))
+    IO(buildService(Refs(), registeredSession, RegisterResult.Ready(registeredSession), BindResult.Active(activeConnection)))
 
-  private def rejectRequests(manager: EditorSessionManager[IO], failure: Failure) = new EditorSessionManager[IO]:
+  private def buildRejectingSessionManager(manager: EditorSessionManager[IO], failure: Failure) = new EditorSessionManager[IO]:
     override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult]           = RenameResult.Rejected(failure).pure[IO]
     override def authorizeConnection(connection: EditorConnection): IO[ConnectionAuthorizationResult] = manager.authorizeConnection(connection)
     override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] =
@@ -290,22 +292,22 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         maybeGrant: Option[GrantId]
     ): IO[AuthorizationResult] = manager.authorizeAffected(connection, targets, maybeGrant)
 
-  private def buildService(refs: Ref[IO, Calls], session: EditorSession, registration: RegisterResult, binding: BindResult) =
+  private def buildService(refs: Refs, session: EditorSession, registration: RegisterResult, binding: BindResult) =
     new EditorSessionManager[IO]:
       override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult] =
-        refs.update(calls => calls.copy(reads = calls.reads :+ connection)).as(RenameResult.Renamed(session.copy(alias = alias)))
+        refs.calls.update(calls => calls.copy(reads = calls.reads :+ connection)).as(RenameResult.Renamed(session.copy(alias = alias)))
       override def authorizeConnection(connection: EditorConnection): IO[ConnectionAuthorizationResult] =
         new AssertionError("Unexpected connection admission").raiseError[IO, ConnectionAuthorizationResult]
       override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] =
-        refs.update(calls => calls.copy(registrations = calls.registrations :+ (owner, alias, maybeSession))).as(registration)
+        refs.calls.update(calls => calls.copy(registrations = calls.registrations :+ (owner, alias, maybeSession))).as(registration)
       override def bind(session: SessionId, tab: TabId): IO[BindResult] =
-        refs.update(calls => calls.copy(bindings = calls.bindings :+ (session, tab))).as(binding)
+        refs.calls.update(calls => calls.copy(bindings = calls.bindings :+ (session, tab))).as(binding)
       override def unbind(connection: EditorConnection): IO[UnbindResult] =
-        refs.update(calls => calls.copy(releases = calls.releases :+ connection)).as(UnbindResult.Released)
+        refs.calls.update(calls => calls.copy(releases = calls.releases :+ connection)).as(UnbindResult.Released)
       override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] =
-        refs.update(calls => calls.copy(heartbeats = calls.heartbeats :+ connection)).as(HeartbeatResult.Alive(session))
+        refs.calls.update(calls => calls.copy(heartbeats = calls.heartbeats :+ connection)).as(HeartbeatResult.Alive(session))
       override def read(connection: EditorConnection): IO[ReadResult] =
-        refs.update(calls => calls.copy(reads = calls.reads :+ connection)).as(ReadResult.Current(session))
+        refs.calls.update(calls => calls.copy(reads = calls.reads :+ connection)).as(ReadResult.Current(session))
       override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
         Stream.emit(OwnershipChangeResult.Changed) ++ Stream.never[IO]
       override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
