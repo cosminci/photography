@@ -66,10 +66,10 @@ export function createSpreadCompensation(operations: {
         client: operations.client,
       });
     }
-    const result = await compensation.applyHistoryStep("undo");
-    return result.kind === "blocked" ? { ...result, partial: true } : result;
+    const restoration = await compensation.applyHistoryStep("undo");
+    return restoration.kind === "blocked" ? { ...restoration, partial: true } : restoration;
   }
-  async function remove(): Promise<HistoryOutcome> {
+  async function removeSavedSpread(): Promise<HistoryOutcome> {
     const reason = await operations.prepare(identity(), true);
     if (reason !== undefined) return { kind: "blocked", message: reason };
     const saved = await operations.client.readPlacements(operations.album, { kind: "spread", id: identity() });
@@ -88,12 +88,12 @@ export function createSpreadCompensation(operations: {
         : { kind: "uncertain", message: "Spread removal was not confirmed. Read saved membership before continuing." };
     }
   }
-  async function apply(direction: HistoryDirection): Promise<HistoryOutcome> {
+  async function applyHistoryStep(direction: HistoryDirection): Promise<HistoryOutcome> {
     if (creationUncertain) return { kind: "uncertain", message: "Read saved membership before retrying spread creation." };
     const order = await readOrder();
     if (!isSameOrder(order, expectedOrder(present)))
       return { kind: "conflict", message: "The chapter order changed. This action cannot overwrite it." };
-    return wantsPresent(direction) ? restoreSavedSpread() : remove();
+    return wantsPresent(direction) ? restoreSavedSpread() : removeSavedSpread();
   }
   async function reconcile(direction: HistoryDirection): Promise<HistoryOutcome> {
     const order = await readOrder();
@@ -119,5 +119,5 @@ export function createSpreadCompensation(operations: {
     const saved = await operations.client.readPlacements(operations.album, { kind: "spread", id: identity() });
     return { kind: isSameComposition(saved, operations.spread) ? "saved" : "unchanged" };
   }
-  return { actionLabel: operations.present ? "Add spread" : "Delete spread", applyHistoryStep: apply, reconcile };
+  return { actionLabel: operations.present ? "Add spread" : "Delete spread", applyHistoryStep, reconcile };
 }

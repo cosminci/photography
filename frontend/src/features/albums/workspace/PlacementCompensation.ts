@@ -21,23 +21,23 @@ export function createPlacementCompensation(operations: {
 }): HistoryAction {
   let acknowledged = operations.after;
   let maybeUncertain: { before: PlacementSnapshot; after: PlacementSnapshot } | undefined;
-  const desired = (direction: HistoryDirection) => (direction === "undo" ? operations.before : operations.after);
+  const targetCompositionFor = (direction: HistoryDirection) => (direction === "undo" ? operations.before : operations.after);
   function buildBlockedOutcome(direction: HistoryDirection, message: string): HistoryOutcome {
     const original = direction === "undo" ? operations.after : operations.before;
     return isSameComposition(acknowledged, original) ? { kind: "blocked", message } : { kind: "blocked", message, partial: true };
   }
 
-  async function read() {
+  async function readSavedPlacements() {
     return operations.client.readPlacements(operations.album, operations.context());
   }
 
-  async function apply(direction: HistoryDirection): Promise<HistoryOutcome> {
+  async function applyHistoryStep(direction: HistoryDirection): Promise<HistoryOutcome> {
     if (maybeUncertain !== undefined) return { kind: "uncertain", message: "Read saved photos before retrying compensation." };
     const reason = await operations.authorize();
     if (reason !== undefined) return buildBlockedOutcome(direction, reason);
-    let saved = await read();
+    let saved = await readSavedPlacements();
     if (!isSameComposition(saved, acknowledged)) return { kind: "conflict", message: "Saved composition changed. This action cannot overwrite it." };
-    const target = desired(direction);
+    const target = targetCompositionFor(direction);
     if (saved.kind !== target.kind) return buildBlockedOutcome(direction, "The composition context changed.");
     if (saved.kind === "spread" && target.kind === "spread") {
       if (!haveSameRawLayout(saved, target)) {
@@ -55,7 +55,7 @@ export function createPlacementCompensation(operations: {
         maybeUncertain = { before: saved, after: projectTemplate(saved, template) };
         try {
           await client.changeSpreadTemplate(operations.album, context.id, template.id, true);
-          saved = await read();
+          saved = await readSavedPlacements();
           acknowledged = saved;
           maybeUncertain = undefined;
         } catch (failure) {
@@ -91,7 +91,7 @@ export function createPlacementCompensation(operations: {
   }
 
   async function reconcile(direction: HistoryDirection): Promise<HistoryOutcome> {
-    const saved = await read();
+    const saved = await readSavedPlacements();
     const matchesKnownState =
       maybeUncertain === undefined
         ? isSameComposition(saved, acknowledged)
@@ -99,10 +99,10 @@ export function createPlacementCompensation(operations: {
     if (!matchesKnownState) return { kind: "conflict", message: "Saved photos differ from both known compensation outcomes." };
     acknowledged = saved;
     maybeUncertain = undefined;
-    return { kind: isSameComposition(saved, desired(direction)) ? "saved" : "unchanged" };
+    return { kind: isSameComposition(saved, targetCompositionFor(direction)) ? "saved" : "unchanged" };
   }
 
-  return { actionLabel: operations.label, applyHistoryStep: apply, reconcile };
+  return { actionLabel: operations.label, applyHistoryStep, reconcile };
 }
 
 export function isSameComposition(left: PlacementSnapshot, right: PlacementSnapshot): boolean {
