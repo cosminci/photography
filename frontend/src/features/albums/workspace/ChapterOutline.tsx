@@ -5,7 +5,7 @@ import { spreadAspectRatio, spreadWidth, spreadHeight } from "./Canvas";
 import type { Photo } from "../model/Photo";
 import type { SpreadPlacement } from "../model/Placement";
 import { SavedPhoto } from "./SavedPhoto";
-import { visibleBox } from "../model/Layout";
+import { resolveVisibleBox } from "../model/Layout";
 
 export function ChapterOutline(props: {
   albumId: string;
@@ -349,10 +349,10 @@ export function SpreadThumbnail(props: {
       <For each={props.slots}>
         {(slot) => (
           <svg
-            x={`${String(visibleBox(slot).x)}%`}
-            y={`${String(visibleBox(slot).y)}%`}
-            width={`${String(visibleBox(slot).width)}%`}
-            height={`${String(visibleBox(slot).height)}%`}
+            x={`${String(resolveVisibleBox(slot).x)}%`}
+            y={`${String(resolveVisibleBox(slot).y)}%`}
+            width={`${String(resolveVisibleBox(slot).width)}%`}
+            height={`${String(resolveVisibleBox(slot).height)}%`}
           >
             <rect width="100%" height="100%" fill={slot.kind === "text" ? "#bed9d9" : "#dfebec"} />
             <Show when={props.placements?.find((row) => row.slotId === slot.id)}>
@@ -364,8 +364,8 @@ export function SpreadThumbnail(props: {
                         <SavedPhoto
                           photo={photo()}
                           transform={placement().transform}
-                          width={(spreadWidth * visibleBox(slot).width) / 100}
-                          height={(spreadHeight * visibleBox(slot).height) / 100}
+                          width={(spreadWidth * resolveVisibleBox(slot).width) / 100}
+                          height={(spreadHeight * resolveVisibleBox(slot).height) / 100}
                           retry={props.retry}
                           onError={() => props.onMediaError?.()}
                         />

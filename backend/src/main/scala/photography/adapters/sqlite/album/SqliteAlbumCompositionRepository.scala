@@ -74,7 +74,7 @@ object SqliteAlbumCompositionRepository:
       sql"SELECT EXISTS(SELECT 1 FROM album WHERE id = ${album.value})".query[Boolean].unique
 
     override def countInteriorSpreads(album: AlbumId): F[Int] =
-      resolve(SqliteAlbumQueries.interiorSpreadCount(album).query[Int].unique)
+      resolve(SqliteAlbumQueries.selectInteriorSpreadCount(album).query[Int].unique)
 
     override def findSpread(album: AlbumId, spread: SpreadId): F[SpreadResult] =
       val scope =

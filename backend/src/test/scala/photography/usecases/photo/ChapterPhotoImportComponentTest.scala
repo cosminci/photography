@@ -43,15 +43,15 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
           _         <- entered.get
           second    <- imports.prepare(album, secondChapter, secondSource)
           _         <- imports.launch(second)
-          queued    <- imports.status(secondChapter)
+          queued    <- imports.readStatus(secondChapter)
           _         <- IO(assertEquals(queued.status, Status.Queued))
           suspended <- imports.prepare(album, suspendedChapter, secondSource)
           _         <- imports.launch(suspended)
           _         <- imports.suspend(suspendedChapter)
           _         <- observe.get
-          firstDone <- imports.status(chapter)
-          nextDone  <- imports.status(secondChapter)
-          retained  <- imports.status(suspendedChapter)
+          firstDone <- imports.readStatus(chapter)
+          nextDone  <- imports.readStatus(secondChapter)
+          retained  <- imports.readStatus(suspendedChapter)
         yield
           assertEquals(firstDone, ExecutionOutcome(Status.Finished(firstResult), Vector.empty))
           assertEquals(nextDone, ExecutionOutcome(Status.Finished(finished), Vector.empty))
@@ -80,12 +80,12 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       buildImport(refs, refresh)(using mutex).use { imports =>
         for
           initial   <- imports.prepare(album, chapter, source)
-          queued    <- imports.status(chapter)
+          queued    <- imports.readStatus(chapter)
           launched  <- imports.launch(initial)
           _         <- entered.get
           overlap   <- imports.prepare(album, chapter, source)
           duplicate <- imports.launch(overlap)
-          running   <- imports.status(chapter)
+          running   <- imports.readStatus(chapter)
           _         <- release.complete(())
           _         <- awaitFinished(imports, chapter)
           retry     <- imports.prepare(album, chapter, source)
@@ -149,11 +149,11 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       val refresh = finished.pure[IO]
       buildImport(refs, refresh)(using mutex).use { imports =>
         for
-          idle       <- imports.status(chapter)
+          idle       <- imports.readStatus(chapter)
           request    <- imports.prepare(album, chapter, source)
           _          <- imports.suspend(chapter)
           scheduling <- imports.launch(request)
-          status     <- imports.status(chapter)
+          status     <- imports.readStatus(chapter)
           calls      <- refs.refreshes.get
         yield
           assertEquals(idle, ExecutionOutcome(Status.Idle, Vector.empty))
@@ -181,7 +181,7 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             request <- imports.prepare(album, chapter, source)
             result  <- imports.launch(request)
             _       <- if scenario === "delivery" then awaitFinished(imports, chapter) else IO.unit
-            status  <- imports.status(chapter)
+            status  <- imports.readStatus(chapter)
           yield
             assertEquals(result, if scenario === "launch" then Scheduling.Failed else Scheduling.Queued)
             assertEquals(status.status, if scenario === "launch" then Status.LaunchFailed else Status.Finished(finished))
@@ -208,11 +208,11 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             _ <- recovery match
               case PhotoWriteRecovery.RecoveryResult.Recovered => IO.unit
               case PhotoWriteRecovery.RecoveryResult.Failed(_) =>
-                (IO.cede >> imports.status(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
+                (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
             request <- imports.prepare(album, chapter, source)
             _       <- imports.launch(request)
             _       <- awaitFinished(imports, chapter)
-            status  <- imports.status(chapter)
+            status  <- imports.readStatus(chapter)
             calls   <- refs.retirements.get
           yield
             val issues = recovery match
@@ -224,7 +224,10 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       }
     }
 
-  private def awaitFinished(imports: ChapterPhotoImport[IO], chapter: ChapterId) = (IO.cede >> imports.status(chapter)).iterateUntil(_.status match
+  private def awaitFinished(
+      imports: ChapterPhotoImport[IO],
+      chapter: ChapterId
+  ) = (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.status match
     case _: Status.Finished => true
     case _                  => false).void
 

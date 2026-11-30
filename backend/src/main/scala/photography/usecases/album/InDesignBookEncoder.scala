@@ -7,7 +7,7 @@ import photography.domain.gear.*
 import photography.domain.layout.*
 import photography.usecases.album.BookExport.{Code, Issue, SavedBook, Severity, Target}
 
-private[album] object BookExportJson:
+private[album] object InDesignBookEncoder:
   def encode(book: SavedBook, warnings: Vector[Issue]): Either[String, Json] =
     book.album.collectSpreads.toList.traverse(encodeSpread).map: spreads =>
       val cameras = book.gear.cameras.map(camera => Json.obj("id" -> text(camera.id.value.toString), "name" -> text(camera.friendlyName)))

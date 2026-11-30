@@ -63,7 +63,7 @@ final class SqliteConnectionSeamIntegrationTest extends CatsEffectSuite:
       }
 
   test("should count both spread ownership kinds using owner indexes rather than scanning other albums"):
-    val query = SqliteAlbumQueries.interiorSpreadCount(AlbumId(new UUID(0L, 1L)))
+    val query = SqliteAlbumQueries.selectInteriorSpreadCount(AlbumId(new UUID(0L, 1L)))
 
     buildTransactor.use: xa =>
       (Fragment.const("EXPLAIN QUERY PLAN") ++ query).query[(Int, Int, Int, String)].to[Vector].transact(xa).map: plan =>

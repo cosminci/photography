@@ -47,7 +47,7 @@ object SqliteCoverRepository:
         if changed === 0 then SetSpineOwnerResult.NotFound else SetSpineOwnerResult.Updated
 
     private def loadSizing(album: AlbumId) =
-      val count   = SqliteAlbumQueries.interiorSpreadCount(album).query[InteriorSpreadCount].unique
+      val count   = SqliteAlbumQueries.selectInteriorSpreadCount(album).query[InteriorSpreadCount].unique
       val catalog = sql"SELECT page_limit, width_pixels, height_pixels, spine_pixels FROM cover_specification".query[CoverSpecification].to[Vector]
       for
         spreads        <- count

@@ -141,7 +141,7 @@ object BookExport:
 
     private def validate(book: SavedBook) =
       val readinessResult = (checkInterior(book), checkCover(book)).mapN(checkContent(book) ++ _ ++ _)
-      val encodeResult    = readinessResult.flatMap(issues => BookExportJson.encode(book, warnings = issues).tupleLeft(issues))
+      val encodeResult    = readinessResult.flatMap(issues => InDesignBookEncoder.encode(book, warnings = issues).tupleLeft(issues))
       encodeResult.leftMap(new IllegalStateException(_)).liftTo[F].flatMap: (issues, json) =>
         if issues.exists(_.severity === Severity.Blocking) then Result.Blocked(issues).pure[F]
         else validateArtifact(json, book.album.year)
@@ -233,4 +233,4 @@ object BookExport:
   final case class Issue(code: Code, severity: Severity, target: Target, message: String)
 
   object Issue:
-    given Encoder[Issue] = Encoder.instance(BookExportJson.encodeIssue)
+    given Encoder[Issue] = Encoder.instance(InDesignBookEncoder.encodeIssue)

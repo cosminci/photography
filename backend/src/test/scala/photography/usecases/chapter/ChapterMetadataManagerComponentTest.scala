@@ -661,8 +661,8 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           mutex.lock.surround(refs.launches.update(_ :+ request) >> scheduling)
         override def retire(parent: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): IO[Unit] =
           refs.retirements.update(_ ++ retirements) >> retirement
-        override def suspend(id: ChapterId): IO[Unit]            = refs.suspensions.update(_ :+ id)
-        override def status(id: ChapterId): IO[ExecutionOutcome] =
+        override def suspend(id: ChapterId): IO[Unit]                = refs.suspensions.update(_ :+ id)
+        override def readStatus(id: ChapterId): IO[ExecutionOutcome] =
           ExecutionOutcome(Status.Idle, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]).pure[IO]
       val photoRepository = new PhotoRepository[IO]:
         override def find(photo: PhotoId): IO[PhotoRepository.FindResult] =
