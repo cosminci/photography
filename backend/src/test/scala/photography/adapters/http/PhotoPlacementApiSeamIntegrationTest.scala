@@ -678,7 +678,6 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       Ref.unsafe(Vector.empty)
   final private case class Api(definition: Routes[IO], http: HttpRoutes[IO])
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildApi(
       refs: Refs = Refs(),
       result: CoverManager.Result,
@@ -737,7 +736,6 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
         refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
     val definitions = PhotoPlacementApi.make(spreads, covers)
     Api(definitions, Routes.make(access)(definitions))
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def send(api: Api, request: Request[IO]) =
     val authenticated = request.putHeaders(

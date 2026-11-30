@@ -110,8 +110,8 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
           _            <- cancelStarted.get >> IO.cede
           _            <- release.complete(())
           _            <- cancellation.join
-          completed    <- committed.tryGet
-        yield assertEquals(completed, ().some)
+          maybeCommit  <- committed.tryGet
+        yield assertEquals(maybeCommit, ().some)
       }
 
   test("should await publication, preserve identity and caption, and hand both thumbnail locations to recovery"):
@@ -227,28 +227,32 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should retain previous photos and continue after individual read or generation failures"):
+    val failedRead = (
+      PhotoStorage.ReadResult.Failed(error).pure[IO],
+      PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
+      Issue.Read(original.filename)
+    )
+    val unstableRead = (
+      PhotoStorage.ReadResult.Unstable.pure[IO],
+      PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
+      Issue.Unstable(original.filename)
+    )
+    val undecodableRead = (
+      PhotoStorage.ReadResult.Undecodable.pure[IO],
+      PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
+      Issue.Undecodable(original.filename)
+    )
+    val failedGeneration = (
+      PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO],
+      PhotoThumbnailGenerator.GenerationResult.Failed(error).pure[IO],
+      Issue.Generation(original.filename)
+    )
     Vector(
-      (
-        PhotoStorage.ReadResult.Failed(error).pure[IO],
-        PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
-        Issue.Read(original.filename)
-      ),
-      (
-        PhotoStorage.ReadResult.Unstable.pure[IO],
-        PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
-        Issue.Unstable(original.filename)
-      ),
-      (
-        PhotoStorage.ReadResult.Undecodable.pure[IO],
-        PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
-        Issue.Undecodable(original.filename)
-      ),
+      failedRead,
+      unstableRead,
+      undecodableRead,
       (error.raiseError[IO, PhotoStorage.ReadResult], PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO], Issue.Unexpected),
-      (
-        PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO],
-        PhotoThumbnailGenerator.GenerationResult.Failed(error).pure[IO],
-        Issue.Generation(original.filename)
-      )
+      failedGeneration
     ).traverse_ { case (reading, generation, issue) =>
       Ref.of[IO, Vector[String]](Vector.empty).flatMap: events =>
         val expectedOriginals = Vector(original, original.copy(filename = "two.jpg"))
@@ -342,15 +346,15 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
               assertEquals(recorded.lastOption, "resolve".some)
 
           for
-            control <- TestControl.execute(program)
-            _       <- control.tick
-            waiting <- control.results
-            _       <- release.complete(())
-            _       <- control.tick
-            result  <- control.results
+            control                <- TestControl.execute(program)
+            _                      <- control.tick
+            maybeWaitingOutcome    <- control.results
+            _                      <- release.complete(())
+            _                      <- control.tick
+            maybeProcessingOutcome <- control.results
           yield
-            assertEquals(waiting, None)
-            assertEquals(result, Outcome.succeeded[Id, Throwable, Unit](()).some)
+            assertEquals(maybeWaitingOutcome, None)
+            assertEquals(maybeProcessingOutcome, Outcome.succeeded[Id, Throwable, Unit](()).some)
     }
 
   test("should preserve absent photos when a retirement identity cannot be allocated"):
@@ -389,7 +393,6 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     val finalized: Ref[IO, Vector[PhotoWriteIntent]]                                        = Ref.unsafe(Vector.empty)
     val captions: Ref[IO, Vector[(chapter: ChapterId, photo: PhotoId, text: String)]]       = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       discovery: IO[PhotoStorage.DiscoveryResult] = complete.pure[IO],
@@ -465,4 +468,3 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       override def resolve(intent: PhotoWriteIntent): IO[PhotoWriteRecovery.RecoveryResult] =
         refs.finalized.update(_ :+ intent) >> events.update(_ :+ "resolve") >> finalization
     PhotoManager.make(photoStorage, thumbnailStorage, repository, generator, recovery)
-  // scalafix:on DisableSyntax.defaultArgs

@@ -36,15 +36,15 @@ class SpreadComponentTest extends FunSuite:
     assertEquals(empty.withBleed(enabled = true).isLeft, true)
 
   test("should enable complete outer directions and derive reversible frames without changing saved geometry"):
-    val enabled = spread.withBleed(enabled = true)
+    val enableBleedResult = spread.withBleed(enabled = true)
 
-    val bleedEdges    = enabled.map(_.photos.map(_.bleed))
-    val expectedEdges =
+    val bleedEdgesResult    = enableBleedResult.map(_.photos.map(_.bleed))
+    val expectedEdgesResult =
       Vector(Set(SpreadEdge.Top, SpreadEdge.Bottom, SpreadEdge.Left), Set(SpreadEdge.Top, SpreadEdge.Bottom, SpreadEdge.Right)).asRight[String]
-    assertEquals(bleedEdges, expectedEdges)
-    assertEquals(enabled.map(_.photos.map(_.box)), Vector(left.box, right.box).asRight[String])
+    assertEquals(bleedEdgesResult, expectedEdgesResult)
+    assertEquals(enableBleedResult.map(_.photos.map(_.box)), Vector(left.box, right.box).asRight[String])
     assertEquals(left.visibleBox, left.contentBox)
-    assertEquals(enabled.flatMap(_.withBleed(enabled = false)), (spread: Spread).asRight[String])
+    assertEquals(enableBleedResult.flatMap(_.withBleed(enabled = false)), (spread: Spread).asRight[String])
 
   test("should enable outer stacks together while keeping inner slots ineligible"):
     val upper      = left.copy(box = SlotBox(x = 0.0, y = 0.0, width = 20.0, height = 49.5))
@@ -54,13 +54,13 @@ class SpreadComponentTest extends FunSuite:
     val rightLower = right.copy(id = PhotoSpreadSlotId(new UUID(0L, 9L)), box = SlotBox(x = 70.0, y = 50.5, width = 30.0, height = 49.5))
     val stacked    = spread.copy(photoSlots = NonEmptyList.of(upper, lower, inner, rightUpper, rightLower))
 
-    val stackedBleedEdges    = stacked.withBleed(enabled = true).map(_.photos.map(_.bleed))
-    val expectedStackedEdges =
+    val stackedBleedEdgesResult    = stacked.withBleed(enabled = true).map(_.photos.map(_.bleed))
+    val expectedStackedEdgesResult =
       Vector(Set(SpreadEdge.Left), Set(SpreadEdge.Left), Set.empty[SpreadEdge], Set(SpreadEdge.Right), Set(SpreadEdge.Right)).asRight[String]
-    assertEquals(stackedBleedEdges, expectedStackedEdges)
-    val innerBleedResult  = spread.copy(photoSlots = NonEmptyList.one(inner)).withBleed(enabled = true)
-    val expectedRejection = "This spread has no eligible outer photo slots.".asLeft[Spread]
-    assertEquals(innerBleedResult, expectedRejection)
+    assertEquals(stackedBleedEdgesResult, expectedStackedEdgesResult)
+    val innerBleedResult        = spread.copy(photoSlots = NonEmptyList.one(inner)).withBleed(enabled = true)
+    val expectedRejectionResult = "This spread has no eligible outer photo slots.".asLeft[Spread]
+    assertEquals(innerBleedResult, expectedRejectionResult)
 
   for (singleSide, single, outer) <- Vector((SpreadEdge.Left, left, right), (SpreadEdge.Right, right, left)) do
     test(s"should bleed only the full-height ${singleSide} photo opposite an outer stack"):
