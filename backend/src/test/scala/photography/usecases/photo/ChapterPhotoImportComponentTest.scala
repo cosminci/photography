@@ -106,10 +106,10 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
   test("should fence superseded generations even when the source returns to its original folder"):
     val refs                     = Refs()
     val replacement: PhotoSource = "/photos/replacement"
-    (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit], Ref.of[IO, Vector[PhotoSource]](Vector.empty)).tupled.flatMap {
-      case (mutex, entered, release, published) =>
+    (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap {
+      case (mutex, entered, release) =>
         val manager = (guarded: Transaction[Db, IO]) =>
-          val write = guarded.run(Kleisli.liftF[IO, Unit, Unit](published.update(_ :+ source))).attempt >>
+          val write = guarded.run(Kleisli.liftF[IO, Unit, Unit](refs.publishedSources.update(_ :+ source))).attempt >>
             guarded.resolve(Kleisli.liftF[IO, Unit, Unit](IO.unit)).as(finished)
           buildManager(refs, IO.uncancelable(_ => entered.complete(()).void >> release.get >> write))
         given Mutex[IO] = mutex
@@ -125,7 +125,7 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             _             <- refs.invalidations.set(Vector.empty)
             _             <- release.get
             _             <- awaitFinished(imports, chapter)
-            saved         <- published.get
+            saved         <- refs.publishedSources.get
             notifications <- refs.invalidations.get
             refreshes     <- refs.refreshes.get
           yield
@@ -235,9 +235,10 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
   }.void
 
   final private case class Refs():
-    val refreshes     = Ref.unsafe[IO, Vector[(ChapterId, PhotoSource)]](Vector.empty)
-    val retirements   = Ref.unsafe[IO, Vector[PhotoWriteIntent]](Vector.empty)
-    val invalidations = Ref.unsafe[IO, Vector[(AlbumId, ChapterId)]](Vector.empty)
+    val refreshes        = Ref.unsafe[IO, Vector[(ChapterId, PhotoSource)]](Vector.empty)
+    val retirements      = Ref.unsafe[IO, Vector[PhotoWriteIntent]](Vector.empty)
+    val invalidations    = Ref.unsafe[IO, Vector[(AlbumId, ChapterId)]](Vector.empty)
+    val publishedSources = Ref.unsafe[IO, Vector[PhotoSource]](Vector.empty)
 
   private def buildImport(
       refs: Refs,
