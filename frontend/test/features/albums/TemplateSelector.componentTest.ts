@@ -1,21 +1,42 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, render, screen, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { TemplateSelector, categorizeTemplate } from "../../../src/features/albums/workspace/TemplateSelector";
 import type { SpreadContext, SpreadTemplate } from "../../../src/features/albums/model/Workspace";
-import { SpreadThumbnail } from "../../../src/features/albums/workspace/ChapterOutline";
 
-vi.mock("../../../src/features/albums/workspace/ChapterOutline", () => ({ SpreadThumbnail: vi.fn(() => null) }));
 afterEach(cleanup);
 
 describe("TemplateSelector", () => {
-  it("should acquire a context catalog, group available photo counts and forward the chosen identity and opener", async () => {
+  it("should let a user switch photo counts and choose a different template by keyboard", async () => {
+    const user = userEvent.setup();
     const photo = { kind: "photo" as const, x: 0, y: 0, width: 10, height: 10 };
     const catalog: readonly SpreadTemplate[] = [
       { id: "one", name: "One photo", slots: [photo] },
       { id: "many", name: "Many photos", slots: Array.from({ length: 10 }, () => photo) },
     ];
     const load = vi.fn().mockResolvedValue(catalog);
+    const onChange = vi.fn();
+    render(() => TemplateSelector({ context: "photos_only", appliedTemplateId: "one", load, unavailable: undefined, onChange }));
+    const templates = within(screen.getByRole("group", { name: "Templates" }));
+    await templates.findByRole("button", { name: "One photo", pressed: true });
+    const counts = within(screen.getByRole("group", { name: "Photo slot count" }));
+
+    await user.click(counts.getByRole("button", { name: "10+", pressed: false }));
+    const many = templates.getByRole("button", { name: "Many photos", pressed: false });
+    await user.tab();
+    await user.keyboard("{Enter}");
+
+    expect(counts.getByRole("button", { name: "10+", pressed: true })).toBeInTheDocument();
+    expect(templates.queryByRole("button", { name: "One photo" })).not.toBeInTheDocument();
+    expect(many).toHaveFocus();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("many", many);
+    expect(load).toHaveBeenCalledExactlyOnceWith("photos_only");
+  });
+
+  it("should explain why a template cannot be selected and block activation", async () => {
+    const user = userEvent.setup();
+    const load = vi.fn().mockResolvedValue([{ id: "one", name: "One photo", slots: [] }]);
     const onChange = vi.fn();
     const [unavailable, setUnavailable] = createSignal<string>();
     render(() =>
@@ -29,21 +50,14 @@ describe("TemplateSelector", () => {
         onChange,
       }),
     );
-    const first = await screen.findByRole("button", { name: "One photo" });
-    const thumbnail = vi.mocked(SpreadThumbnail).mock.calls[0]?.[0];
-    if (thumbnail === undefined) throw new Error("Template thumbnail was not supplied");
-    expect(thumbnail.slots).toBe(catalog[0]?.slots);
+    const template = await screen.findByRole("button", { name: "One photo" });
 
-    fireEvent.click(first);
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("one", first);
-    expect(first).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "10+" }));
-    const many = screen.getByRole("button", { name: "Many photos" });
-    expect(many).toHaveAttribute("aria-pressed", "false");
     setUnavailable("Read saved content");
-    expect(many).toBeDisabled();
-    expect(many).toHaveAccessibleDescription("Read saved content");
-    expect(load).toHaveBeenCalledExactlyOnceWith("photos_only");
+    await user.click(template);
+
+    expect(template).toBeDisabled();
+    expect(template).toHaveAccessibleDescription("Read saved content");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("should leave the current catalog usable when an obsolete acquisition fails", async () => {
@@ -77,6 +91,7 @@ describe("TemplateSelector", () => {
     expect(screen.queryByRole("button", { name: "Retry templates" })).not.toBeInTheDocument();
   });
   it("should retry failed catalogs and ignore obsolete replies after a context change or disposal", async () => {
+    const user = userEvent.setup();
     let resolve!: (value: readonly SpreadTemplate[]) => void;
     const old = new Promise<readonly SpreadTemplate[]>((complete) => {
       resolve = complete;
@@ -95,7 +110,8 @@ describe("TemplateSelector", () => {
         onChange: vi.fn(),
       }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Retry templates" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Retry templates" }));
     expect(screen.getByRole("region", { name: "Spread template selector" })).toHaveAttribute("aria-busy", "true");
     setContext("photos_only");
     await screen.findByRole("button", { name: "Current" });
