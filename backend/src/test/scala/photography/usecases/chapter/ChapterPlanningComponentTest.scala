@@ -25,13 +25,14 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
   private val inset     = SlotBox(x = 10.0, y = 20.0, width = 30.0, height = 40.0)
   private val template  =
     SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 3L)), name = "Opening", photoSlots = Vector(box, inset), textSlot = box)
+  private val openingPhotoSlots = Vector(
+    SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), box, bleed = Set.empty),
+    SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 4L)), inset, bleed = Set.empty)
+  )
   private val opening = Spread.ChapterStart(
     SpreadId(new UUID(0L, 2L)),
     template.id,
-    photoSlots = Vector(
-      SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), box, bleed = Set.empty),
-      SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 4L)), inset, bleed = Set.empty)
-    ),
+    photoSlots = openingPhotoSlots,
     textSlot = SpreadSlot.Text(TextSpreadSlotId(new UUID(0L, 5L)), box),
     placements = Vector.empty[SpreadPlacement]
   )
@@ -166,7 +167,6 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
     planning.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), chapter.sourceFolder)
       .map(actual => assertEquals(actual, CreationResult.Failed))
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildPlanning(
       available: ListChapterStartTemplatesResult =
         ListChapterStartTemplatesResult.Listed(NonEmptyList.of(template, template.copy(id = SpreadTemplateId(new UUID(0L, 30L)), textSlot = inset)))
@@ -183,4 +183,3 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
         new AssertionError("Unexpected album templates").raiseError[IO, ListAlbumStartTemplatesResult]
       override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = available.pure[IO]
     ChapterPlanning.make(templates)
-  // scalafix:on DisableSyntax.defaultArgs

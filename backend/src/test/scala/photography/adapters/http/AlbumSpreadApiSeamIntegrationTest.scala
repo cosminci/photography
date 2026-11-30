@@ -206,7 +206,6 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     api.app.run(request).flatMap: response =>
       response.bodyText.compile.toList.map(chunks => (response.status, parse(chunks.mkString).toOption))
 
-  // scalafix:off DisableSyntax.defaultArgs
   final private case class Refs(calls: Ref[IO, Vector[String]]):
     val admissions: Ref[IO, Vector[Admission]] = Ref.unsafe(Vector.empty)
   final private case class Admission(editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])
@@ -263,4 +262,3 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
         refs.admissions.update(_ :+ Admission(editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
     val definitions = AlbumSpreadApi.make(spreads)
     Api(definitions, Routes.make(access)(definitions).orNotFound)
-  // scalafix:on DisableSyntax.defaultArgs

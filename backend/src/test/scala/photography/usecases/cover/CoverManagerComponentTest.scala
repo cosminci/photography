@@ -158,11 +158,12 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should read and inspect before writing and preserve an already-used photo rejection"):
-    val refs      = Refs()
-    val responses = Ref.unsafe[IO, List[PhotoPlacementRepository.InspectResult]](List(
+    val refs               = Refs()
+    val inspectionOutcomes = List(
       PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = false),
       PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = true)
-    ))
+    )
+    val responses = Ref.unsafe[IO, List[PhotoPlacementRepository.InspectResult]](inspectionOutcomes)
     val inspected = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected inspection")))
 
     for
@@ -179,27 +180,29 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       assertEquals(events, Vector("read", "inspect", "replace", "read", "inspect"))
 
   test("should distinguish missing cover and read, inspection or write failures without empty success"):
-    val absent       = AlbumId(new UUID(0L, 99L))
-    val refs         = Refs()
-    val readFailure  = new IllegalStateException("read failed").raiseError[IO, CoverRepository.ReadResult]
-    val writeFailure = new IllegalStateException("write failed")
+    val absent            = AlbumId(new UUID(0L, 99L))
+    val refs              = Refs()
+    val readFailure       = new IllegalStateException("read failed").raiseError[IO, CoverRepository.ReadResult]
+    val writeFailure      = new IllegalStateException("write failed")
+    val inspectionFailure = new IllegalStateException("inspection failed").raiseError[IO, PhotoPlacementRepository.InspectResult]
+    val withFailedWrites  = buildManager(
+      refs,
+      replaced = writeFailure.raiseError[IO, CoverRepository.ReplaceResult],
+      ownerWrite = writeFailure.raiseError[IO, CoverRepository.SetSpineOwnerResult]
+    )
+    val withMissingTargets = buildManager(
+      refs,
+      replaced = CoverRepository.ReplaceResult.NotFound.pure[IO],
+      ownerWrite = CoverRepository.SetSpineOwnerResult.NotFound.pure[IO]
+    )
 
     for
-      manager       <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
-      absentManager <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
-      broken        <- buildManager(refs, read = readFailure)
-      uninspectable <-
-        buildManager(refs, inspected = new IllegalStateException("inspection failed").raiseError[IO, PhotoPlacementRepository.InspectResult])
-      unwritable <- buildManager(
-        refs,
-        replaced = writeFailure.raiseError[IO, CoverRepository.ReplaceResult],
-        ownerWrite = writeFailure.raiseError[IO, CoverRepository.SetSpineOwnerResult]
-      )
-      vanished <- buildManager(
-        refs,
-        replaced = CoverRepository.ReplaceResult.NotFound.pure[IO],
-        ownerWrite = CoverRepository.SetSpineOwnerResult.NotFound.pure[IO]
-      )
+      manager          <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
+      absentManager    <- buildManager(refs, read = CoverRepository.ReadResult.NotFound.pure[IO])
+      broken           <- buildManager(refs, read = readFailure)
+      uninspectable    <- buildManager(refs, inspected = inspectionFailure)
+      unwritable       <- withFailedWrites
+      vanished         <- withMissingTargets
       absentRead       <- manager.read(absent)
       absentEdit       <- absentManager.edit(absent, Edit.Place(cover.front.id, photo))
       failedRead       <- broken.read(cover.album)
@@ -231,7 +234,6 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val replacements: Ref[IO, Vector[(album: AlbumId, placements: Vector[CoverPlacement])]]        = Ref.unsafe(Vector.empty)
     val inspections: Ref[IO, Vector[(album: AlbumId, chapter: Option[ChapterId], photo: PhotoId)]] = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       read: IO[CoverRepository.ReadResult] = buildRead(empty),
@@ -267,7 +269,6 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       specifications: NonEmptyVector[CoverSpecification] = NonEmptyVector.one(specification)
   ) =
     CoverRepository.ReadResult.Found(CoverRepository.Stored(composition.cover, composition.placements, interiorSpreads, specifications)).pure[IO]
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildReads(compositions: List[Composition]) =
     val responses = Ref.unsafe[IO, List[Composition]](compositions)

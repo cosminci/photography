@@ -37,16 +37,17 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
   private val error = new RuntimeException("boundary failed")
 
   test("should resolve only known unused locations and preserve every current chapter reference"):
+    val sharedOriginalThumbnail = (
+      publication,
+      Vector(photo, photo.copy(id = PhotoId(new UUID(0L, 6L)), thumbnail = thumbnail.copy(location = old))),
+      Vector.empty[ThumbnailLocation]
+    )
     Vector(
       (publication, Vector(photo), Vector(old)),
       (publication, Vector(photo.copy(thumbnail = thumbnail.copy(location = old))), Vector(fresh)),
       (publication, Vector.empty[Photo], Vector(fresh, old)),
       (publication.copy(maybePrevious = None), Vector.empty[Photo], Vector(fresh)),
-      (
-        publication,
-        Vector(photo, photo.copy(id = PhotoId(new UUID(0L, 6L)), thumbnail = thumbnail.copy(location = old))),
-        Vector.empty[ThumbnailLocation]
-      ),
+      sharedOriginalThumbnail,
       (retirement, Vector.empty[Photo], Vector(old)),
       (retirement, Vector(photo.copy(thumbnail = thumbnail.copy(location = old))), Vector.empty[ThumbnailLocation])
     ).traverse_ { case (intent, photos, removed) =>
@@ -131,19 +132,20 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
     }
 
   test("should retain partially cleaned evidence while resolving other writes and safely retry known locations"):
-    val otherId       = PhotoWriteIntentId(new UUID(0L, 7L))
-    val otherLocation = ThumbnailLocation(new UUID(0L, 8L))
-    val otherWrite    = PhotoWriteIntent.Retirement(otherId, chapter, photoId, otherLocation)
-    val refs          = Refs()
-    val pending       = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication, otherWrite)).pure[IO]
-    val remaining     = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
-    val responses     = Ref.unsafe[IO, List[ThumbnailStorage.RemoveResult]](List(
+    val otherId         = PhotoWriteIntentId(new UUID(0L, 7L))
+    val otherLocation   = ThumbnailLocation(new UUID(0L, 8L))
+    val otherWrite      = PhotoWriteIntent.Retirement(otherId, chapter, photoId, otherLocation)
+    val refs            = Refs()
+    val pending         = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication, otherWrite)).pure[IO]
+    val remaining       = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
+    val removalOutcomes = List(
       ThumbnailStorage.RemoveResult.Failed(error),
       ThumbnailStorage.RemoveResult.Removed,
       ThumbnailStorage.RemoveResult.Removed
-    ))
-    val cleaning = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected cleanup")))
-    val empty    = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]).pure[IO]
+    )
+    val responses = Ref.unsafe[IO, List[ThumbnailStorage.RemoveResult]](removalOutcomes)
+    val cleaning  = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected cleanup")))
+    val empty     = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]).pure[IO]
 
     for
       failed    <- buildRecovery(refs, pending = pending, listed = empty, cleaning = cleaning).recover
@@ -187,7 +189,6 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
     val chapterReads: Ref[IO, Vector[ChapterId]]       = Ref.unsafe(Vector.empty)
     val removed: Ref[IO, Vector[ThumbnailLocation]]    = Ref.unsafe(Vector.empty)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildRecovery(
       refs: Refs,
       listed: IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(photos = Vector(photo)).pure[IO],
@@ -220,4 +221,3 @@ final class PhotoWriteRecoveryComponentTest extends CatsEffectSuite:
       override def removeThumbnail(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         refs.removed.update(_ :+ location) >> cleaning
     PhotoWriteRecovery.make(photos, storage)
-  // scalafix:on DisableSyntax.defaultArgs

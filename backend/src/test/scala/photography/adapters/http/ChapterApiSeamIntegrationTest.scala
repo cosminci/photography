@@ -603,7 +603,6 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   private def chapterMetadata =
     AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, chapter.description)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildApi(
       refs: Refs,
       createResult: CreateResult = CreateResult.Created(chapter.id, Scheduling.Queued),
@@ -645,14 +644,11 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       override def run[A](editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])(write: IO[A]) =
         refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
     Api(definitions, Routes.make(access)(definitions).orNotFound)
-  // scalafix:on DisableSyntax.defaultArgs
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def send(server: Api, method: Method, path: String, body: String = "") =
     sendRaw(server, method, path = path, body = body).map { case (status, content, _, _) =>
       ApiResponse(status, parseJson(content))
     }
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def sendRaw(server: Api, method: Method, path: String, body: String) =
     val request = Request[IO](method, Uri.unsafeFromString(s = path)).withEntity(b = body).putHeaders(

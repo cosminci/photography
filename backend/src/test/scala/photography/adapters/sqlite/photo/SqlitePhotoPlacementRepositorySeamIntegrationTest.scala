@@ -81,25 +81,28 @@ final class SqlitePhotoPlacementRepositorySeamIntegrationTest extends CatsEffect
               ('other-placement', ${foreign.value}, 'cover', NULL, 'back', 0, 0, 0, 1, NULL)""".update.run
         val unavailableInspection =
           sql"ALTER TABLE placement RENAME TO inaccessible".update.run >> repository.inspect(album, maybeChapter = none[ChapterId], spread)
+        val corruptPlacement = sql"PRAGMA ignore_check_constraints = ON".update.run >>
+          sql"UPDATE placement SET kind = 'unknown' WHERE photo_id = ${spread.value}".update.run
+        val repairPlacement = sql"UPDATE placement SET kind = 'spread' WHERE photo_id = ${spread.value}".update.run >>
+          sql"PRAGMA ignore_check_constraints = OFF".update.run
+        val inspectPlacements = inspections.traverse { case (owner, maybeChapter, photo, _) =>
+          repository.inspect(owner, maybeChapter = maybeChapter, photo).transact(xa)
+        }
 
         for
-          _         <- seed.transact(xa)
-          placed    <- repository.findPlacedPhotos(chapter).transact(xa)
-          scoped    <- repository.findPlacedPhotos(other).transact(xa)
-          empty     <- repository.findPlacedPhotos(unplaced).transact(xa)
-          inspected <- inspections.traverse { case (owner, scope, photo, _) => repository.inspect(owner, maybeChapter = scope, photo).transact(xa) }
-          located   <- targets.traverse { case (chapter, photo, _) => targetRead.findTarget(chapter, photo) }
-          _         <-
-          (sql"PRAGMA ignore_check_constraints = ON".update.run >>
-            sql"UPDATE placement SET kind = 'unknown' WHERE photo_id = ${spread.value}".update.run).transact(xa)
-          malformed <- targetRead.findTarget(chapter, spread)
-          _         <-
-          (sql"UPDATE placement SET kind = 'spread' WHERE photo_id = ${spread.value}".update.run >>
-            sql"PRAGMA ignore_check_constraints = OFF".update.run).transact(xa)
-          inspectionFailure <- unavailableInspection.transact(xa).attempt
-          failed            <- (sql"DROP TABLE placement".update.run >> repository.findPlacedPhotos(chapter)).transact(xa).attempt
-          _                 <- sql"ALTER TABLE placement RENAME TO inaccessible".update.run.transact(xa)
-          unavailable       <- targetRead.findTarget(chapter, spread)
+          _                           <- seed.transact(xa)
+          placed                      <- repository.findPlacedPhotos(chapter).transact(xa)
+          scoped                      <- repository.findPlacedPhotos(other).transact(xa)
+          empty                       <- repository.findPlacedPhotos(unplaced).transact(xa)
+          inspected                   <- inspectPlacements
+          located                     <- targets.traverse { case (chapter, photo, _) => targetRead.findTarget(chapter, photo) }
+          _                           <- corruptPlacement.transact(xa)
+          malformed                   <- targetRead.findTarget(chapter, spread)
+          _                           <- repairPlacement.transact(xa)
+          unavailableInspectionResult <- unavailableInspection.transact(xa).attempt
+          findPlacedPhotosResult      <- (sql"DROP TABLE placement".update.run >> repository.findPlacedPhotos(chapter)).transact(xa).attempt
+          _                           <- sql"ALTER TABLE placement RENAME TO inaccessible".update.run.transact(xa)
+          unavailable                 <- targetRead.findTarget(chapter, spread)
         yield
           val expectedInspections = inspections.map { case (_, _, _, expected) => expected }
           val expectedTargets     = targets.map { case (_, _, expected) => expected }
@@ -110,5 +113,5 @@ final class SqlitePhotoPlacementRepositorySeamIntegrationTest extends CatsEffect
           assertEquals(located, expectedTargets)
           assertEquals(malformed, TargetResult.Failed)
           assertEquals(unavailable, TargetResult.Failed)
-          assert(inspectionFailure.isLeft)
-          assert(failed.isLeft)
+          assert(unavailableInspectionResult.isLeft)
+          assert(findPlacedPhotosResult.isLeft)

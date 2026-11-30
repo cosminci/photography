@@ -92,12 +92,12 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val expectedCover = Cover(expectedAlbumId, SpineOwner.Front, front, back)
 
       for
-        manager <- buildManager(refs, listResult = listed, currentTime = suppliedTime)
-        result  <- manager.create(year)
-        created <- refs.maybeCreated.get
+        manager           <- buildManager(refs, listResult = listed, currentTime = suppliedTime)
+        result            <- manager.create(year)
+        maybeCreatedAlbum <- refs.maybeCreated.get
       yield
         assertEquals(result, CreateAlbumResult.Created(expectedAlbum))
-        assertEquals(created, (expectedAlbum, expectedCover).some)
+        assertEquals(maybeCreatedAlbum, (expectedAlbum, expectedCover).some)
     }
 
   test("should report failure when the atomic creation write fails"):
@@ -110,12 +110,12 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val failedTemplates = ListAlbumStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
 
     for
-      manager <- buildManager(refs, listResult = failedTemplates)
-      result  <- manager.create(year = selectedYear)
-      created <- refs.maybeCreated.get
+      manager           <- buildManager(refs, listResult = failedTemplates)
+      result            <- manager.create(year = selectedYear)
+      maybeCreatedAlbum <- refs.maybeCreated.get
     yield
       assertEquals(result, CreateAlbumResult.Failed)
-      assertEquals(created, None)
+      assertEquals(maybeCreatedAlbum, None)
 
   test("should report an occupied year as a creation conflict rather than a service failure"):
     val manager = buildManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.YearAlreadyUsed))
@@ -133,11 +133,11 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     )
 
     for
-      results <- cases.traverse(c => buildManager(refs, renameResult = c.response).flatMap(_.rename(album.id, title = album.title)))
-      changed <- refs.maybeRenamedTitle.get
+      results           <- cases.traverse(c => buildManager(refs, renameResult = c.response).flatMap(_.rename(album.id, title = album.title)))
+      maybeRenamedTitle <- refs.maybeRenamedTitle.get
     yield
       assertEquals(results, cases.map(_.expected))
-      assertEquals(changed, album.title.some)
+      assertEquals(maybeRenamedTitle, album.title.some)
 
   test("should save synopsis and authors once and preserve every repository outcome"):
     val album         = buildMetadata(index = 1)
@@ -161,13 +161,13 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, synopsisResult = response)
-        result  <- manager.saveSynopsis(album.id, text = text)
-        calls   <- refs.synopsisCalls.get
-        reads   <- refs.maybeLastReadId.get
+        manager         <- buildManager(refs, synopsisResult = response)
+        result          <- manager.saveSynopsis(album.id, text = text)
+        calls           <- refs.synopsisCalls.get
+        maybeLastReadId <- refs.maybeLastReadId.get
       yield
         assertEquals(calls, Vector(album.id -> text))
-        assertEquals(reads, None)
+        assertEquals(maybeLastReadId, None)
         assertEquals(result, expected)
     }
     val saveAuthorsCases = authorsCases.traverse { case (response, expected) =>
@@ -197,7 +197,6 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val maybeLastReadId: Ref[IO, Option[AlbumId]]              = Ref.unsafe(None)
     val maybeRenamedTitle: Ref[IO, Option[AlbumTitle]]         = Ref.unsafe(None)
 
-  // scalafix:off DisableSyntax.defaultArgs
   private def buildManager(
       refs: Refs,
       listing: IO[AlbumRepository.ListResult] =
@@ -262,8 +261,6 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
 
       override def rename(id: AlbumId, title: AlbumTitle): IO[AlbumRepository.RenameResult] =
         refs.maybeRenamedTitle.set(title.some).as(renameResult)
-
-  // scalafix:on DisableSyntax.defaultArgs
 
   private def buildListing(results: List[AlbumRepository.ListResult]) =
     val responses = Ref.unsafe[IO, List[AlbumRepository.ListResult]](results)
