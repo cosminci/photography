@@ -11,8 +11,8 @@ import org.typelevel.ci.CIString
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.*
 import photography.domain.layout.SpreadId
-import photography.usecases.editing.EditingAccess
-import photography.usecases.editing.EditingAccess.{Protection, Result}
+import photography.usecases.editing.EditingGuard
+import photography.usecases.editing.EditingGuard.{Protection, Result}
 import photography.usecases.editing.EditorSessionManager.Failure
 
 import java.util.UUID
@@ -52,9 +52,9 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
 
     val refs        = Refs()
     val protection  = Protection.OwnSpread(EditingTarget.Spread(SpreadId(new UUID(0L, 5L))))
-    val access      = buildAccess(refs, Result.Completed(()))
-    val server      = Routes.make(access)(buildRoutes(protection, refs.bodyDecodes.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
-    val invalidBody = Routes.make(access)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
+    val guard       = buildGuard(refs, Result.Completed(()))
+    val server      = Routes.make(guard)(buildRoutes(protection, refs.bodyDecodes.update(_ + 1).as(().asRight[Response[IO]]))).orNotFound
+    val invalidBody = Routes.make(guard)(buildRoutes(protection, Response[IO](Status.UnprocessableContent).asLeft[Unit].pure[IO])).orNotFound
 
     for
       _         <- verifyInvalidHeaders(server)
@@ -85,7 +85,7 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case (protection, maybeGrant, maybeSuppliedGrant, status) =>
     test(s"should forward $protection with grant header $maybeSuppliedGrant without implementing its authorization policy"):
       val refs         = Refs()
-      val server       = Routes.make(buildAccess(refs, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
+      val server       = Routes.make(buildGuard(refs, Result.Completed(())))(buildRoutes(protection, ().asRight[Response[IO]].pure[IO])).orNotFound
       val withoutGrant = request.withHeaders(Headers(headers.filterNot(_.name === CIString("X-Editor-Grant"))))
 
       for
@@ -133,7 +133,7 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
         override def routes: PartialFunction[Request[IO], Routes.Route[IO, ?]] =
           case value if value.uri.path.renderString === "/api/write" =>
             Routes.Route.write(Protection.ActiveTab)(fail("Rejected admission constructed its handler"))
-      val server = Routes.make(buildAccess(Refs(), result))(definitions).orNotFound
+      val server = Routes.make(buildGuard(Refs(), result))(definitions).orNotFound
 
       for
         response <- server.run(request)
@@ -155,7 +155,7 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
             (_: Unit) => new AssertionError("Invalid body reached handler").raiseError[IO, Response[IO]]
           )
     val refs   = Refs()
-    val server = Routes.make(buildAccess(refs, Result.Failed[Unit]()))(definitions).orNotFound
+    val server = Routes.make(buildGuard(refs, Result.Failed[Unit]()))(definitions).orNotFound
 
     for
       read     <- server.run(Request[IO](uri = Uri.unsafeFromString("/api/read")))
@@ -177,8 +177,8 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
       case value if value.uri.path.renderString === "/api/write" =>
         Routes.Route(Routes.Access.Editor(protection), decode, (_: Unit) => Response[IO](Status.Ok).pure[IO])
 
-  private def buildAccess(refs: Refs, result: Result[Unit]) = new EditingAccess[IO]:
-    override def run[A](editor: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: IO[A]): IO[Result[A]] =
+  private def buildGuard(refs: Refs, result: Result[Unit]) = new EditingGuard[IO]:
+    override def runAuthorized[A](editor: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: IO[A]): IO[Result[A]] =
       refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> {
         result match
           case Result.Completed(_)          => write.map(Result.Completed(_))

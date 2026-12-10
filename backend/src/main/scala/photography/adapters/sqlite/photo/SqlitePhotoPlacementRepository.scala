@@ -10,15 +10,15 @@ import photography.domain.editing.EditingTarget
 import photography.domain.layout.SpreadId
 import org.typelevel.log4cats.Logger
 import photography.ports.photo.PhotoPlacementRepository
-import photography.ports.photo.PhotoPlacementRepository.{FindResult, InspectResult, TargetRead, TargetResult}
+import photography.ports.photo.PhotoPlacementRepository.{FindResult, InspectResult, TargetReader, TargetResult}
 import java.util.UUID
 
 object SqlitePhotoPlacementRepository:
   def make: PhotoPlacementRepository[ConnectionIO] = new LiveSqlitePhotoPlacementRepository
 
-  def makeTargetRead[F[_]: Async: Logger](transactor: Transactor[F]): TargetRead[F] = new LiveTargetRead(transactor)
+  def makeTargetReader[F[_]: Async: Logger](transactor: Transactor[F]): TargetReader[F] = new LiveTargetReader(transactor)
 
-  final private class LiveTargetRead[F[_]: Async: Logger](transactor: Transactor[F]) extends TargetRead[F]:
+  final private class LiveTargetReader[F[_]: Async: Logger](transactor: Transactor[F]) extends TargetReader[F]:
     override def findTarget(chapter: ChapterId, photo: PhotoId): F[TargetResult] =
       val select = sql"""SELECT placed.kind, spread.spread_id, cover.album_id
         FROM photo p LEFT JOIN placement placed ON placed.photo_id = p.id

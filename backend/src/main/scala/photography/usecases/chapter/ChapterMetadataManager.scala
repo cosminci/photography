@@ -1,6 +1,6 @@
 package photography.usecases.chapter
 
-import photography.usecases.photo.ChapterPhotoImport
+import photography.usecases.photo.ChapterPhotoImporter
 
 import cats.data.{EitherT, NonEmptyList}
 import cats.MonadThrow
@@ -16,7 +16,7 @@ import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.PhotoRepository
 import photography.syntax.EitherSyntax.*
 import photography.usecases.chapter.ChapterMetadataManager.*
-import photography.usecases.photo.ChapterPhotoImport.{Request, Scheduling}
+import photography.usecases.photo.ChapterPhotoImporter.{Request, Scheduling}
 
 trait ChapterMetadataManager[F[_]]:
   def saveDescription(album: AlbumId, chapter: ChapterId, text: String): F[SaveDescriptionResult]
@@ -35,18 +35,18 @@ object ChapterMetadataManager:
   def make[F[_]: MonadCancelThrow: IdGenerator: Mutex: Logger, Db[_]: MonadThrow](
       albums: AlbumRepository[F],
       chapters: ChapterRepository.Metadata[Db],
-      planning: ChapterPlanning[F],
-      photos: ChapterPhotoImport[F],
-      photoRepository: PhotoRepository[Db]
+      planner: ChapterPlanner[F],
+      importer: ChapterPhotoImporter[F],
+      photos: PhotoRepository[Db]
   )(using Transaction[Db, F]): ChapterMetadataManager[F] =
-    new LiveChapterMetadataManager(albums, chapters, planning, photos, photoRepository)
+    new LiveChapterMetadataManager(albums, chapters, planner, importer, photos)
 
   final private class LiveChapterMetadataManager[F[_]: MonadCancelThrow: IdGenerator: Mutex: Logger, Db[_]: MonadThrow](
       albums: AlbumRepository[F],
       chapters: ChapterRepository.Metadata[Db],
-      planning: ChapterPlanning[F],
-      photos: ChapterPhotoImport[F],
-      photoRepository: PhotoRepository[Db]
+      planner: ChapterPlanner[F],
+      importer: ChapterPhotoImporter[F],
+      photos: PhotoRepository[Db]
   )(using Transaction[Db, F]) extends ChapterMetadataManager[F]:
     override def saveDescription(album: AlbumId, chapter: ChapterId, text: String): F[SaveDescriptionResult] =
       MonadCancelThrow[F].uncancelable: _ =>
@@ -70,7 +70,7 @@ object ChapterMetadataManager:
         val program =
           for
             saved <- readAlbum(album).eitherT
-            plan  <- planning.planCreation(saved, name, countries, period, sourceFolder).lift[Failure]
+            plan  <- planner.planCreation(saved, name, countries, period, sourceFolder).lift[Failure]
             id    <- persistCreation(album, plan).eitherT
           yield id
         program.value.flatMap: creationResult =>
@@ -89,12 +89,12 @@ object ChapterMetadataManager:
         period: Period,
         sourceFolder: PhotoSource
     ): F[UpdateResult] =
-      def applyPlan(plan: ChapterPlanning.UpdatePlan) =
+      def applyPlan(plan: ChapterPlanner.UpdatePlan) =
         val command = ChapterRepository.Update(album, chapter, name, countries, plan.period, sourceFolder, plan.order)
         applyUpdate(plan.previousSource, command)
       val update = summon[Mutex[F]].lock.surround:
         val updatePlan = readAlbum(album).eitherT.leftWiden[UpdateFailure].subflatMap: current =>
-          translateUpdatePlan(planning.planUpdate(current, chapter, name, period, sourceFolder))
+          translateUpdatePlan(planner.planUpdate(current, chapter, name, period, sourceFolder))
         val program: EitherT[F, UpdateFailure, Option[ImportLaunch]] =
           for
             plan        <- updatePlan
@@ -123,9 +123,9 @@ object ChapterMetadataManager:
       .handleErrorWith(error => Logger[F].error(error)("Chapter photo Refresh failed").as(RefreshResult.Failed))
 
     private def launchImport(album: AlbumId, preparation: ImportPreparation, retirements: Vector[PhotoWriteIntent.Retirement]) =
-      val launch = photos.retire(album, retirements = retirements).flatMap: _ =>
+      val launch = importer.retirePhotos(album, retirements = retirements).flatMap: _ =>
         preparation match
-          case ImportPreparation.Prepared(request) => photos.launch(request)
+          case ImportPreparation.Prepared(request) => importer.launch(request)
           case ImportPreparation.Failed(error)     => Logger[F].error(error)("Saved chapter photo import could not be prepared").as(Scheduling.Failed)
       launch.handleErrorWith(error => Logger[F].error(error)("Saved chapter photo import could not be launched").as(Scheduling.Failed))
 
@@ -135,11 +135,11 @@ object ChapterMetadataManager:
         case AlbumRepository.PlanningResult.NotFound     => Failure.AlbumNotFound.asLeft[PlanningSnapshot]
         case _: AlbumRepository.PlanningResult.Failed    => Failure.Unavailable.asLeft[PlanningSnapshot]
 
-    private def translateUpdatePlan(result: ChapterPlanning.UpdateResult) =
+    private def translateUpdatePlan(result: ChapterPlanner.UpdateResult) =
       result match
-        case ChapterPlanning.UpdateResult.Planned(plan)    => plan.asRight[UpdateFailure]
-        case ChapterPlanning.UpdateResult.Rejected(reason) => Failure.Conflict(reason).asLeft[ChapterPlanning.UpdatePlan]
-        case ChapterPlanning.UpdateResult.ChapterNotFound  => MissingChapter.asLeft[ChapterPlanning.UpdatePlan]
+        case ChapterPlanner.UpdateResult.Planned(plan)    => plan.asRight[UpdateFailure]
+        case ChapterPlanner.UpdateResult.Rejected(reason) => Failure.Conflict(reason).asLeft[ChapterPlanner.UpdatePlan]
+        case ChapterPlanner.UpdateResult.ChapterNotFound  => MissingChapter.asLeft[ChapterPlanner.UpdatePlan]
 
     private def applyUpdate(previousSource: PhotoSource, command: ChapterRepository.Update) =
       val sourceChanged = (previousSource: String) =!= command.sourceFolder
@@ -149,11 +149,11 @@ object ChapterMetadataManager:
         maybePreparation <- prepareImport(command.album, command.chapter, command.sourceFolder, sourceChanged = sourceChanged).lift[UpdateFailure]
       yield maybePreparation.map(preparation => ImportLaunch(preparation, retirements = retirements))
 
-    private def persistCreation(album: AlbumId, plan: ChapterPlanning.CreationResult) =
+    private def persistCreation(album: AlbumId, plan: ChapterPlanner.CreationResult) =
       val save = plan match
-        case ChapterPlanning.CreationResult.Rejected(reason)        => Failure.Conflict(reason).asLeft[ChapterId].pure[F]
-        case ChapterPlanning.CreationResult.Failed                  => Failure.Unavailable.asLeft[ChapterId].pure[F]
-        case ChapterPlanning.CreationResult.Planned(chapter, order) =>
+        case ChapterPlanner.CreationResult.Rejected(reason)        => Failure.Conflict(reason).asLeft[ChapterId].pure[F]
+        case ChapterPlanner.CreationResult.Failed                  => Failure.Unavailable.asLeft[ChapterId].pure[F]
+        case ChapterPlanner.CreationResult.Planned(chapter, order) =>
           Transaction[Db, F].run(chapters.create(album, chapter, order)).map:
             case ChapterRepository.CreateResult.Saved            => chapter.id.asRight[Failure]
             case ChapterRepository.CreateResult.AlbumNotFound    => Failure.AlbumNotFound.asLeft[ChapterId]
@@ -181,7 +181,7 @@ object ChapterMetadataManager:
     private def prepareRetirements(chapter: ChapterId, sourceChanged: Boolean) =
       if !sourceChanged then Vector.empty[PhotoWriteIntent.Retirement].pure[F]
       else
-        Transaction[Db, F].run(photoRepository.listChapter(chapter)).flatMap:
+        Transaction[Db, F].run(photos.listChapter(chapter)).flatMap:
           case PhotoRepository.ListResult.Listed(current) =>
             current.traverse(photo => allocateRetirement(photo.chapter, photo.id, photo.thumbnail.location))
           case PhotoRepository.ListResult.Failed =>
@@ -192,10 +192,10 @@ object ChapterMetadataManager:
         PhotoWriteIntent.Retirement(PhotoWriteIntentId(id), chapter, photo, location): PhotoWriteIntent.Retirement
 
     private def removePhoto(intent: PhotoWriteIntent.Retirement) =
-      val record = photoRepository.recordWrite(intent).flatMap:
+      val record = photos.recordWrite(intent).flatMap:
         case PhotoRepository.RecordWriteResult.Recorded => ().pure[Db]
         case PhotoRepository.RecordWriteResult.Failed   => new IllegalStateException("Chapter retirement evidence rejected").raiseError[Db, Unit]
-      record >> photoRepository.remove(intent.photo).flatMap:
+      record >> photos.remove(intent.photo).flatMap:
         case PhotoRepository.WriteResult.Applied => ().pure[Db]
         case PhotoRepository.WriteResult.Failed  => new IllegalStateException("Chapter photo removal rejected").raiseError[Db, Unit]
 
@@ -203,19 +203,19 @@ object ChapterMetadataManager:
       if !sourceChanged then none[ImportPreparation].pure[F]
       else
         preparePhotos(album, chapter, source).flatTap:
-          case _: ImportPreparation.Failed   => photos.suspend(chapter)
+          case _: ImportPreparation.Failed   => importer.suspend(chapter)
           case _: ImportPreparation.Prepared => ().pure[F]
         .map(_.some)
 
     private def preparePhotos(album: AlbumId, chapter: ChapterId, source: PhotoSource) =
-      photos.prepare(album, chapter, source).attempt.map:
+      importer.prepare(album, chapter, source).attempt.map:
         case Right(request) => ImportPreparation.Prepared(request)
         case Left(error)    => ImportPreparation.Failed(error)
 
     private def resolveUpdate(previousSource: PhotoSource, command: ChapterRepository.Update, error: Throwable) =
       val uncertain =
         if (previousSource: String) === command.sourceFolder then ChapterRepository.UpdateResult.Failed.pure[F]
-        else photos.suspend(command.chapter).as(ChapterRepository.UpdateResult.Failed)
+        else importer.suspend(command.chapter).as(ChapterRepository.UpdateResult.Failed)
       Logger[F].error(error)("Chapter update commit acknowledgement failed") >> albums.readPlanning(command.album).flatMap:
         case AlbumRepository.PlanningResult.Found(current) =>
           current.chapters.find(_.id.value === command.chapter.value) match

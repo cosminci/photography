@@ -28,7 +28,7 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
   test("should acquire ordered membership without reading Cover or spread geometry"):
     buildTransactor.use: xa =>
-      val repository     = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
+      val repository     = SqliteAlbumCompositionRepository.makeMembershipReader[IO](xa)
       val orderedMembers = NonEmptyList.of(
         Member(opening, maybeChapter = None),
         Member(chapterOpening, maybeChapter = chapter.some),
@@ -52,7 +52,7 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
   test("should reject incomplete chapter membership and leave the stored rows unchanged"):
     buildTransactor.use: xa =>
-      val repository     = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
+      val repository     = SqliteAlbumCompositionRepository.makeMembershipReader[IO](xa)
       val expectedResult = CompositionResult.Failed(Failure.Unavailable)
 
       for
@@ -93,7 +93,7 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
   test("should reject incomplete composition while resolving an opening independently of unrelated membership"):
     buildTransactor.use: xa =>
-      val repository     = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
+      val repository     = SqliteAlbumCompositionRepository.makeMembershipReader[IO](xa)
       val expectedResult = CompositionResult.Failed(Failure.Unavailable)
 
       for
@@ -112,7 +112,7 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
 
   test("should distinguish absent ownership from unavailable persistence"):
     buildTransactor.use: xa =>
-      val repository      = SqliteAlbumCompositionRepository.makeMembershipRead[IO](xa)
+      val repository      = SqliteAlbumCompositionRepository.makeMembershipReader[IO](xa)
       val expectedFailure = CompositionResult.Failed(Failure.Unavailable)
 
       for

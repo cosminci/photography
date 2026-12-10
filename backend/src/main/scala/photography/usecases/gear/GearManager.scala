@@ -20,19 +20,19 @@ trait GearManager[F[_]]:
   def readCatalog: F[CatalogResult]
 
 object GearManager:
-  def make[F[_]: MonadCancelThrow: Mutex: IdGenerator: Logger, Db[_]](repository: GearRepository[F], chapters: ChapterRepository[Db])(using
+  def make[F[_]: MonadCancelThrow: Mutex: IdGenerator: Logger, Db[_]](gear: GearRepository[F], chapters: ChapterRepository[Db])(using
       Transaction[Db, F]
   ): GearManager[F] =
-    new LiveGearManager(repository, chapters)
+    new LiveGearManager(gear, chapters)
 
   final private class LiveGearManager[F[_]: MonadCancelThrow: Mutex: IdGenerator: Logger, Db[_]](
-      repository: GearRepository[F],
+      gear: GearRepository[F],
       chapters: ChapterRepository[Db]
   )(using Transaction[Db, F]) extends GearManager[F]:
     override def createCamera(code: CameraExifCode, name: CameraName, kind: CameraKind): F[CameraCreateResult] =
       IdGenerator[F].generateId.flatMap: id =>
         val camera = Camera(CameraId(id), code, name, kind)
-        repository.createCamera(camera).map:
+        gear.createCamera(camera).map:
           case GearRepository.CameraCreateResult.Created   => CameraCreateResult.Created(camera)
           case GearRepository.CameraCreateResult.Conflict  => CameraCreateResult.Conflict
           case GearRepository.CameraCreateResult.Failed    => CameraCreateResult.Failed
@@ -41,7 +41,7 @@ object GearManager:
     override def updateCamera(camera: Camera): F[CameraUpdateResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          repository.readCatalog.flatMap:
+          gear.readCatalog.flatMap:
             case GearRepository.CatalogReadResult.Failed         => CameraUpdateResult.Failed.pure[F]
             case GearRepository.CatalogReadResult.Found(catalog) =>
               if !catalog.cameras.exists(_.id.value === camera.id.value) then CameraUpdateResult.NotFound.pure[F]
@@ -55,7 +55,7 @@ object GearManager:
     override def deleteCamera(id: CameraId): F[CameraDeleteResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          repository.deleteCamera(id).map:
+          gear.deleteCamera(id).map:
             case GearRepository.CameraDeleteResult.Deleted   => CameraDeleteResult.Deleted
             case GearRepository.CameraDeleteResult.NotFound  => CameraDeleteResult.NotFound
             case GearRepository.CameraDeleteResult.Used      => CameraDeleteResult.Used
@@ -65,7 +65,7 @@ object GearManager:
     override def createLens(code: LensExifCode, name: LensName, mount: LensMount, coverage: SensorFormat): F[LensCreateResult] =
       IdGenerator[F].generateId.flatMap: id =>
         val lens = Lens(LensId(id), code, name, mount = mount, coverage = coverage)
-        repository.createLens(lens).map:
+        gear.createLens(lens).map:
           case GearRepository.LensCreateResult.Created   => LensCreateResult.Created(lens)
           case GearRepository.LensCreateResult.Conflict  => LensCreateResult.Conflict
           case GearRepository.LensCreateResult.Failed    => LensCreateResult.Failed
@@ -74,7 +74,7 @@ object GearManager:
     override def updateLens(lens: Lens): F[LensUpdateResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          repository.readCatalog.flatMap:
+          gear.readCatalog.flatMap:
             case GearRepository.CatalogReadResult.Failed         => LensUpdateResult.Failed.pure[F]
             case GearRepository.CatalogReadResult.Found(catalog) =>
               if !catalog.lenses.exists(_.id.value === lens.id.value) then LensUpdateResult.NotFound.pure[F]
@@ -88,7 +88,7 @@ object GearManager:
     override def deleteLens(id: LensId): F[LensDeleteResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          repository.deleteLens(id).map:
+          gear.deleteLens(id).map:
             case GearRepository.LensDeleteResult.Deleted   => LensDeleteResult.Deleted
             case GearRepository.LensDeleteResult.NotFound  => LensDeleteResult.NotFound
             case GearRepository.LensDeleteResult.Used      => LensDeleteResult.Used
@@ -96,7 +96,7 @@ object GearManager:
             case GearRepository.LensDeleteResult.Uncertain => LensDeleteResult.Uncertain
 
     override def readCatalog: F[CatalogResult] =
-      repository.readCatalog.map:
+      gear.readCatalog.map:
         case GearRepository.CatalogReadResult.Found(current) => CatalogResult.Found(current)
         case GearRepository.CatalogReadResult.Failed         => CatalogResult.Failed
 
@@ -114,7 +114,7 @@ object GearManager:
       preservesSelections(updated, selections = selected)
 
     private def saveCamera(camera: Camera) =
-      repository.updateCamera(camera).map:
+      gear.updateCamera(camera).map:
         case GearRepository.CameraUpdateResult.Updated   => CameraUpdateResult.Updated
         case GearRepository.CameraUpdateResult.NotFound  => CameraUpdateResult.NotFound
         case GearRepository.CameraUpdateResult.Conflict  => CameraUpdateResult.Conflict
@@ -122,7 +122,7 @@ object GearManager:
         case GearRepository.CameraUpdateResult.Uncertain => CameraUpdateResult.Uncertain
 
     private def saveLens(lens: Lens) =
-      repository.updateLens(lens).map:
+      gear.updateLens(lens).map:
         case GearRepository.LensUpdateResult.Updated   => LensUpdateResult.Updated
         case GearRepository.LensUpdateResult.NotFound  => LensUpdateResult.NotFound
         case GearRepository.LensUpdateResult.Conflict  => LensUpdateResult.Conflict

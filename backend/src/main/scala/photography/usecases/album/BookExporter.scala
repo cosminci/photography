@@ -18,27 +18,27 @@ import photography.ports.chapter.ChapterRepository
 import photography.syntax.EitherSyntax.*
 import scala.jdk.CollectionConverters.*
 
-trait BookExport[F[_]]:
-  def exportBook(album: AlbumId): F[BookExport.Result]
+trait BookExporter[F[_]]:
+  def exportBook(album: AlbumId): F[BookExporter.Result]
 
-object BookExport:
+object BookExporter:
   def make[F[_]: Async: Logger, Db[_]](
-      albums: AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F],
-      composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipRead[Db],
+      albums: AlbumRepository.MetadataReader[F] & AlbumRepository.ChapterReader[F],
+      composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipReader[Db],
       chapters: ChapterRepository[Db],
       covers: CoverManager[F],
       photos: PhotoRepository[Db],
       gear: GearRepository[F]
-  )(using Transaction[Db, F]): F[BookExport[F]] = Async[F].blocking(new LiveBookExport(albums, composition, chapters, covers, photos, gear))
+  )(using Transaction[Db, F]): F[BookExporter[F]] = Async[F].blocking(new LiveBookExporter(albums, composition, chapters, covers, photos, gear))
 
-  final private class LiveBookExport[F[_]: Async: Logger, Db[_]](
-      albums: AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F],
-      composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipRead[Db],
+  final private class LiveBookExporter[F[_]: Async: Logger, Db[_]](
+      albums: AlbumRepository.MetadataReader[F] & AlbumRepository.ChapterReader[F],
+      composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipReader[Db],
       chapters: ChapterRepository[Db],
       covers: CoverManager[F],
       photos: PhotoRepository[Db],
       gear: GearRepository[F]
-  )(using Transaction[Db, F]) extends BookExport[F]:
+  )(using Transaction[Db, F]) extends BookExporter[F]:
     private val schema =
       val registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
       val loaded   = registry.getSchema(SchemaLocation.of("classpath:indesign-book.schema.json"))

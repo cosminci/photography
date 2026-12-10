@@ -8,7 +8,7 @@ trait PhotoPlacementRepository[Db[_]]:
   def inspect(album: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): Db[PhotoPlacementRepository.InspectResult]
 
 object PhotoPlacementRepository:
-  trait TargetRead[F[_]]:
+  trait TargetReader[F[_]]:
     def findTarget(chapter: ChapterId, photo: PhotoId): F[TargetResult]
 
   enum TargetResult:

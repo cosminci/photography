@@ -122,7 +122,7 @@ class ArchitectureTest extends FunSuite:
         val dependencies        = constructor.getRawParameterTypes.iterator.asScala.filterNot(value => capabilities.contains(value.getName)).toVector
         val sixOwnerProjections = Set(
           "photography.usecases.spread.SpreadManager$LiveSpreadManager",
-          "photography.usecases.album.BookExport$LiveBookExport"
+          "photography.usecases.album.BookExporter$LiveBookExporter"
         )
         val maximum = if sixOwnerProjections.contains(implementation.getName) then 6 else 5
         assert(dependencies.sizeIs <= maximum, s"${implementation.getName} injects ${dependencies.size} collaborators: $dependencies")
@@ -142,7 +142,7 @@ class ArchitectureTest extends FunSuite:
     ).should().dependOnClassesThat().resideInAnyPackage("photography.usecases..", "photography.adapters.http..")
     val authorityFactories = Set(
       "photography.usecases.editing.EditorSessionManager$",
-      "photography.usecases.editing.EditingAccess$"
+      "photography.usecases.editing.EditingGuard$"
     )
     val httpCalls = seams.iterator.asScala.filter(_.getPackageName === "photography.adapters.http")
       .flatMap(_.getMethodCallsFromSelf.asScala).toVector

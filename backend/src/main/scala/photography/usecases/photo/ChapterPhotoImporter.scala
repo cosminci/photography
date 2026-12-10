@@ -7,39 +7,39 @@ import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
 import photography.capabilities.Transaction
 import photography.domain.album.*
-import photography.usecases.photo.ChapterPhotoImport.*
+import photography.usecases.photo.ChapterPhotoImporter.*
 
-trait ChapterPhotoImport[F[_]]:
+trait ChapterPhotoImporter[F[_]]:
   def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): F[Request]
   def launch(request: Request): F[Scheduling]
-  def retire(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit]
+  def retirePhotos(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit]
   def suspend(chapter: ChapterId): F[Unit]
-  def readStatus(chapter: ChapterId): F[ExecutionOutcome]
+  def readOutcome(chapter: ChapterId): F[ExecutionOutcome]
 
-object ChapterPhotoImport:
+object ChapterPhotoImporter:
   def make[F[_]: Async: Logger: Mutex, Db[_]](
       buildManager: Transaction[Db, F] => PhotoManager[F],
-      recovery: PhotoWriteRecovery[F],
-      events: AlbumPhotoEvents[F]
-  )(using Transaction[Db, F]): Resource[F, ChapterPhotoImport[F]] =
+      reconciler: PhotoWriteReconciler[F],
+      events: AlbumPhotoEventPublisher[F]
+  )(using Transaction[Db, F]): Resource[F, ChapterPhotoImporter[F]] =
     for
-      state      <- Resource.eval(Ref.of[F, Map[ChapterId, Feedback[F]]](Map.empty))
-      processing <- Resource.eval(Semaphore[F](1L))
-      supervisor <- Supervisor[F](await = false)
+      chapterFeedback <- Resource.eval(Ref.of[F, Map[ChapterId, Feedback[F]]](Map.empty))
+      processing      <- Resource.eval(Semaphore[F](1L))
+      supervisor      <- Supervisor[F](await = false)
     yield
       given Semaphore[F] = processing
-      new LiveChapterPhotoImport(buildManager, recovery, state, events, supervisor)
+      new LiveChapterPhotoImporter(buildManager, reconciler, chapterFeedback, events, supervisor)
 
-  final private class LiveChapterPhotoImport[F[_]: Async: Logger: Mutex: Semaphore, Db[_]](
+  final private class LiveChapterPhotoImporter[F[_]: Async: Logger: Mutex: Semaphore, Db[_]](
       buildManager: Transaction[Db, F] => PhotoManager[F],
-      recovery: PhotoWriteRecovery[F],
-      state: Ref[F, Map[ChapterId, Feedback[F]]],
-      events: AlbumPhotoEvents[F],
+      reconciler: PhotoWriteReconciler[F],
+      chapterFeedback: Ref[F, Map[ChapterId, Feedback[F]]],
+      events: AlbumPhotoEventPublisher[F],
       supervisor: Supervisor[F]
-  )(using transaction: Transaction[Db, F]) extends ChapterPhotoImport[F]:
+  )(using transaction: Transaction[Db, F]) extends ChapterPhotoImporter[F]:
     override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): F[Request] =
-      state.modify { current =>
-        val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]))
+      chapterFeedback.modify { current =>
+        val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue]))
         feedback.maybeEntry match
           case Some(entry) if (entry.request.source: String) === source && isActive(entry.status) => (current, (entry.request, false))
           case maybePrevious                                                                      =>
@@ -52,11 +52,11 @@ object ChapterPhotoImport:
 
     override def launch(request: Request): F[Scheduling] =
       val scheduleWorker = summon[Mutex[F]].lock.surround:
-        state.get.flatMap: current =>
+        chapterFeedback.get.flatMap: current =>
           current.get(request.chapter).flatMap(_.maybeEntry) match
             case Some(entry) if entry.request === request && entry.maybeWorker.isEmpty && isActive(entry.status) =>
               supervisor.supervise(runImport(request)).flatMap: worker =>
-                val registerWorker = state.update: current =>
+                val registerWorker = chapterFeedback.update: current =>
                   current.updatedWith(request.chapter): maybeEntry =>
                     maybeEntry.map: feedback =>
                       val maybeEntry = feedback.maybeEntry.map(_.copy(maybeWorker = worker.some, previous = Vector.empty[Fiber[F, Throwable, Unit]]))
@@ -70,22 +70,22 @@ object ChapterPhotoImport:
         }.handleErrorWith: error =>
           Logger[F].error(error)("Photo import launch failed") >> recordStatus(request, Status.LaunchFailed).as(Scheduling.Failed)
 
-    override def retire(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit] =
+    override def retirePhotos(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit] =
       Async[F].uncancelable: _ =>
         retirements.traverse_(intent => supervisor.supervise(retirePhoto(album, intent)).void) >>
           retirements.map(_.chapter).distinct.traverse_(chapter => invalidateInventory(album, chapter))
 
     override def suspend(chapter: ChapterId): F[Unit] =
-      state.modify { current =>
+      chapterFeedback.modify { current =>
         val maybeRequest = current.get(chapter).flatMap(_.maybeEntry).map(_.request)
         val suspended    =
           current.updatedWith(chapter)(_.map(feedback => feedback.copy(maybeEntry = feedback.maybeEntry.map(_.copy(status = Status.Uncertain)))))
         (suspended, maybeRequest)
       }.flatMap(_.traverse_(request => invalidateInventory(request.album, chapter)))
 
-    override def readStatus(chapter: ChapterId): F[ExecutionOutcome] =
-      state.get.map: current =>
-        val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]))
+    override def readOutcome(chapter: ChapterId): F[ExecutionOutcome] =
+      chapterFeedback.get.map: current =>
+        val feedback = current.getOrElse(chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue]))
         ExecutionOutcome(feedback.maybeEntry.fold[Status](Status.Idle)(_.status), feedback.retirementIssues)
 
     private def runImport(request: Request) =
@@ -107,7 +107,7 @@ object ChapterPhotoImport:
       final private class LiveImportTransaction(request: Request) extends Transaction[Db, F]:
         override def run[A](program: Db[A]): F[A] =
           val execute = summon[Mutex[F]].lock.surround:
-            state.get.flatMap: current =>
+            chapterFeedback.get.flatMap: current =>
               val isCurrent = current.get(request.chapter).flatMap(_.maybeEntry).exists(entry => entry.request === request && isActive(entry.status))
               if isCurrent then transaction.run(program)
               else new IllegalStateException("Photo import source was superseded").raiseError[F, A]
@@ -115,16 +115,16 @@ object ChapterPhotoImport:
         override def resolve[A](program: Db[A]): F[A] = transaction.resolve(program).flatTap(_ => invalidateInventory(request.album, request.chapter))
 
     private def retirePhoto(album: AlbumId, intent: PhotoWriteIntent.Retirement) =
-      recovery.resolve(intent).flatMap:
-        case PhotoWriteRecovery.RecoveryResult.Recovered        => ().pure[F]
-        case PhotoWriteRecovery.RecoveryResult.Failed(failures) =>
-          state.update { current =>
-            val feedback = current.getOrElse(intent.chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]))
+      reconciler.reconcile(intent).flatMap:
+        case PhotoWriteReconciler.ReconcileResult.Reconciled       => ().pure[F]
+        case PhotoWriteReconciler.ReconcileResult.Failed(failures) =>
+          chapterFeedback.update { current =>
+            val feedback = current.getOrElse(intent.chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue]))
             current.updated(intent.chapter, feedback.copy(retirementIssues = feedback.retirementIssues ++ failures))
           } >> invalidateInventory(album, intent.chapter)
 
     private def recordStatus(request: Request, status: Status) =
-      state.modify { current =>
+      chapterFeedback.modify { current =>
         val maybeFeedbackAndEntry =
           for
             feedback <- current.get(request.chapter)
@@ -138,7 +138,7 @@ object ChapterPhotoImport:
       }.flatMap(changed => invalidateInventory(request.album, request.chapter).whenA(changed).as(changed))
 
     private def invalidateInventory(album: AlbumId, chapter: ChapterId) =
-      events.invalidate(album, chapter).handleErrorWith(error => Logger[F].error(error)("Photo invalidation delivery failed"))
+      events.publishInventoryChange(album, chapter).handleErrorWith(error => Logger[F].error(error)("Photo invalidation delivery failed"))
 
     private def isActive(status: Status) = status match
       case Status.Queued | Status.Running => true
@@ -155,9 +155,9 @@ object ChapterPhotoImport:
     case Idle, Queued, Running, LaunchFailed, Uncertain
     case Finished(result: PhotoManager.RefreshResult)
 
-  final case class ExecutionOutcome(status: Status, retirementIssues: Vector[PhotoWriteRecovery.Issue])
+  final case class ExecutionOutcome(status: Status, retirementIssues: Vector[PhotoWriteReconciler.Issue])
 
-  final private case class Feedback[F[_]](maybeEntry: Option[Entry[F]], retirementIssues: Vector[PhotoWriteRecovery.Issue])
+  final private case class Feedback[F[_]](maybeEntry: Option[Entry[F]], retirementIssues: Vector[PhotoWriteReconciler.Issue])
 
   final private case class Entry[F[_]](
       request: Request,

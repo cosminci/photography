@@ -13,10 +13,10 @@ trait AlbumRepository[F[_]]:
   def saveAuthors(album: AlbumId, authors: AlbumAuthors): F[AlbumRepository.SaveAuthorsResult]
 
 object AlbumRepository:
-  trait MetadataRead[F[_]]:
+  trait MetadataReader[F[_]]:
     def readMetadata(album: AlbumId): F[MetadataResult]
 
-  trait ChapterRead[F[_]]:
+  trait ChapterReader[F[_]]:
     def readChapters(album: AlbumId): F[ChaptersResult]
 
   enum MetadataResult:

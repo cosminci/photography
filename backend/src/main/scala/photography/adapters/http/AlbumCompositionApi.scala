@@ -12,10 +12,10 @@ import photography.domain.album.AlbumId
 import photography.ports.album.AlbumCompositionRepository
 
 object AlbumCompositionApi:
-  def make[F[_]: Async](composition: AlbumCompositionRepository.MembershipRead[F]): Routes[F] =
-    new LiveAlbumCompositionApi(composition)
+  def make[F[_]: Async](membership: AlbumCompositionRepository.MembershipReader[F]): Routes[F] =
+    new LiveAlbumCompositionApi(membership)
 
-  final private class LiveAlbumCompositionApi[F[_]: Async](composition: AlbumCompositionRepository.MembershipRead[F]) extends Routes[F]
+  final private class LiveAlbumCompositionApi[F[_]: Async](membership: AlbumCompositionRepository.MembershipReader[F]) extends Routes[F]
       with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "albums" / CanonicalId(id) / "composition" => Route.public(respondWithComposition(AlbumId(id)))
@@ -23,7 +23,7 @@ object AlbumCompositionApi:
     }
 
     private def respondWithComposition(id: AlbumId) =
-      composition.readComposition(id).flatMap:
+      membership.readComposition(id).flatMap:
         case AlbumCompositionRepository.CompositionResult.Found(members) => Ok(Json.obj("spreads" -> Json.arr(members.toList.map(encodeMember)*)))
         case AlbumCompositionRepository.CompositionResult.AlbumNotFound  => respondAlbumNotFound
         case _: AlbumCompositionRepository.CompositionResult.Failed      => InternalServerError(Map("code" -> "service_failure"))

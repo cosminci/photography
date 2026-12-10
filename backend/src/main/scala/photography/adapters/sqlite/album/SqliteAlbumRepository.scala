@@ -24,12 +24,13 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 object SqliteAlbumRepository:
-  def make[F[_]: Async: Logger](transactor: Transactor[F]): AlbumRepository[F] & AlbumRepository.MetadataRead[F] & AlbumRepository.ChapterRead[F] =
+  def make[F[_]: Async: Logger](transactor: Transactor[F])
+      : AlbumRepository[F] & AlbumRepository.MetadataReader[F] & AlbumRepository.ChapterReader[F] =
     new LiveSqliteAlbumRepository(transactor)
 
   final private class LiveSqliteAlbumRepository[F[_]: Async: Logger](
       transactor: Transactor[F]
-  ) extends AlbumRepository[F] with AlbumRepository.MetadataRead[F] with AlbumRepository.ChapterRead[F]:
+  ) extends AlbumRepository[F] with AlbumRepository.MetadataReader[F] with AlbumRepository.ChapterReader[F]:
     private type MetadataRow = (UUID, AlbumYear, AlbumTitle, String, AlbumAuthors, Instant)
     private given Read[AlbumAuthors] = Read[Int].emap(decodeAuthors)
     private given Read[VisitPeriod]  = Read[(Long, Long)].emap { case (start, end) =>

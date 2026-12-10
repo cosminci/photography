@@ -1,6 +1,6 @@
 package photography.usecases.photo
 
-import photography.ports.album.AlbumRepository.{MetadataRead, Metadata, MetadataResult, Failure}
+import photography.ports.album.AlbumRepository.{MetadataReader, Metadata, MetadataResult, Failure}
 
 import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Queue
@@ -11,12 +11,12 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.IdGenerator
 import photography.domain.album.*
-import photography.usecases.photo.AlbumPhotoEvents.{Event, SubscribeResult}
+import photography.usecases.photo.AlbumPhotoEventPublisher.{Event, SubscribeResult}
 import java.util.UUID
 import java.time.Instant
 import io.github.iltotore.iron.autoRefine
 
-final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
+final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]
   private given IdGenerator[IO] with
     private val next                  = Ref.unsafe[IO, Long](100L)
@@ -32,32 +32,32 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
   ).foreach { case (metadata, expected) =>
     test(s"should return $expected for $metadata before allocating a subscription"):
       for
-        events     <- AlbumPhotoEvents.make(buildAlbums(metadata.pure[IO]))
+        events     <- AlbumPhotoEventPublisher.make(buildAlbums(metadata.pure[IO]))
         subscribed <- events.subscribe(album)
       yield assertEquals(subscribed, expected)
   }
 
   test("should expose unexpected metadata acquisition failure before allocating a subscription"):
-    AlbumPhotoEvents.make(buildAlbums(new IllegalStateException("lookup").raiseError[IO, MetadataResult])).flatMap(_.subscribe(album))
+    AlbumPhotoEventPublisher.make(buildAlbums(new IllegalStateException("lookup").raiseError[IO, MetadataResult])).flatMap(_.subscribe(album))
       .map(result => assertEquals(result, SubscribeResult.Failed[IO]()))
 
   test("should register before acknowledgement, coalesce chapter changes, isolate albums and release canceled subscribers"):
     for
-      events          <- AlbumPhotoEvents.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
+      events          <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
       stream          <- events.subscribe(album)
       received        <- Queue.unbounded[IO, Event]
       acknowledged    <- Deferred[IO, Unit]
       release         <- Deferred[IO, Unit]
       worker          <- readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release)).compile.drain.start
       _               <- acknowledged.get
-      _               <- (1 to 100).toVector.traverse_(_ => events.invalidate(album, chapter))
-      _               <- events.invalidate(album, other)
-      _               <- events.invalidate(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
+      _               <- (1 to 100).toVector.traverse_(_ => events.publishInventoryChange(album, chapter))
+      _               <- events.publishInventoryChange(album, other)
+      _               <- events.publishInventoryChange(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
       _               <- release.complete(())
       first           <- received.take
       pending         <- Vector.fill(2)(()).traverse(_ => received.take)
       _               <- worker.cancel
-      _               <- events.invalidate(album, chapter)
+      _               <- events.publishInventoryChange(album, chapter)
       maybeExtraEvent <- received.tryTake
     yield
       assertEquals(first, Event.Subscribed)
@@ -66,7 +66,7 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
 
   test("should keep a fast subscriber responsive while another is blocked and after it disconnects"):
     for
-      events          <- AlbumPhotoEvents.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
+      events          <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
       slow            <- events.subscribe(album)
       fast            <- events.subscribe(album)
       blocked         <- Deferred[IO, Unit]
@@ -76,11 +76,11 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
       worker          <- readEvents(fast).evalMap(event => received.offer(event) >> ready.complete(()).void).compile.drain.start
       _               <- blocked.get
       _               <- ready.get
-      _               <- events.invalidate(album, chapter)
+      _               <- events.publishInventoryChange(album, chapter)
       acknowledgement <- received.take
       first           <- received.take
       _               <- stalled.cancel
-      _               <- events.invalidate(album, other)
+      _               <- events.publishInventoryChange(album, other)
       second          <- received.take
       _               <- worker.cancel
     yield
@@ -97,5 +97,5 @@ final class AlbumPhotoEventsComponentTest extends CatsEffectSuite:
     case _                => IO.unit
 
   private def buildAlbums(response: IO[MetadataResult]) =
-    new MetadataRead[IO]:
+    new MetadataReader[IO]:
       override def readMetadata(id: AlbumId): IO[MetadataResult] = response

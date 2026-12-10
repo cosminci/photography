@@ -58,7 +58,7 @@ final class SqlitePhotoPlacementRepositorySeamIntegrationTest extends CatsEffect
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
       SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
         val repository = SqlitePhotoPlacementRepository.make
-        val targetRead = SqlitePhotoPlacementRepository.makeTargetRead[IO](xa)
+        val targetRead = SqlitePhotoPlacementRepository.makeTargetReader[IO](xa)
         val seed       =
           sql"INSERT INTO album (id, year, title, synopsis, created_at_ms) VALUES (${album.value}, 2026, 'Album', '', 0)".update.run >>
             sql"INSERT INTO chapter VALUES (${chapter.value}, ${album.value}, 'Trip', '', 0, 1, 0, '/photos')".update.run >>

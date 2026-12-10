@@ -11,22 +11,26 @@ import photography.ports.album.AlbumCompositionRepository
 import photography.ports.album.AlbumCompositionRepository.OpeningResult
 import photography.usecases.editing.EditorSessionManager.{AuthorizationResult, ConnectionAuthorizationResult}
 
-trait EditingAccess[F[_]]:
-  def run[A](connection: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])(write: F[A]): F[EditingAccess.Result[A]]
+trait EditingGuard[F[_]]:
+  def runAuthorized[A](
+      connection: EditorConnection,
+      protection: EditingGuard.Protection,
+      maybeGrant: Option[GrantId]
+  )(write: F[A]): F[EditingGuard.Result[A]]
 
-object EditingAccess:
+object EditingGuard:
   def make[F[_]: MonadCancelThrow: Mutex](
       sessions: EditorSessionManager[F],
-      membership: AlbumCompositionRepository.MembershipRead[F],
-      photoTargets: PhotoPlacementRepository.TargetRead[F]
-  ): EditingAccess[F] = new LiveEditingAccess(sessions, membership, photoTargets)
+      membership: AlbumCompositionRepository.MembershipReader[F],
+      placementTargets: PhotoPlacementRepository.TargetReader[F]
+  ): EditingGuard[F] = new LiveEditingGuard(sessions, membership, placementTargets)
 
-  final private class LiveEditingAccess[F[_]: MonadCancelThrow: Mutex](
+  final private class LiveEditingGuard[F[_]: MonadCancelThrow: Mutex](
       sessions: EditorSessionManager[F],
-      membership: AlbumCompositionRepository.MembershipRead[F],
-      photoTargets: PhotoPlacementRepository.TargetRead[F]
-  ) extends EditingAccess[F]:
-    override def run[A](connection: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: F[A]): F[Result[A]] =
+      membership: AlbumCompositionRepository.MembershipReader[F],
+      placementTargets: PhotoPlacementRepository.TargetReader[F]
+  ) extends EditingGuard[F]:
+    override def runAuthorized[A](connection: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: F[A]): F[Result[A]] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
           protection match
@@ -42,7 +46,7 @@ object EditingAccess:
               sessions.authorizeConnection(connection).flatMap:
                 case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
                 case ConnectionAuthorizationResult.Authorized       =>
-                  photoTargets.findTarget(chapter, photo).flatMap:
+                  placementTargets.findTarget(chapter, photo).flatMap:
                     case TargetResult.Found(Some(target)) => admit(connection, target, maybeGrant)(write)
                     case TargetResult.Found(None)         => complete(sessions.authorizeAffected(connection, Set.empty, maybeGrant))(write)
                     case TargetResult.PhotoNotFound       => Result.PhotoNotFound[A]().pure[F]

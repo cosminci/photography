@@ -21,19 +21,19 @@ trait PhotoManager[F[_]]:
 
 object PhotoManager:
   def make[F[_]: Async: IdGenerator: Logger, Db[_]: MonadThrow](
-      photoStorage: PhotoStorage[F],
-      storage: ThumbnailStorage[F],
+      originals: PhotoStorage[F],
+      thumbnails: ThumbnailStorage[F],
       photos: PhotoRepository[Db],
       generator: PhotoThumbnailGenerator[F],
-      recovery: PhotoWriteRecovery[F]
-  )(using Transaction[Db, F]): PhotoManager[F] = new LivePhotoManager(photoStorage, storage, photos, generator, recovery)
+      reconciler: PhotoWriteReconciler[F]
+  )(using Transaction[Db, F]): PhotoManager[F] = new LivePhotoManager(originals, thumbnails, photos, generator, reconciler)
 
   final private class LivePhotoManager[F[_]: Async: IdGenerator: Logger, Db[_]: MonadThrow](
-      photoStorage: PhotoStorage[F],
-      storage: ThumbnailStorage[F],
+      originals: PhotoStorage[F],
+      thumbnails: ThumbnailStorage[F],
       photos: PhotoRepository[Db],
-      thumbnails: PhotoThumbnailGenerator[F],
-      recovery: PhotoWriteRecovery[F]
+      generator: PhotoThumbnailGenerator[F],
+      reconciler: PhotoWriteReconciler[F]
   )(using Transaction[Db, F]) extends PhotoManager[F]:
     override def read(photo: PhotoId): F[ReadResult] =
       Transaction[Db, F].resolve(photos.find(photo)).flatMap:
@@ -52,7 +52,7 @@ object PhotoManager:
         .handleErrorWith(error => Logger[F].error(error)("Photo caption commit acknowledgement failed").as(SaveCaptionResult.Uncertain))
 
     override def refresh(chapter: ChapterId, source: PhotoSource): F[RefreshResult] =
-      photoStorage.discoverOriginals(source).flatMap:
+      originals.discoverOriginals(source).flatMap:
         case PhotoStorage.DiscoveryResult.Failed(cause) =>
           Logger[F].error(cause)(s"Photo discovery failed for chapter ${chapter.value} at $source").as {
             RefreshResult(
@@ -60,27 +60,27 @@ object PhotoManager:
               issues = Vector(Issue.Discovery)
             )
           }
-        case PhotoStorage.DiscoveryResult.Complete(originals, unsupported) =>
-          reconcile(chapter, originals = originals).map(issues => RefreshResult(unsupportedCount = unsupported, issues = issues))
+        case PhotoStorage.DiscoveryResult.Complete(discovered, unsupported) =>
+          reconcile(chapter, discovered = discovered).map(issues => RefreshResult(unsupportedCount = unsupported, issues = issues))
       .handleErrorWith: error =>
         Logger[F].error(error)("Photo reconciliation failed").as(RefreshResult(unsupportedCount = 0, issues = Vector(Issue.Unexpected)))
 
-    private def reconcile(chapter: ChapterId, originals: Vector[OriginalPhotoLocation]) =
+    private def reconcile(chapter: ChapterId, discovered: Vector[OriginalPhotoLocation]) =
       Transaction[Db, F].run(photos.listChapter(chapter)).flatMap:
         case PhotoRepository.ListResult.Failed           => Vector(Issue.Persistence).pure[F]
         case PhotoRepository.ListResult.Listed(existing) =>
-          val removed = existing.filterNot(photo => originals.contains(photo.original))
-          val updates = originals.traverse: original =>
+          val removed = existing.filterNot(photo => discovered.contains(photo.original))
+          val updates = discovered.traverse: original =>
             val maybePrevious = existing.find(_.original === original)
             refreshPhoto(chapter, original, maybePrevious = maybePrevious)
           (updates, removed.traverse(retire)).mapN((updated, retired) => updated.flatten ++ retired.flatten)
       .handleErrorWith(error => Logger[F].error(error)("Photo reconciliation failed").as(Vector(Issue.Persistence)))
 
     private def refreshPhoto(chapter: ChapterId, original: OriginalPhotoLocation, maybePrevious: Option[Photo]) =
-      val refresh = photoStorage.readOriginal(original).flatMap:
+      val refresh = originals.readOriginal(original).flatMap:
         case PhotoStorage.ReadResult.Read(content, metadata) =>
           val unchanged = maybePrevious.exists: photo =>
-            (photo.metadata.hash: String) === (metadata.hash: String) && photo.thumbnail.quality === thumbnails.quality
+            (photo.metadata.hash: String) === (metadata.hash: String) && photo.thumbnail.quality === generator.quality
           if unchanged then Vector.empty[Issue].pure[F]
           else generateThumbnail(chapter, original, content, metadata, maybePrevious = maybePrevious)
         case PhotoStorage.ReadResult.Undecodable   => Vector(Issue.Undecodable(original.filename)).pure[F]
@@ -98,7 +98,7 @@ object PhotoManager:
         metadata: PhotoMetadata,
         maybePrevious: Option[Photo]
     ) =
-      thumbnails.generate(content).flatMap:
+      generator.generate(content).flatMap:
         case PhotoThumbnailGenerator.GenerationResult.Failed(cause) =>
           Logger[F].error(cause)(
             s"Photo generation failed for chapter ${chapter.value}: ${original.filename}"
@@ -126,7 +126,7 @@ object PhotoManager:
     private def publish(intent: PhotoWriteIntent.Publication, photo: Thumbnail => Photo, image: EncodedThumbnail) =
       Async[F].uncancelable: _ =>
         Transaction[Db, F].run(recordWrite(intent)) >>
-          storage.storeThumbnail(intent.location, image).handleError(ThumbnailStorage.StoreResult.Failed(_)).flatMap:
+          thumbnails.storeThumbnail(intent.location, image).handleError(ThumbnailStorage.StoreResult.Failed(_)).flatMap:
             case ThumbnailStorage.StoreResult.Failed(cause) =>
               Logger[F].error(cause)(s"Photo thumbnail storage failed for chapter ${intent.chapter.value}, photo ${intent.photo.value}") >>
                 finishWrite(intent).map(Issue.Storage +: _)
@@ -158,9 +158,9 @@ object PhotoManager:
         case PhotoRepository.RecordWriteResult.Failed   => new IllegalStateException("Photo write evidence rejected").raiseError[Db, Unit]
 
     private def finishWrite(intent: PhotoWriteIntent) =
-      recovery.resolve(intent).map:
-        case PhotoWriteRecovery.RecoveryResult.Recovered      => Vector.empty[Issue]
-        case PhotoWriteRecovery.RecoveryResult.Failed(issues) => issues.map(Issue.Finalization(_))
+      reconciler.reconcile(intent).map:
+        case PhotoWriteReconciler.ReconcileResult.Reconciled     => Vector.empty[Issue]
+        case PhotoWriteReconciler.ReconcileResult.Failed(issues) => issues.map(Issue.Finalization(_))
 
   enum SaveCaptionResult:
     case Saved, PhotoNotFound, Failed, Uncertain
@@ -177,4 +177,4 @@ object PhotoManager:
     case Generation(filename: PhotoFilename)
     case Undecodable(filename: PhotoFilename)
     case Unstable(filename: PhotoFilename)
-    case Finalization(cause: PhotoWriteRecovery.Issue)
+    case Finalization(cause: PhotoWriteReconciler.Issue)

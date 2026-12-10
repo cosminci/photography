@@ -5,7 +5,7 @@ import io.circe.Json
 import photography.domain.album.*
 import photography.domain.gear.*
 import photography.domain.layout.*
-import photography.usecases.album.BookExport.{Code, Issue, SavedBook, Severity, Target}
+import photography.usecases.album.BookExporter.{Code, Issue, SavedBook, Severity, Target}
 
 private[album] object InDesignBookEncoder:
   def encode(book: SavedBook, warnings: Vector[Issue]): Either[String, Json] =

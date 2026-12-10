@@ -21,7 +21,7 @@ import photography.ports.photo.PhotoRepository
 import photography.ports.album.{AlbumRepository, AlbumCompositionRepository}
 import photography.ports.album.AlbumCompositionRepository.{Located, Member, SpreadResult, CompositionResult}
 import photography.ports.chapter.ChapterRepository
-import photography.usecases.album.BookExport.*
+import photography.usecases.album.BookExporter.*
 
 import java.time.{Instant, LocalDate}
 import java.nio.file.Path
@@ -29,7 +29,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
 
-final class BookExportComponentTest extends CatsEffectSuite:
+final class BookExporterComponentTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]
   private given Transaction[IO, IO] with
     override def run[A](program: IO[A]): IO[A]     = program
@@ -254,7 +254,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
 
     cases.traverse_ { case (albumRead, coverRead, photoRead, gearRead, expected) =>
       val refs        = Refs()
-      val buildExport = BookExport.make(
+      val buildExport = BookExporter.make(
         buildAlbums(refs, albumRead.pure[IO]),
         buildComposition(refs, album),
         buildChapters(refs, album),
@@ -279,7 +279,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
       AlbumRepository.ChaptersResult.Failed(AlbumRepository.Failure.DatabaseFailure)
     ).traverse_ { response =>
       val refs  = Refs()
-      val setup = BookExport.make(
+      val setup = BookExporter.make(
         buildAlbums(refs, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO], maybeChapters = response.some),
         buildComposition(refs, album),
         buildChapters(refs, album),
@@ -301,7 +301,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
     )
     cases.traverse_ { case (membership, spread) =>
       val refs  = Refs()
-      val setup = BookExport.make(
+      val setup = BookExporter.make(
         buildAlbums(refs, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO]),
         buildComposition(refs, album, maybeMembership = membership.some, maybeSpread = spread.some),
         buildChapters(refs, album),
@@ -335,7 +335,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
     )
     cases.traverse_ { case (members, gearRead) =>
       val refs  = Refs()
-      val setup = BookExport.make(
+      val setup = BookExporter.make(
         buildAlbums(refs, AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO]),
         buildComposition(refs, album, maybeLocated = members.some),
         buildChapters(refs, album, maybeGear = gearRead.some),
@@ -452,7 +452,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
 
   test("should report unexpected saved-state acquisition failure explicitly"):
     val refs     = Refs()
-    val exporter = BookExport.make(
+    val exporter = BookExporter.make(
       buildAlbums(refs, new IllegalStateException("Album unavailable").raiseError[IO, AlbumRepository.MetadataResult]),
       buildComposition(refs, album),
       buildChapters(refs, album),
@@ -542,7 +542,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
       saved.album.createdAt
     )
     val albums = buildAlbums(refs, AlbumRepository.MetadataResult.Found(metadata).pure[IO], saved.album)
-    BookExport.make(
+    BookExporter.make(
       albums,
       buildComposition(refs, saved.album),
       buildChapters(refs, saved.album),
@@ -557,7 +557,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
       saved: Album = album,
       maybeChapters: Option[AlbumRepository.ChaptersResult] = None
   ) =
-    new AlbumRepository.MetadataRead[IO] with AlbumRepository.ChapterRead[IO]:
+    new AlbumRepository.MetadataReader[IO] with AlbumRepository.ChapterReader[IO]:
       override def readMetadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = refs.reads.update(_ :+ Read.Metadata(id)) >> response
       override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
         refs.reads.update(_ :+ Read.Chapters(id)).as {
@@ -581,7 +581,7 @@ final class BookExportComponentTest extends CatsEffectSuite:
       Vector[Located](Located.AlbumOpening(saved.opening)) ++ interiors
     }
     val spreads = replayResponses(located.map(value => maybeSpread.getOrElse(SpreadResult.Found(value))))
-    new AlbumCompositionRepository[IO] with AlbumCompositionRepository.MembershipRead[IO]:
+    new AlbumCompositionRepository[IO] with AlbumCompositionRepository.MembershipReader[IO]:
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         fail("Export reads membership")
       override def readComposition(id: AlbumId): IO[CompositionResult] =

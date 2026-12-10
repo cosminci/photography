@@ -1,6 +1,6 @@
 package photography.usecases.chapter
-import photography.usecases.photo.ChapterPhotoImport
-import photography.usecases.photo.PhotoWriteRecovery
+import photography.usecases.photo.ChapterPhotoImporter
+import photography.usecases.photo.PhotoWriteReconciler
 
 import cats.data.NonEmptyList
 import cats.Id
@@ -18,7 +18,7 @@ import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapsho
 import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.PhotoRepository
 import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, RefreshResult, SaveDescriptionResult, UpdateResult}
-import photography.usecases.photo.ChapterPhotoImport.{ExecutionOutcome, Request, Scheduling, Status}
+import photography.usecases.photo.ChapterPhotoImporter.{ExecutionOutcome, Request, Scheduling, Status}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
@@ -63,7 +63,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       sourceFolder = "/photos/new",
       opening
     )
-  private val updatePlan = ChapterPlanning.UpdatePlan(chapter.sourceFolder, chapter.period, order = NonEmptyList.one(chapter.id))
+  private val updatePlan = ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, order = NonEmptyList.one(chapter.id))
   private val photo      =
     val metadata  = PhotoMetadata(hash = "source", maybeCapturedLocal = None, PhotoDimensions(width = 10, height = 10))
     val thumbnail =
@@ -276,7 +276,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val current    = album.copy(chapters = Vector(chapter))
     val countryIds = countries.map(_.id)
     val period     = Period.Dates(chapter.period)
-    val planning   = buildPlanning(refs, creation = ChapterPlanning.CreationResult.Planned(newChapter, order).pure[IO])
+    val planning   = buildPlanning(refs, creation = ChapterPlanner.CreationResult.Planned(newChapter, order).pure[IO])
     val save       = refs.preparations.get.flatMap(refs.preparedBeforeCommit.set)
 
     for
@@ -300,7 +300,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val resolved   = VisitPeriod(firstDay = LocalDate.of(2026, 1, 1), days = 365)
     val order      = NonEmptyList.of(chapter.id, newChapter.id)
     val plan       = updatePlan.copy(period = resolved, order = order)
-    val planning   = buildPlanning(refs, update = ChapterPlanning.UpdateResult.Planned(plan))
+    val planning   = buildPlanning(refs, update = ChapterPlanner.UpdateResult.Planned(plan))
     val expected   = ChapterRepository.Update(albumId, chapter.id, chapter.destination.name, countryIds, resolved, chapter.sourceFolder, order)
 
     for
@@ -318,13 +318,13 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
   test("should stop rejected and unavailable plans before photo reads, persistence or import preparation"):
     val conflict         = ChapterConflict.FolderAssigned
     val rejectedPlanning = (
-      creation = ChapterPlanning.CreationResult.Rejected(conflict),
-      update = ChapterPlanning.UpdateResult.Rejected(conflict),
+      creation = ChapterPlanner.CreationResult.Rejected(conflict),
+      update = ChapterPlanner.UpdateResult.Rejected(conflict),
       expected = (created = CreateResult.Rejected(conflict), updated = UpdateResult.Rejected(conflict))
     )
     val failedPlanning = (
-      creation = ChapterPlanning.CreationResult.Failed,
-      update = ChapterPlanning.UpdateResult.ChapterNotFound,
+      creation = ChapterPlanner.CreationResult.Failed,
+      update = ChapterPlanner.UpdateResult.ChapterNotFound,
       expected = (created = CreateResult.Failed, updated = UpdateResult.ChapterNotFound)
     )
     val scenarios = Vector(
@@ -358,10 +358,10 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val read      = snapshots.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected acquisition")))
       .flatMap(saved => IO.cede.as(AlbumRepository.PlanningResult.Found(saved)))
     val plannedThenRejected = List(
-      ChapterPlanning.CreationResult.Planned(newChapter, NonEmptyList.one(newChapter.id)),
-      ChapterPlanning.CreationResult.Rejected(ChapterConflict.FolderAssigned)
+      ChapterPlanner.CreationResult.Planned(newChapter, NonEmptyList.one(newChapter.id)),
+      ChapterPlanner.CreationResult.Rejected(ChapterConflict.FolderAssigned)
     )
-    val responses = Ref.unsafe[IO, List[ChapterPlanning.CreationResult]](plannedThenRejected)
+    val responses = Ref.unsafe[IO, List[ChapterPlanner.CreationResult]](plannedThenRejected)
     val creation  = responses.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unexpected planning")))
     val planning  = buildPlanning(refs, creation = creation)
 
@@ -609,7 +609,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       createWrite: ChapterRepository.CreateResult = ChapterRepository.CreateResult.Saved,
       updateWrite: ChapterRepository.UpdateResult = ChapterRepository.UpdateResult.Saved,
       descriptionWrite: IO[ChapterRepository.SaveDescriptionResult] = ChapterRepository.SaveDescriptionResult.Saved.pure[IO],
-      maybePlanning: Option[ChapterPlanning[IO]] = None,
+      maybePlanning: Option[ChapterPlanner[IO]] = None,
       preparation: IO[Unit] = IO.unit,
       scheduling: IO[Scheduling] = Scheduling.Queued.pure[IO],
       retirement: IO[Unit] = IO.unit,
@@ -661,17 +661,17 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       given Transaction[IO, IO] with
         override def run[A](program: IO[A]): IO[A]     = program
         override def resolve[A](program: IO[A]): IO[A] = program
-      val imports = new ChapterPhotoImport[IO]:
+      val imports = new ChapterPhotoImporter[IO]:
         override def prepare(parent: AlbumId, id: ChapterId, source: PhotoSource): IO[Request] =
           refs.preparations.update(_ :+ (id, source)) >>
             preparation.as(Request(parent, id, source, generation = BigInt(0)))
         override def launch(request: Request): IO[Scheduling] =
           mutex.lock.surround(refs.launches.update(_ :+ request) >> scheduling)
-        override def retire(parent: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): IO[Unit] =
+        override def retirePhotos(parent: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): IO[Unit] =
           refs.retirements.update(_ ++ retirements) >> retirement
-        override def suspend(id: ChapterId): IO[Unit]                = refs.suspensions.update(_ :+ id)
-        override def readStatus(id: ChapterId): IO[ExecutionOutcome] =
-          ExecutionOutcome(Status.Idle, retirementIssues = Vector.empty[PhotoWriteRecovery.Issue]).pure[IO]
+        override def suspend(id: ChapterId): IO[Unit]                 = refs.suspensions.update(_ :+ id)
+        override def readOutcome(id: ChapterId): IO[ExecutionOutcome] =
+          ExecutionOutcome(Status.Idle, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue]).pure[IO]
       val photoRepository = new PhotoRepository[IO]:
         override def find(photo: PhotoId): IO[PhotoRepository.FindResult] =
           new AssertionError("Unexpected photo read").raiseError[IO, PhotoRepository.FindResult]
@@ -697,17 +697,17 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
 
   private def buildPlanning(
       refs: Refs,
-      creation: IO[ChapterPlanning.CreationResult] = ChapterPlanning.CreationResult.Planned(newChapter, NonEmptyList.one(newChapter.id)).pure[IO],
-      update: ChapterPlanning.UpdateResult = ChapterPlanning.UpdateResult.Planned(updatePlan)
+      creation: IO[ChapterPlanner.CreationResult] = ChapterPlanner.CreationResult.Planned(newChapter, NonEmptyList.one(newChapter.id)).pure[IO],
+      update: ChapterPlanner.UpdateResult = ChapterPlanner.UpdateResult.Planned(updatePlan)
   ) =
-    new ChapterPlanning[IO]:
+    new ChapterPlanner[IO]:
       override def planCreation(
           saved: PlanningSnapshot,
           name: DestinationName,
           countries: NonEmptyList[CountryId],
           period: Period,
           folder: PhotoSource
-      ): IO[ChapterPlanning.CreationResult] =
+      ): IO[ChapterPlanner.CreationResult] =
         refs.planningCreations.update(_ :+ CreationCall(saved, name, countries, period, folder)) >> refs.planningEvents.update(_ :+ "plan") >>
           creation
       override def planUpdate(
@@ -716,7 +716,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           name: DestinationName,
           period: Period,
           folder: PhotoSource
-      ): ChapterPlanning.UpdateResult =
+      ): ChapterPlanner.UpdateResult =
         val _ = refs.planningUpdates.updateAndGet(_ :+ UpdateCall(saved.year, saved.chapters, id, name, period, folder))
         update
 

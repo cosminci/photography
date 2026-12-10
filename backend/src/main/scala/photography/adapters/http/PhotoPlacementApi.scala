@@ -10,7 +10,7 @@ import org.http4s.dsl.Http4sDsl
 import photography.domain.album.{AlbumId, PhotoId}
 import photography.domain.editing.EditingTarget
 import photography.adapters.http.Routes.Route
-import photography.usecases.editing.EditingAccess.Protection
+import photography.usecases.editing.EditingGuard.Protection
 import photography.domain.layout.*
 import photography.usecases.cover.CoverManager.Composition
 import photography.usecases.cover.CoverManager

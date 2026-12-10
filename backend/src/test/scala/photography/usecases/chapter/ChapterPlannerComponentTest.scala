@@ -12,13 +12,13 @@ import photography.domain.layout.*
 import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
 import photography.ports.chapter.ChapterRepository
 import photography.usecases.chapter.ChapterMetadataManager.Period
-import photography.usecases.chapter.ChapterPlanning.{CreationResult, UpdateResult}
+import photography.usecases.chapter.ChapterPlanner.{CreationResult, UpdateResult}
 import photography.ports.spread.SpreadTemplateRepository.{ListAlbumStartTemplatesResult, ListChapterStartTemplatesResult}
 import java.nio.file.Path
 import java.time.LocalDate
 import java.util.UUID
 
-final class ChapterPlanningComponentTest extends CatsEffectSuite:
+final class ChapterPlannerComponentTest extends CatsEffectSuite:
   private val country   = Country(CountryId(new UUID(0L, 2L)), code = "JP", name = "Japan", AbsoluteLocation(Path.of("/flags/jp.svg")))
   private val countries = NonEmptyList.of(country.id, CountryId(new UUID(0L, 6L)))
   private val box       = SlotBox(x = 0.0, y = 0.0, width = 100.0, height = 100.0)
@@ -63,7 +63,7 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
       val home             = chapter.copy(destination = chapter.destination.copy(name = "Home"), period = expected)
       val saved            = PlanningSnapshot(year, chapters = Vector(home), spreadCount = 2)
       val updatePlan       = planning.planUpdate(saved, home.id, name = "Home", Period.AlbumYear, home.sourceFolder)
-      val expectedUpdate   = ChapterPlanning.UpdatePlan(home.sourceFolder, expected, order = NonEmptyList.one(home.id))
+      val expectedUpdate   = ChapterPlanner.UpdatePlan(home.sourceFolder, expected, order = NonEmptyList.one(home.id))
       val created          = newChapter.copy(name = "Home", period = expected, sourceFolder = "/photos/home")
       val expectedCreation = CreationResult.Planned(created, order = NonEmptyList.one(created.id))
 
@@ -86,7 +86,7 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
     val chapters      = Vector(chapter)
     val period        = Period.Dates(chapter.period)
     val expectedOrder = NonEmptyList.one(chapter.id)
-    val expected      = ChapterPlanning.UpdatePlan(chapter.sourceFolder, chapter.period, order = expectedOrder)
+    val expected      = ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, order = expectedOrder)
     val album         = PlanningSnapshot(year = 2026, chapters = chapters, spreadCount = 2)
 
     val unchanged = planning.planUpdate(album, chapter.id, name = "Kyoto", period, chapter.sourceFolder)
@@ -118,7 +118,7 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
     planning.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), folder = "/photos/new").map:
       case CreationResult.Planned(created, order) =>
         assertEquals(order, NonEmptyList.of(shorter.id, tied.id, created.id, chapter.id, later.id, home.id))
-        assertEquals(result, UpdateResult.Planned(ChapterPlanning.UpdatePlan(chapter.sourceFolder, chapter.period, order = expected)))
+        assertEquals(result, UpdateResult.Planned(ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, order = expected)))
       case other => fail(s"Expected an ordered creation plan, got $other")
 
   test("should prioritize Home conflicts over occupied sources for creation and edits"):
@@ -150,7 +150,7 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
     val album     = PlanningSnapshot(year = 2026, chapters = Vector(chapter), spreadCount = 64)
     val period    = Period.Dates(chapter.period)
     val fullAlbum = album.copy(spreadCount = 65)
-    val expected  = UpdateResult.Planned(ChapterPlanning.UpdatePlan(chapter.sourceFolder, chapter.period, NonEmptyList.one(chapter.id)))
+    val expected  = UpdateResult.Planned(ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, NonEmptyList.one(chapter.id)))
 
     for
       admitted <- planning.planCreation(album, name = "Kyoto", countries, period, folder = "/photos/new")
@@ -182,4 +182,4 @@ final class ChapterPlanningComponentTest extends CatsEffectSuite:
       override def listAlbumStartTemplates: IO[ListAlbumStartTemplatesResult] =
         new AssertionError("Unexpected album templates").raiseError[IO, ListAlbumStartTemplatesResult]
       override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = available.pure[IO]
-    ChapterPlanning.make(templates)
+    ChapterPlanner.make(templates)

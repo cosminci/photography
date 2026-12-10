@@ -6,36 +6,36 @@ import org.typelevel.log4cats.Logger
 import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.ports.photo.{PhotoRepository, ThumbnailStorage}
-import photography.usecases.photo.PhotoWriteRecovery.*
+import photography.usecases.photo.PhotoWriteReconciler.*
 
-trait PhotoWriteRecovery[F[_]]:
-  def recover: F[RecoveryResult]
-  def resolve(intent: PhotoWriteIntent): F[RecoveryResult]
+trait PhotoWriteReconciler[F[_]]:
+  def reconcileUnfinished: F[ReconcileResult]
+  def reconcile(intent: PhotoWriteIntent): F[ReconcileResult]
 
-object PhotoWriteRecovery:
+object PhotoWriteReconciler:
   def make[F[_]: MonadThrow: Logger, Db[_]](
       photos: PhotoRepository[Db],
-      storage: ThumbnailStorage[F]
-  )(using Transaction[Db, F]): PhotoWriteRecovery[F] = new LivePhotoWriteRecovery(photos, storage)
+      thumbnails: ThumbnailStorage[F]
+  )(using Transaction[Db, F]): PhotoWriteReconciler[F] = new LivePhotoWriteReconciler(photos, thumbnails)
 
-  final private class LivePhotoWriteRecovery[F[_]: MonadThrow: Logger, Db[_]](
+  final private class LivePhotoWriteReconciler[F[_]: MonadThrow: Logger, Db[_]](
       photos: PhotoRepository[Db],
-      storage: ThumbnailStorage[F]
-  )(using Transaction[Db, F]) extends PhotoWriteRecovery[F]:
-    override def recover: F[RecoveryResult] =
+      thumbnails: ThumbnailStorage[F]
+  )(using Transaction[Db, F]) extends PhotoWriteReconciler[F]:
+    override def reconcileUnfinished: F[ReconcileResult] =
       Transaction[Db, F].run(photos.listUnfinishedWrites).flatMap:
-        case PhotoRepository.ListUnfinishedWritesResult.Failed          => RecoveryResult.Failed(issues = Vector(Issue.Listing)).pure[F]
+        case PhotoRepository.ListUnfinishedWritesResult.Failed          => ReconcileResult.Failed(issues = Vector(Issue.Listing)).pure[F]
         case PhotoRepository.ListUnfinishedWritesResult.Listed(intents) =>
-          intents.traverse(recoverWrite).map: results =>
+          intents.traverse(reconcileWrite).map: results =>
             val issues = results.flatten
-            if issues.isEmpty then RecoveryResult.Recovered else RecoveryResult.Failed(issues = issues)
-      .handleErrorWith(error => Logger[F].error(error)("Photo write listing failed").as(RecoveryResult.Failed(issues = Vector(Issue.Listing))))
+            if issues.isEmpty then ReconcileResult.Reconciled else ReconcileResult.Failed(issues = issues)
+      .handleErrorWith(error => Logger[F].error(error)("Photo write listing failed").as(ReconcileResult.Failed(issues = Vector(Issue.Listing))))
 
-    override def resolve(intent: PhotoWriteIntent): F[RecoveryResult] =
-      recoverWrite(intent).map: issues =>
-        if issues.isEmpty then RecoveryResult.Recovered else RecoveryResult.Failed(issues = issues)
+    override def reconcile(intent: PhotoWriteIntent): F[ReconcileResult] =
+      reconcileWrite(intent).map: issues =>
+        if issues.isEmpty then ReconcileResult.Reconciled else ReconcileResult.Failed(issues = issues)
 
-    private def recoverWrite(intent: PhotoWriteIntent) =
+    private def reconcileWrite(intent: PhotoWriteIntent) =
       Transaction[Db, F].resolve(photos.listChapter(intent.chapter)).flatMap:
         case PhotoRepository.ListResult.Failed          => Vector(Issue.References(intent.id)).pure[F]
         case PhotoRepository.ListResult.Listed(current) =>
@@ -48,7 +48,7 @@ object PhotoWriteRecovery:
       .handleErrorWith(error => Logger[F].error(error)("Photo write reference read failed").as(Vector(Issue.References(intent.id))))
 
     private def cleanup(id: PhotoWriteIntentId, location: ThumbnailLocation) =
-      storage.removeThumbnail(location).handleError(ThumbnailStorage.RemoveResult.Failed(_)).flatMap:
+      thumbnails.removeThumbnail(location).handleError(ThumbnailStorage.RemoveResult.Failed(_)).flatMap:
         case ThumbnailStorage.RemoveResult.Removed       => Vector.empty[Issue].pure[F]
         case ThumbnailStorage.RemoveResult.Failed(cause) =>
           Logger[F].error(cause)(s"Photo write cleanup failed for ${id.value}, thumbnail ${location.value}").as(Vector(Issue.Cleanup(id, location)))
@@ -59,8 +59,8 @@ object PhotoWriteRecovery:
         case PhotoRepository.CompleteWriteResult.Failed    => Vector(Issue.Completion(id)).pure[F]
       .handleErrorWith(error => Logger[F].error(error)("Photo write completion failed").as(Vector(Issue.Completion(id))))
 
-  enum RecoveryResult:
-    case Recovered
+  enum ReconcileResult:
+    case Reconciled
     case Failed(issues: Vector[Issue])
 
   enum Issue:

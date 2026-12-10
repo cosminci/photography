@@ -12,11 +12,11 @@ import photography.domain.layout.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
 import photography.usecases.chapter.ChapterMetadataManager.Period
-import photography.usecases.chapter.ChapterPlanning.*
+import photography.usecases.chapter.ChapterPlanner.*
 import photography.ports.spread.SpreadTemplateRepository.ListChapterStartTemplatesResult
 import java.time.{LocalDate, Year}
 
-trait ChapterPlanning[F[_]]:
+trait ChapterPlanner[F[_]]:
   def planCreation(
       album: PlanningSnapshot,
       name: DestinationName,
@@ -32,10 +32,10 @@ trait ChapterPlanning[F[_]]:
       folder: PhotoSource
   ): UpdateResult
 
-object ChapterPlanning:
-  def make[F[_]: Monad: IdGenerator](templates: SpreadTemplateRepository[F]): ChapterPlanning[F] = new LiveChapterPlanning(templates)
+object ChapterPlanner:
+  def make[F[_]: Monad: IdGenerator](templates: SpreadTemplateRepository[F]): ChapterPlanner[F] = new LiveChapterPlanner(templates)
 
-  final private class LiveChapterPlanning[F[_]: Monad: IdGenerator](templates: SpreadTemplateRepository[F]) extends ChapterPlanning[F]:
+  final private class LiveChapterPlanner[F[_]: Monad: IdGenerator](templates: SpreadTemplateRepository[F]) extends ChapterPlanner[F]:
     override def planCreation(
         album: PlanningSnapshot,
         name: DestinationName,

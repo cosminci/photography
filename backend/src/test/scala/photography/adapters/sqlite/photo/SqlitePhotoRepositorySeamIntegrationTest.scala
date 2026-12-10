@@ -23,7 +23,7 @@ import photography.domain.album.*
 import photography.ports.photo.PhotoRepository.*
 import photography.ports.photo.{PhotoStorage, ThumbnailStorage}
 import photography.syntax.SyncSyntax.*
-import photography.usecases.photo.{PhotoManager, PhotoWriteRecovery}
+import photography.usecases.photo.{PhotoManager, PhotoWriteReconciler}
 import photography.ports.photo.PhotoThumbnailGenerator
 import java.nio.file.{Files, Path}
 import java.time.LocalDateTime
@@ -166,7 +166,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
 
           val thumbnails = FileThumbnailStorage.make[IO](path.getParent)
           val originals  = FilePhotoStorage.make[IO]
-          val manager    = PhotoManager.make(originals, thumbnails, repository, buildGenerator, PhotoWriteRecovery.make(repository, thumbnails))
+          val manager    = PhotoManager.make(originals, thumbnails, repository, buildGenerator, PhotoWriteReconciler.make(repository, thumbnails))
           val expected   = if committed then photo.copy(maybeCaption = "日本\nVacanță".some) else photo
 
           for
@@ -363,7 +363,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                 thumbnailBoundary,
                 repository,
                 generator,
-                PhotoWriteRecovery.make(repository, thumbnailBoundary)
+                PhotoWriteReconciler.make(repository, thumbnailBoundary)
               )
               for
                 _       <- (seed >> repository.save(photo)).transact(xa)
@@ -385,19 +385,19 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
               given Transaction[ConnectionIO, IO] with
                 override def run[A](program: ConnectionIO[A]): IO[A]     = program.transact(xa)
                 override def resolve[A](program: ConnectionIO[A]): IO[A] = program.transact(xa)
-              val recovery = PhotoWriteRecovery.make(repository, storage)
+              val reconciler = PhotoWriteReconciler.make(repository, storage)
 
               for
-                recovered <- recovery.recover
-                repeated  <- recovery.recover
+                recovered <- reconciler.reconcileUnfinished
+                repeated  <- reconciler.reconcileUnfinished
                 listed    <- repository.listChapter(chapter).transact(xa)
                 pending   <- repository.listUnfinishedWrites.transact(xa)
                 oldExists <- Files.exists(root.resolve(s"${location.value}.jpg")).blocking[IO]
                 newExists <- Files.exists(root.resolve(s"${fresh.value}.jpg")).blocking[IO]
                 unrelated <- Files.readAllBytes(root.resolve("unrelated.jpg")).blocking[IO]
               yield
-                assertEquals(recovered, PhotoWriteRecovery.RecoveryResult.Recovered)
-                assertEquals(repeated, PhotoWriteRecovery.RecoveryResult.Recovered)
+                assertEquals(recovered, PhotoWriteReconciler.ReconcileResult.Reconciled)
+                assertEquals(repeated, PhotoWriteReconciler.ReconcileResult.Reconciled)
                 listed match
                   case current: ListResult.Listed =>
                     assertEquals(current.photos.map(_.id), expectedPhotos)
@@ -441,8 +441,8 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
 
         def manager =
-          val recovery = PhotoWriteRecovery.make(repository, interruptedStorage)
-          PhotoManager.make(source, interruptedStorage, repository, generator, recovery)
+          val reconciler = PhotoWriteReconciler.make(repository, interruptedStorage)
+          PhotoManager.make(source, interruptedStorage, repository, generator, reconciler)
 
         for
           _       <- (seed >> repository.save(photo)).transact(xa)
@@ -461,10 +461,10 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
         given Transaction[ConnectionIO, IO] with
           override def run[A](program: ConnectionIO[A]): IO[A]     = program.transact(xa)
           override def resolve[A](program: ConnectionIO[A]): IO[A] = program.transact(xa)
-        val recovery = PhotoWriteRecovery.make(repository, storage)
+        val reconciler = PhotoWriteReconciler.make(repository, storage)
 
         for
-          result        <- recovery.recover
+          result        <- reconciler.reconcileUnfinished
           pending       <- repository.listUnfinishedWrites.transact(xa)
           listed        <- repository.listChapter(chapter).transact(xa)
           finalExists   <- Files.exists(root.resolve(s"${fresh.value}.jpg")).blocking[IO]
@@ -472,7 +472,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           oldBytes      <- Files.readAllBytes(root.resolve(s"${location.value}.jpg")).blocking[IO]
           unrelated     <- Files.readAllBytes(root.resolve("unrelated.jpg")).blocking[IO]
         yield
-          assertEquals(result, PhotoWriteRecovery.RecoveryResult.Recovered)
+          assertEquals(result, PhotoWriteReconciler.ReconcileResult.Reconciled)
           assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector.empty[PhotoWriteIntent]))
           assertEquals(listed, ListResult.Listed(photos = Vector(photo)))
           assertEquals((finalExists, partialExists), (false, false))

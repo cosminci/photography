@@ -27,20 +27,20 @@ type AlbumPageSize = Int :| Positive
 
 object AlbumManager:
   def make[F[_]: MonadCancelThrow: IdGenerator: Clock: Logger](
-      repository: AlbumRepository[F],
-      spreads: SpreadTemplateRepository[F],
+      albums: AlbumRepository[F],
+      templates: SpreadTemplateRepository[F],
       pageSize: AlbumPageSize
   ): AlbumManager[F] =
-    new LiveAlbumManager(repository, spreads, pageSize)
+    new LiveAlbumManager(albums, templates, pageSize)
 
   final private class LiveAlbumManager[F[_]: MonadCancelThrow: IdGenerator: Clock: Logger](
-      repository: AlbumRepository[F],
-      spreads: SpreadTemplateRepository[F],
+      albums: AlbumRepository[F],
+      templates: SpreadTemplateRepository[F],
       pageSize: AlbumPageSize
   ) extends AlbumManager[F]:
 
     override def list(page: Int): F[ListAlbumsResult] =
-      repository.list(offset = 0, limit = pageSize).flatMap:
+      albums.list(offset = 0, limit = pageSize).flatMap:
         case _: AlbumRepository.ListResult.Failed         => ListAlbumsResult.Failed.pure[F]
         case AlbumRepository.ListResult.Listed(firstPage) =>
           val totalAlbums      = firstPage.totalAlbums
@@ -48,7 +48,7 @@ object AlbumManager:
           val selectedPage     = if totalPages === 0 then 1 else page.max(1).min(totalPages)
           val offset           = (selectedPage - 1) * pageSize
           val listSelectedPage =
-            if offset === 0 then AlbumRepository.ListResult.Listed(firstPage).pure[F] else repository.list(offset = offset, limit = pageSize)
+            if offset === 0 then AlbumRepository.ListResult.Listed(firstPage).pure[F] else albums.list(offset = offset, limit = pageSize)
           listSelectedPage.map:
             case AlbumRepository.ListResult.Listed(slice) =>
               val albumPage =
@@ -57,12 +57,12 @@ object AlbumManager:
             case _: AlbumRepository.ListResult.Failed => ListAlbumsResult.Failed
 
     override def create(year: AlbumYear): F[CreateAlbumResult] =
-      spreads.listAlbumStartTemplates.flatMap:
-        case ListAlbumStartTemplatesResult.Listed(templates) =>
-          val template = templates.head
+      templates.listAlbumStartTemplates.flatMap:
+        case ListAlbumStartTemplatesResult.Listed(startTemplates) =>
+          val template = startTemplates.head
           val title    = s"Journey of the Shepherds $year".refineUnsafe[Not[Empty] & Not[Blank]]
           buildInitialComposition(year, title, template).flatMap { case (album, cover) =>
-            repository.create(album, cover).map:
+            albums.create(album, cover).map:
               case AlbumRepository.CreateResult.Created                                         => CreateAlbumResult.Created(album)
               case AlbumRepository.CreateResult.Failed(AlbumRepository.Failure.YearAlreadyUsed) => CreateAlbumResult.YearAlreadyUsed
               case _: AlbumRepository.CreateResult.Failed                                       => CreateAlbumResult.Failed
@@ -70,14 +70,14 @@ object AlbumManager:
         case _: ListAlbumStartTemplatesResult.Failed => CreateAlbumResult.Failed.pure[F]
 
     override def rename(id: AlbumId, title: AlbumTitle): F[RenameResult] =
-      repository.rename(id, title = title).flatMap:
+      albums.rename(id, title = title).flatMap:
         case AlbumRepository.RenameResult.Renamed(album) => RenameResult.Renamed(album).pure[F]
         case AlbumRepository.RenameResult.NotFound       => RenameResult.NotFound.pure[F]
         case AlbumRepository.RenameResult.Failed(cause)  =>
           Logger[F].error(cause)(s"Album rename failed for ${id.value}").as(RenameResult.Failed)
 
     override def saveSynopsis(album: AlbumId, text: String): F[SaveSynopsisResult] =
-      repository.saveSynopsis(album, text = text).flatMap:
+      albums.saveSynopsis(album, text = text).flatMap:
         case AlbumRepository.SaveSynopsisResult.Saved(updated) => SaveSynopsisResult.Saved(updated).pure[F]
         case AlbumRepository.SaveSynopsisResult.NotFound       => SaveSynopsisResult.NotFound.pure[F]
         case AlbumRepository.SaveSynopsisResult.Failed(cause)  =>
@@ -86,7 +86,7 @@ object AlbumManager:
           Logger[F].error(cause)(s"Album synopsis save acknowledgement uncertain for ${album.value}").as(SaveSynopsisResult.Uncertain)
 
     override def saveAuthors(album: AlbumId, authors: AlbumAuthors): F[SaveAuthorsResult] =
-      repository.saveAuthors(album, authors).flatMap:
+      albums.saveAuthors(album, authors).flatMap:
         case AlbumRepository.SaveAuthorsResult.Saved(updated) => SaveAuthorsResult.Saved(updated).pure[F]
         case AlbumRepository.SaveAuthorsResult.NotFound       => SaveAuthorsResult.NotFound.pure[F]
         case AlbumRepository.SaveAuthorsResult.Failed(cause)  =>

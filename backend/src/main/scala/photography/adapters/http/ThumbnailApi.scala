@@ -18,12 +18,12 @@ import photography.ports.photo.ThumbnailStorage.ReadResult
 trait ThumbnailApi[F[_]] extends Routes[F]
 
 object ThumbnailApi:
-  def make[F[_]: Monad](storage: ThumbnailStorage[F]): ThumbnailApi[F] = new LiveThumbnailApi(storage)
+  def make[F[_]: Monad](thumbnails: ThumbnailStorage[F]): ThumbnailApi[F] = new LiveThumbnailApi(thumbnails)
 
-  final private class LiveThumbnailApi[F[_]: Monad](storage: ThumbnailStorage[F]) extends ThumbnailApi[F] with Http4sDsl[F]:
+  final private class LiveThumbnailApi[F[_]: Monad](thumbnails: ThumbnailStorage[F]) extends ThumbnailApi[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ (GET | HEAD) -> Root / "thumbnails" / Location(location) / Version(version) => Route.public {
-          storage.readThumbnail(location, version = version).flatMap:
+          thumbnails.readThumbnail(location, version = version).flatMap:
             case ReadResult.Read(bytes) =>
               val matches  = request.headers.get[`If-None-Match`].exists(_.tags.forall(_.exists(_.tag === version)))
               val response = if matches then NotModified() else Ok(bytes.toArray)

@@ -71,12 +71,12 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class Refs():
     val compositionReads: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
 
-  private def buildRepository(refs: Refs, result: IO[CompositionResult]): AlbumCompositionRepository.MembershipRead[IO] =
-    new AlbumCompositionRepository.MembershipRead[IO]:
+  private def buildRepository(refs: Refs, result: IO[CompositionResult]): AlbumCompositionRepository.MembershipReader[IO] =
+    new AlbumCompositionRepository.MembershipReader[IO]:
       override def readComposition(id: AlbumId): IO[CompositionResult] =
         refs.compositionReads.update(_ :+ id) >> result
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         new AssertionError("Unexpected targeted opening read").raiseError[IO, AlbumCompositionRepository.OpeningResult]
 
-  private def requestComposition(repository: AlbumCompositionRepository.MembershipRead[IO], path: String) =
+  private def requestComposition(repository: AlbumCompositionRepository.MembershipReader[IO], path: String) =
     PublicRoutes(AlbumCompositionApi.make(repository)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))

@@ -19,41 +19,41 @@ import photography.domain.album.*
 import photography.domain.layout.SpreadTemplateId
 import java.util.UUID
 import photography.ports.photo.{PhotoRepository, ThumbnailStorage}
-import photography.usecases.album.{AlbumManager, AlbumPageSize, BookExport}
-import photography.usecases.photo.{ChapterPhotoInventory, PhotoManager, PhotoWriteRecovery}
+import photography.usecases.album.{AlbumManager, AlbumPageSize, BookExporter}
+import photography.usecases.photo.{ChapterPhotoInventoryReader, PhotoManager, PhotoWriteReconciler}
 import photography.ports.album.{AlbumRepository, AlbumCompositionRepository, CountryRepository}
 import photography.usecases.chapter.ChapterMetadataManager
-import photography.usecases.photo.ChapterPhotoImport
-import photography.usecases.photo.{AlbumPhotoEvents, PhotoInventory}
-import photography.usecases.chapter.ChapterPlanning
+import photography.usecases.photo.ChapterPhotoImporter
+import photography.usecases.photo.{AlbumPhotoEventPublisher, PhotoInventoryReader}
+import photography.usecases.chapter.ChapterPlanner
 import photography.ports.spread.SpreadTemplateRepository
 import photography.usecases.spread.SpreadManager
 import photography.usecases.cover.CoverManager
 import photography.adapters.imageio.ImageIoPhotoThumbnailGenerator
 import photography.adapters.sqlite.gear.SqliteGearRepository
 import photography.usecases.gear.GearManager
-import photography.usecases.chapter.ChapterManager
-import photography.usecases.editing.{EditingAccess, EditorSessionManager}
+import photography.usecases.chapter.ChapterGearManager
+import photography.usecases.editing.{EditingGuard, EditorSessionManager}
 import io.github.iltotore.iron.autoRefine
 
 final case class Programs[F[_]](
     albums: AlbumManager[F],
     chapters: ChapterMetadataManager[F],
     gear: GearManager[F],
-    chapterGear: ChapterManager[F],
+    chapterGear: ChapterGearManager[F],
     photos: PhotoManager[F],
     templates: SpreadTemplateRepository[F],
-    inventories: ChapterPhotoInventory[F],
-    metadata: AlbumRepository.MetadataRead[F],
-    chapterMetadata: AlbumRepository.ChapterRead[F],
-    membership: AlbumCompositionRepository.MembershipRead[F],
+    inventory: ChapterPhotoInventoryReader[F],
+    albumMetadata: AlbumRepository.MetadataReader[F],
+    albumChapters: AlbumRepository.ChapterReader[F],
+    membership: AlbumCompositionRepository.MembershipReader[F],
     countries: CountryRepository[F],
-    photoEvents: AlbumPhotoEvents[F],
+    photoEvents: AlbumPhotoEventPublisher[F],
     spreads: SpreadManager[F],
     coverPlacements: CoverManager[F],
     editorSessions: EditorSessionManager[F],
-    editingAccess: EditingAccess[F],
-    bookExport: BookExport[F]
+    guard: EditingGuard[F],
+    exporter: BookExporter[F]
 )
 
 trait ProgramsBuilder[F[_]]:
@@ -63,15 +63,15 @@ object ProgramsBuilder:
   def make[F[_]: Async: Logger: Clock: IdGenerator](
       sqlite: Transactor[F],
       pageSize: AlbumPageSize,
-      photoRepository: PhotoRepository[ConnectionIO],
+      photos: PhotoRepository[ConnectionIO],
       thumbnails: ThumbnailStorage[F],
       quality: ThumbnailQuality
-  ): ProgramsBuilder[F] = new LiveProgramsBuilder(sqlite, pageSize, photoRepository, thumbnails, quality)
+  ): ProgramsBuilder[F] = new LiveProgramsBuilder(sqlite, pageSize, photos, thumbnails, quality)
 
   final private class LiveProgramsBuilder[F[_]: Async: Logger: Clock: IdGenerator](
       sqlite: Transactor[F],
       pageSize: AlbumPageSize,
-      photoRepository: PhotoRepository[ConnectionIO],
+      photos: PhotoRepository[ConnectionIO],
       thumbnails: ThumbnailStorage[F],
       quality: ThumbnailQuality
   ) extends ProgramsBuilder[F]:
@@ -80,60 +80,59 @@ object ProgramsBuilder:
       override def run[A](program: ConnectionIO[A]): F[A]     = program.transact(sqlite)
       override def resolve[A](program: ConnectionIO[A]): F[A] = program.transact(sqlite)
 
-    private val templates         = SqliteSpreadTemplateRepository.make[F](sqlite)
-    private val albumComposition  = SqliteAlbumCompositionRepository.make
-    private val chapterRepository = SqliteChapterRepository.make
-    private val albumRepository   = SqliteAlbumRepository.make[F](sqlite)
-    private val placements        = SqlitePhotoPlacementRepository.make
-    private val spreadRepository  = SqliteSpreadRepository.make
-    private val coverRepository   = SqliteCoverRepository.make
-    private val coverManager      = CoverManager.make(coverRepository, placements)
-    private val inventory         = PhotoInventory.make[F, ConnectionIO](photoRepository, placements, chapterRepository)
-    private val planning          = ChapterPlanning.make(templates)
-    private val gearRepository    = SqliteGearRepository.make[F](sqlite)
-    private val storage           = FilePhotoStorage.make[F]
-    private val generator         = ImageIoPhotoThumbnailGenerator.make[F](quality)
-    private val membership        = SqliteAlbumCompositionRepository.makeMembershipRead[F](sqlite)
-    private val photoTargets      = SqlitePhotoPlacementRepository.makeTargetRead[F](sqlite)
-    private val recovery          = PhotoWriteRecovery.make(photoRepository, thumbnails)
+    private val templates        = SqliteSpreadTemplateRepository.make[F](sqlite)
+    private val composition      = SqliteAlbumCompositionRepository.make
+    private val chapters         = SqliteChapterRepository.make
+    private val albums           = SqliteAlbumRepository.make[F](sqlite)
+    private val placements       = SqlitePhotoPlacementRepository.make
+    private val spreads          = SqliteSpreadRepository.make
+    private val covers           = SqliteCoverRepository.make
+    private val coverPlacements  = CoverManager.make(covers, placements)
+    private val inventory        = PhotoInventoryReader.make[F, ConnectionIO](photos, placements, chapters)
+    private val planner          = ChapterPlanner.make(templates)
+    private val gear             = SqliteGearRepository.make[F](sqlite)
+    private val originals        = FilePhotoStorage.make[F]
+    private val generator        = ImageIoPhotoThumbnailGenerator.make[F](quality)
+    private val membership       = SqliteAlbumCompositionRepository.makeMembershipReader[F](sqlite)
+    private val placementTargets = SqlitePhotoPlacementRepository.makeTargetReader[F](sqlite)
+    private val reconciler       = PhotoWriteReconciler.make(photos, thumbnails)
 
     override def build: Resource[F, Programs[F]] =
       for
         mutex    <- Resource.eval(Mutex[F])
-        sessions <- Resource.eval(buildSessions(using mutex))
-        events   <- Resource.eval(AlbumPhotoEvents.make(albumRepository))
-        imports  <- buildImports(events)(using mutex)
-        exports <- Resource.eval(BookExport.make(albumRepository, albumComposition, chapterRepository, coverManager, photoRepository, gearRepository))
+        sessions <- Resource.eval(buildSessionManager(using mutex))
+        events   <- Resource.eval(AlbumPhotoEventPublisher.make(albums))
+        importer <- buildImporter(events)(using mutex)
+        exporter <- Resource.eval(BookExporter.make(albums, composition, chapters, coverPlacements, photos, gear))
       yield
         given Mutex[F] = mutex
-        val gear       = GearManager.make(gearRepository, chapterRepository)
         Programs(
-          albums = AlbumManager.make(albumRepository, templates, pageSize),
-          chapters = ChapterMetadataManager.make(albumRepository, chapterRepository, planning, imports, photoRepository),
-          gear = gear,
-          chapterGear = ChapterManager.make(chapterRepository, gearRepository),
-          photos = PhotoManager.make(storage, thumbnails, photoRepository, generator, recovery),
+          albums = AlbumManager.make(albums, templates, pageSize),
+          chapters = ChapterMetadataManager.make(albums, chapters, planner, importer, photos),
+          gear = GearManager.make(gear, chapters),
+          chapterGear = ChapterGearManager.make(chapters, gear),
+          photos = PhotoManager.make(originals, thumbnails, photos, generator, reconciler),
           templates = templates,
-          inventories = ChapterPhotoInventory.make(inventory, imports),
-          metadata = albumRepository,
-          chapterMetadata = albumRepository,
+          inventory = ChapterPhotoInventoryReader.make(inventory, importer),
+          albumMetadata = albums,
+          albumChapters = albums,
           membership = membership,
           countries = SqliteCountryRepository.make[F](sqlite),
           photoEvents = events,
-          spreads = SpreadManager.make(templates, albumComposition, spreadRepository, placements, defaultPhotoLayout),
-          coverPlacements = coverManager,
+          spreads = SpreadManager.make(templates, composition, spreads, placements, defaultPhotoLayout),
+          coverPlacements = coverPlacements,
           editorSessions = sessions,
-          editingAccess = EditingAccess.make(sessions, membership, photoTargets),
-          bookExport = exports
+          guard = EditingGuard.make(sessions, membership, placementTargets),
+          exporter = exporter
         )
 
-    private def buildImports(events: AlbumPhotoEvents[F])(using Mutex[F]) =
+    private def buildImporter(events: AlbumPhotoEventPublisher[F])(using Mutex[F]) =
       val buildManager = (guarded: Transaction[ConnectionIO, F]) =>
         given Transaction[ConnectionIO, F] = guarded
-        PhotoManager.make(storage, thumbnails, photoRepository, generator, recovery)
-      ChapterPhotoImport.make(buildManager, recovery, events)
+        PhotoManager.make(originals, thumbnails, photos, generator, reconciler)
+      ChapterPhotoImporter.make(buildManager, reconciler, events)
 
-    private def buildSessions(using Mutex[F]) =
+    private def buildSessionManager(using Mutex[F]) =
       EditorSessionManager.make[F](lease = 30L)
 
   private val defaultPhotoLayout = SpreadTemplateId(UUID.fromString("00000000-0000-0000-0000-000000000113"))

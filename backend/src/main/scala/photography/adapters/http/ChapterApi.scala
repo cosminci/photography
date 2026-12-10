@@ -15,12 +15,12 @@ import org.http4s.dsl.Http4sDsl
 import photography.domain.album.*
 import photography.usecases.chapter.ChapterMetadataManager
 import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
-import photography.usecases.photo.ChapterPhotoImport.Scheduling
+import photography.usecases.photo.ChapterPhotoImporter.Scheduling
 import photography.ports.album.AlbumRepository
 import photography.domain.gear.*
-import photography.usecases.chapter.ChapterManager
-import photography.usecases.chapter.ChapterManager.{GearReadResult, GearReplaceResult}
-import photography.usecases.editing.EditingAccess.Protection
+import photography.usecases.chapter.ChapterGearManager
+import photography.usecases.chapter.ChapterGearManager.{GearReadResult, GearReplaceResult}
+import photography.usecases.editing.EditingGuard.Protection
 
 import java.time.{DateTimeException, LocalDate}
 import java.time.temporal.ChronoUnit
@@ -30,15 +30,15 @@ trait ChapterApi[F[_]] extends Routes[F]
 object ChapterApi:
   def make[F[_]: Async](
       chapters: ChapterMetadataManager[F],
-      metadata: AlbumRepository.ChapterRead[F],
-      gear: ChapterManager[F]
+      albumChapters: AlbumRepository.ChapterReader[F],
+      gear: ChapterGearManager[F]
   ): ChapterApi[F] =
-    new LiveChapterApi(chapters, metadata, gear)
+    new LiveChapterApi(chapters, albumChapters, gear)
 
   final private class LiveChapterApi[F[_]: Async](
       chapters: ChapterMetadataManager[F],
-      metadata: AlbumRepository.ChapterRead[F],
-      gear: ChapterManager[F]
+      albumChapters: AlbumRepository.ChapterReader[F],
+      gear: ChapterGearManager[F]
   ) extends ChapterApi[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(album) / "chapters" / CanonicalId(chapter) / "description" =>
@@ -141,7 +141,7 @@ object ChapterApi:
       case GearCatalog.Failure.IncompatibleLens   => "Select lenses with a compatible mount and coverage"
 
     private def respondWithChapters(id: AlbumId) =
-      metadata.readChapters(id).flatMap:
+      albumChapters.readChapters(id).flatMap:
         case AlbumRepository.ChaptersResult.Found(chapterMetadata) => Ok(Json.obj("chapters" -> Json.arr(chapterMetadata.map(encodeChapter)*)))
         case AlbumRepository.ChaptersResult.AlbumNotFound          => respondAlbumNotFound
         case _: AlbumRepository.ChaptersResult.Failed              => respondServiceFailure

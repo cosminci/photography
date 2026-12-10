@@ -8,8 +8,8 @@ import munit.CatsEffectSuite
 import org.http4s.{MediaType, Request, ServerSentEvent, Status, Uri}
 import org.typelevel.ci.CIString
 import photography.domain.album.{AlbumId, ChapterId}
-import photography.usecases.photo.AlbumPhotoEvents
-import photography.usecases.photo.AlbumPhotoEvents.{Event, SubscribeResult}
+import photography.usecases.photo.AlbumPhotoEventPublisher
+import photography.usecases.photo.AlbumPhotoEventPublisher.{Event, SubscribeResult}
 import java.util.UUID
 
 final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
@@ -22,11 +22,11 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
     val subscription = Resource.make(IO.unit)(_ => refs.subscriptionReleased.set(true))
     val albumEvents  = Stream.resource(subscription) >>
       (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
-    val photoEvents = buildAlbumPhotoEvents(refs, SubscribeResult.Opened(albumEvents))
+    val publisher = buildPublisher(refs, SubscribeResult.Opened(albumEvents))
 
     TestControl.executeEmbed {
       for
-        response             <- PublicRoutes(AlbumPhotoEventsApi.make(photoEvents)).orNotFound.run(Request[IO](uri = uri))
+        response             <- PublicRoutes(AlbumPhotoEventsApi.make(publisher)).orNotFound.run(Request[IO](uri = uri))
         streamedEvents       <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
         subscriptionReleased <- refs.subscriptionReleased.get
         requested            <- refs.subscriptions.get
@@ -48,7 +48,7 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
       SubscribeResult.Failed[IO]()        -> Status.InternalServerError
     ).traverse_ { case (result, expectedStatus) =>
       val refs = Refs()
-      val app  = PublicRoutes(AlbumPhotoEventsApi.make(buildAlbumPhotoEvents(refs, result))).orNotFound
+      val app  = PublicRoutes(AlbumPhotoEventsApi.make(buildPublisher(refs, result))).orNotFound
 
       for
         response  <- app.run(Request[IO](uri = uri))
@@ -67,7 +67,8 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
     val subscriptionReleased: Ref[IO, Boolean]  = Ref.unsafe(a = false)
     val subscriptions: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
 
-  private def buildAlbumPhotoEvents(refs: Refs, result: SubscribeResult[IO]) =
-    new AlbumPhotoEvents[IO]:
-      override def subscribe(id: AlbumId): IO[SubscribeResult[IO]]       = refs.subscriptions.update(_ :+ id).as(result)
-      override def invalidate(id: AlbumId, chapter: ChapterId): IO[Unit] = new AssertionError("Unexpected invalidation").raiseError[IO, Unit]
+  private def buildPublisher(refs: Refs, result: SubscribeResult[IO]) =
+    new AlbumPhotoEventPublisher[IO]:
+      override def subscribe(id: AlbumId): IO[SubscribeResult[IO]]                   = refs.subscriptions.update(_ :+ id).as(result)
+      override def publishInventoryChange(id: AlbumId, chapter: ChapterId): IO[Unit] =
+        new AssertionError("Unexpected invalidation").raiseError[IO, Unit]
