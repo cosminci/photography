@@ -30,6 +30,10 @@ Dagger uses a 20 GB GC target, not a hard quota for active builds. The volume an
 
 SIGKILL or Docker failure can leave resources behind. Inspect containers labelled `dagger.ephemeral=true` and their attached volumes before removing idle resources; never remove another active invocation.
 
+## Dependency updates
+
+If green Dependabot PRs stop merging, check Actions policies: the auto-merge workflow needs a workflow-scoped `pull_request_target` exception and its pinned `dependabot/fetch-metadata` action allowed. Keep required checks enabled; major and unclassified updates stay manual.
+
 ## Actions cache
 
 `build.yml` verifies affected PR components and runs full verification on main pushes or manual dispatch. Set the manual `cache` input to false for an uncached comparison. Main verification and publication restore trusted main caches without saving.
