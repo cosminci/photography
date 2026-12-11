@@ -4,22 +4,21 @@ Dagger checks the affected backend, frontend and pipeline components and builds 
 
 ```mermaid
 flowchart TD
-  Git["Git merge-base to HEAD"] --> Selection["Select affected components"]
-  Selection --> Backend["Backend checks"]
-  Selection --> Frontend["Frontend checks"]
-  Selection --> Pipeline["Dagger policy and launcher checks"]
-  All["verify --all"] --> Backend & Frontend & Pipeline
-  Assets["Build browser assets"] --> Backend
-  Assets --> Stage["Stage backend with browser assets"]
-  Stage --> Image["Build runtime image"]
-  Image --> Publish["Publish versioned image"]
+  subgraph Verification
+    Git["Git merge-base to HEAD"] --> Selection["Select affected components"]
+    All["verify --all"] & Selection --> Backend["Backend"] & Frontend["Frontend"] & Pipeline["Pipeline"]
+  end
+  subgraph Delivery["Image delivery"]
+    Assets["Browser assets"] --> Image["Runtime image"] --> Publish["Versioned image"]
+  end
+  Assets -.->|Packaged by| Backend
 ```
 
 ## Selection and execution
 
 Selection follows path ownership, not extension. An ordinary product-doc change selects nothing; a Markdown change under shared infrastructure can select all components.
 
-Selected components execute in backend, frontend, pipeline order. Failure stops the run; selecting pipeline also checks the local launcher and verification scripts, whereas the direct pipeline check runs only Dagger policy tests.
+Selecting pipeline through `verify` also checks the local launcher and verification scripts; the direct pipeline check runs only Dagger policy tests.
 
 The backend check builds browser assets before testing the backend because the backend packages those assets. The frontend check independently validates browser code and its production build; selecting backend alone does not run frontend tests.
 

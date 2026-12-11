@@ -31,6 +31,6 @@ bash scripts/verify origin/main
 
 [The wrapper](scripts/verify) checks changed Markdown, validates the Dagger module on the host and runs selected component gates. Direct Dagger verification omits those host checks; use its all-component mode in addition when shared impact is uncertain.
 
-The [pre-push hook](.githooks/pre-push) requires the outgoing revision to be checked-out HEAD with no tracked or non-ignored changes. Feature pushes compare against fetched remote main; an existing remote-main update compares against its previous revision.
+The [pre-push hook](.githooks/pre-push) requires the outgoing revision to be checked-out HEAD with no tracked or non-ignored changes.
 
 Preserve signing and repository identity when you publish.

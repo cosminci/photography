@@ -10,15 +10,13 @@ python3 scripts/local.py
 
 Every launch copies the newest verified Album Layout Studio checkpoint into a new local database and thumbnail directory. Local edits are discarded when the launcher stops. If it cannot restore a checkpoint, it does not start the app. It never writes to the NAS or uses the live database.
 
-Set `PHOTOGRAPHY_NAS_HOST` to change the SSH destination, `PHOTOGRAPHY_NAS_BACKUPS` to change the NAS backup directory, or `PHOTOGRAPHY_PHOTO_ROOT` to change the original-photo mount. The defaults are `root@192.168.1.3`, `/mnt/user/cache-backup`, and `/Volumes/media/photos/Travel`. The launcher sets the SQLite and thumbnail paths to the restored copy.
-
-Wait for the launcher to report both ready URLs before opening the workspace. [The launcher](../scripts/local.py) owns default ports, its database location and readiness timeout; set `PHOTOGRAPHY_PORT` and `PHOTOGRAPHY_FRONTEND_PORT` before startup when another service occupies those ports.
+[The launcher](../scripts/local.py) owns its defaults and the environment overrides for the NAS, original photos and ports. Wait for it to report both ready URLs before opening the workspace.
 
 Stop with Ctrl+C; the launcher stops its own process groups. For startup failure, inspect the reported prerequisite, port or backend error rather than stopping unrelated processes or deleting retained state.
 
 ## Frontend configuration
 
-Browser-local history keeps 10 entries by default. To change the limit, set `VITE_BOOK_HISTORY_LIMIT` to a positive safe integer before starting the development server or rebuilding the deployment assets.
+The browser-local history limit is fixed when the frontend is built or served: set `VITE_BOOK_HISTORY_LIMIT` before starting the development server or rebuilding the deployment assets.
 
 ## Run on the NAS
 
@@ -45,7 +43,7 @@ The [Unraid template](../unraid/album-layout-studio.xml) owns concrete ports, ho
 
 Keep the listener on a trusted network or behind an authenticated reverse proxy; the application does not provide user authentication.
 
-[Application configuration](../backend/src/main/resources/application.conf) owns environment settings and defaults. Set `PHOTOGRAPHY_HOST`/`PHOTOGRAPHY_PORT` for the listener and `PHOTOGRAPHY_THUMBNAIL_QUALITY` for preview quality; invalid configuration stops startup.
+[Application configuration](../backend/src/main/resources/application.conf) owns environment settings and defaults; invalid configuration stops startup.
 
 Preserve [OpenAPI headers and cache policies](http-api.openapi.json) through proxies and disable SSE buffering. Keep event connections alive; transport keepalives do not renew editing leases.
 
@@ -69,9 +67,7 @@ flowchart LR
 
 Probe `GET /health` for HTTP readiness. This establishes startup completion and reachability, not continuous database or storage health.
 
-The backend writes startup and failure diagnostics through SLF4J to process output. Capture stdout/stderr with the local terminal or NAS supervisor; retain application errors alongside migration and database-pool diagnostics when investigating failures.
-
-The photo refresh icon shows when chapter processing is queued or running. The backend logs import failures. No metrics exporter, dashboard or alert rules are configured; arrange host checks for process availability, health responses and free space on the data/thumbnail volumes.
+The backend writes diagnostics, including import failures, to process output; capture stdout/stderr with the local terminal or NAS supervisor. No metrics or alerts exist; arrange host checks for process availability, health responses and free space on the data and thumbnail volumes.
 
 ## Recovery and maintenance
 

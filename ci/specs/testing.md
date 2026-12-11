@@ -2,11 +2,9 @@
 
 ## What the automated tests prove
 
-Selection component tests prove path parsing, owner mappings, shared-infrastructure expansion, unrelated-path exclusion and canonical component order. Change these tests with the mapping: an all-component build cannot detect a path that selective verification wrongly ignores.
+Selection tests change with the path mapping: an all-component build cannot detect a path that selective verification wrongly ignores.
 
-Version component tests prove UTC generation, valid calendar dates and the [release format](contracts.md#callable-interface). They reject mutable tags, padded date components, invalid times and trailing newlines; they do not prove registry publication.
-
-Verification-wrapper tests exercise real temporary Git repositories and subprocesses, substituting expensive build commands. They prove that host checks run for docs, stage failure stops execution and the pre-push hook rejects a different outgoing revision or dirty checkout; they do not execute the Dagger engine.
+Version tests prove the [release format](contracts.md#callable-interface), not registry publication. Verification-wrapper tests use real Git repositories and subprocesses but do not execute the Dagger engine.
 
 ## Evidence limits
 

@@ -6,13 +6,11 @@ Use this runbook for authorized publication and Unraid installation/update actio
 
 Explicitly dispatch [publish](../.github/workflows/release.yml) from **main**. Only trusted maintainers should dispatch it: publishing runs repository code with `contents: write` and `packages: write`; credentials are the ephemeral Actions token, never NAS configuration.
 
-The workflow verifies the source, publishes a timestamped image and creates its matching annotated `v` Git tag. [Release workflow](../.github/workflows/release.yml) owns exact gates, registry checks and tagging; [image contracts](../ci/specs/contracts.md#consumed-boundaries) define the target platform.
+The workflow verifies the source, publishes a timestamped image and creates its matching annotated `v` Git tag. [Release workflow](../.github/workflows/release.yml) owns exact gates, registry checks and tagging.
 
 The GHCR package must be **public** for anonymous NAS and WUD pulls. GitHub repository visibility does not establish package visibility: new GHCR packages initially default to private.
 
 On the first dispatch, publication can succeed while public-visibility verification stops release tagging. Open the album-layout-studio package settings in GitHub and change its visibility to public; verify anonymous pulls, then recover the matching Git tag as below without republishing or replacing the existing image version.
-
-An existing non-public package or duplicate image/Git tag stops publication. Registry lookup errors also stop the workflow; a successful release requires both public-package visibility and an anonymous manifest read.
 
 Record the exact version, digest and revision from the workflow. If publication succeeds but tag creation/push fails, inspect the published image's `org.opencontainers.image.revision` label, confirm it equals the built main revision, and annotate **that exact commit**:
 
