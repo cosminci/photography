@@ -2,9 +2,9 @@
 
 ## Setup
 
-Install [mise](https://mise.jdx.dev/), then run `mise install` from the repository root for the [pinned toolchain](.mise.toml). Provide sbt, Python 3 and a running Docker engine; local startup also needs npm, while Dagger executes component tools inside containers.
-
-Enable publication checks once per clone:
+1. Install [mise](https://mise.jdx.dev/), sbt, Python 3 and Docker.
+2. From the repository root, run `mise install` for the [pinned toolchain](.mise.toml).
+3. Enable the pre-push hook, which runs the publication check below on every push:
 
 ```sh
 git config core.hooksPath .githooks
@@ -29,8 +29,6 @@ git fetch origin main
 bash scripts/verify origin/main
 ```
 
-[The wrapper](scripts/verify) checks changed Markdown, validates the Dagger module on the host and runs selected component gates. Direct Dagger verification omits those host checks; use its all-component mode in addition when shared impact is uncertain.
-
-The [pre-push hook](.githooks/pre-push) requires the outgoing revision to be checked-out HEAD with no tracked or non-ignored changes.
+Direct Dagger verification omits [the wrapper](scripts/verify)'s host checks. When shared impact is uncertain, also run `dagger call verify --all`.
 
 Preserve signing and repository identity when you publish.

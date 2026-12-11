@@ -12,4 +12,4 @@ Version tests prove the [release format](contracts.md#callable-interface), not r
 
 Validate changed container hooks by executing the affected gates against the committed candidate. A successful application gate proves that build path, not unexecuted hooks; image assembly needs a build, and publication needs an authorized registry operation.
 
-Use the shared [test nomenclature](../../specs/testing.md#nomenclature). Keep individual command results in change evidence rather than this document.
+Use the shared [test nomenclature](../../specs/testing.md#nomenclature).

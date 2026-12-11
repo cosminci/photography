@@ -2,17 +2,14 @@
 
 ## Run locally
 
-Install the [contributor toolchain](../CONTRIBUTING.md#setup) and configure noninteractive SSH access to the NAS. Run from the repository root:
-
-```sh
-python3 scripts/local.py
-```
+1. Install the [contributor toolchain](../CONTRIBUTING.md#setup) and configure noninteractive SSH access to the NAS.
+2. From the repository root, run `python3 scripts/local.py`.
+3. Wait for both ready URLs, then open the workspace.
+4. Stop with Ctrl+C; the launcher stops only its own process groups.
 
 Every launch copies the newest verified Album Layout Studio checkpoint into a new local database and thumbnail directory. Local edits are discarded when the launcher stops. If it cannot restore a checkpoint, it does not start the app. It never writes to the NAS or uses the live database.
 
-[The launcher](../scripts/local.py) owns its defaults and the environment overrides for the NAS, original photos and ports. Wait for it to report both ready URLs before opening the workspace.
-
-Stop with Ctrl+C; the launcher stops its own process groups. For startup failure, inspect the reported prerequisite, port or backend error rather than stopping unrelated processes or deleting retained state.
+[The launcher](../scripts/local.py) owns its defaults and the environment overrides for the NAS, original photos and ports. On startup failure, fix the reported prerequisite, port or backend error; never stop unrelated processes or delete retained state.
 
 ## Frontend configuration
 
@@ -49,9 +46,11 @@ Preserve [OpenAPI headers and cache policies](http-api.openapi.json) through pro
 
 ## Editing access and recovery
 
-For a blocked extra tab, close the active tab and allow automatic binding retry; after a browser crash, wait for access expiry. Do not clear remembered browser identity as a substitute for releasing the binding.
+- Extra tab blocked: close the active tab; binding retries automatically. After a browser crash, wait for access to expire. Never clear remembered browser identity to release a binding.
 
-After backend restart or access loss, reconnect, reload saved state and review retained drafts before resubmitting. [Mutation authority](design.md#protected-mutation-admission) explains access lifetimes; [presentation recovery](design.md#presentation-at-the-backend-boundary) explains draft handling.
+- Backend restart or access loss: reconnect, reload saved state, then review retained drafts before resubmitting.
+
+[Mutation authority](design.md#protected-mutation-admission) explains access lifetimes; [presentation recovery](design.md#presentation-at-the-backend-boundary) explains draft handling.
 
 ## Readiness, logs and metrics
 
@@ -71,22 +70,26 @@ The backend writes diagnostics, including import failures, to process output; ca
 
 ## Recovery and maintenance
 
-1. Pause automatic replacement and stop the sole backend; confirm no process still uses its database.
-2. Back up both the data directory, including SQLite sidecars, and referenced thumbnails in one stopped-state checkpoint. Include image version/digest and deployment configuration; retain originals through their independent backup.
-3. Verify both directories are present before restarting or updating.
+Back up:
 
-For failed startup, preserve logs and the failed database/thumbnail pair before intervention. Migration, configuration and permission failures do not authorize deleting state or reseeding.
+1. Pause automatic replacement and stop the backend; confirm no process still uses its database.
+2. Copy the data directory, including SQLite sidecars, and the thumbnail directory as one stopped-state checkpoint. Record the image version and deployment configuration; originals have their own backup.
+3. Verify both directories are in the checkpoint before restarting or updating.
 
-To restore, keep the backend stopped and replacement paused, select a compatible image and matching checkpoint, restore both directories and verify runtime access. Start that version, check health, saved albums and thumbnail delivery, then reenable replacement.
+Restore, with the backend stopped and replacement paused:
 
-An older image does not reverse migrations. Restoring an earlier checkpoint can lose later edits; obtain authorization for that loss and never combine it with journals that claim newer saved work.
+1. Select a compatible image and its matching checkpoint.
+2. Restore both directories and verify runtime access to them.
+3. Start that version and check health, saved albums and thumbnail delivery.
+4. Reenable replacement.
 
-Use Refresh to resume interrupted source enumeration after restart. For a scheduling failure after a chapter save, retry processing rather than recreating the saved chapter.
-
-For checksum-incompatible disposable development databases, select a fresh database path or recreate only the explicitly identified disposable database. Retained spike data, NAS state and original photographs require their owner's authorization before replacement.
-
-Before first deployment, schema/data evolution can update the initial migrations with migrated repository-seam evidence. Once deployed, preserve applied migrations and add versioned changes with upgrade evidence; retained spike data is not disposable merely because production has not started.
+- Failed startup: preserve logs and the failed database/thumbnail pair first. Migration, configuration and permission failures never justify deleting state.
+- An older image does not reverse migrations. Restoring an earlier checkpoint loses later edits; get authorization first, and never combine it with journals that claim newer work.
+- Never edit an applied migration; add a versioned migration with upgrade evidence.
+- Interrupted processing after restart, or a scheduling failure after a chapter save: use Refresh. Do not recreate the chapter.
 
 ## Print handoff
 
-Export the saved book after editing stops. Open the empty Saal InDesign template, then run [place-spreads.jsx](../scripts/indesign/place-spreads.jsx) or [place-cover.jsx](../scripts/indesign/place-cover.jsx) against the same exported JSON; InDesign resolves local print resources.
+1. Stop editing, then export the saved book.
+2. Open the empty Saal InDesign template.
+3. Run [place-spreads.jsx](../scripts/indesign/place-spreads.jsx) and [place-cover.jsx](../scripts/indesign/place-cover.jsx) against the same exported JSON.

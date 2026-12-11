@@ -66,7 +66,9 @@ sequenceDiagram
   Note over Chapters,Saved: Shared mutation coordination
   Chapters->>Saved: Commit chapter<br/>Source replacement also records retirements<br/>and removes old photo references
   break Commit failed or uncertain
-    Chapters->>Import: Suspend import after an uncertain source change
+    opt Source change outcome uncertain
+      Chapters->>Import: Suspend chapter import
+    end
     Chapters-->>Caller: Failed
   end
   Note over Chapters,Import: Coordination released
@@ -76,7 +78,7 @@ sequenceDiagram
   Chapters-->>Caller: Saved + scheduling outcome
 ```
 
-- A scheduling failure does not undo the saved chapter; Refresh retries processing.
+- A scheduling failure does not undo the saved chapter.
 - Chapter metadata and gear selection commit separately; a partial save keeps the completed owner.
 
 ## Protected mutation admission
