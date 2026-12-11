@@ -26,11 +26,11 @@ git push origin "refs/tags/v$VERSION"
 
 ## Install
 
-Read the [template](album-layout-studio.xml) and [runtime Dockerfile](../containers/photography/Dockerfile) first. Get explicit authorization, and preserve existing appdata, originals and other applications' credentials.
+Read the [template](album-layout-studio.xml) and [runtime Dockerfile](../containers/photography/Dockerfile) first. Get explicit authorization, and preserve the existing `layout-tool` container, other appdata, originals and other applications' credentials.
 
-1. Create only the approved data and thumbnail directories, writable by the runtime identity. Verify that identity can read and traverse the originals and every chapter subdirectory; share ACL inheritance alone does not prove container access.
+1. Create only the approved data and thumbnail directories, writable by the runtime identity. Verify that identity can read and traverse the originals and every chapter subdirectory; share ACL inheritance alone does not prove container access. Fix gaps with narrowly scoped permissions.
 2. Confirm the version is anonymously pullable from GHCR; public images need no Docker login or WUD registry credentials.
-3. Copy `unraid/album-layout-studio.xml` to `/boot/config/plugins/dockerMan/templates-user/my-album-layout-studio.xml`. In the Docker page, replace `REPLACE_WITH_PUBLISHED_VERSION` with a published version and confirm read-only originals and both writable mounts.
+3. Copy `unraid/album-layout-studio.xml` to `/boot/config/plugins/dockerMan/templates-user/my-album-layout-studio.xml`. In the Docker page, replace `REPLACE_WITH_PUBLISHED_VERSION` with a published version and confirm read-only originals and both writable mounts. After saving, confirm the template still has its restart policy, log limits and WUD labels.
 4. Arrange [stopped-state checkpoints](../specs/operational.md#recovery-and-maintenance) before allowing unattended replacement; WUD labels do not create backups.
 5. Apply once, then run the checks below.
 

@@ -42,7 +42,7 @@ flowchart LR
   Snapshot -->|Save when the workflow allows| Actions
 ```
 
-- The cache speeds up builds without weakening proof: verification reruns every backend test and measures coverage from that run.
+- The cache speeds up builds without weakening proof: verification reruns every backend test and measures coverage from that run. Release compilation stays uninstrumented.
 - GitHub's native branch scope isolates untrusted PR saves from main.
 - Publication restores only, so a release never writes cache state.
 - Keys change with dependency and toolchain generations, without fallback across them, so obsolete generations expire under GitHub's free eviction policy instead of needing paid storage.

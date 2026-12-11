@@ -36,7 +36,8 @@ flowchart TB
   Chapters --> ChapterOpening["Chapter opening"]
   Chapters --> Spreads["Ordered photo spreads"]
   Chapters --> Collection["Chapter photo collection<br/>Photo identity and caption"]
-  Opening & ChapterOpening & Spreads & Cover -->|Place; do not own| Collection
+  ChapterOpening & Spreads -->|Place from own chapter; do not own| Collection
+  Opening & Cover -->|Place from any chapter; do not own| Collection
   Catalogs["Shared template, camera and lens catalogs"] -->|Referenced by identity| Chapters & Spreads
 ```
 
@@ -65,7 +66,10 @@ sequenceDiagram
   Caller->>Chapters: Create or update chapter
   Note over Chapters,Saved: Shared mutation coordination
   Chapters->>Saved: Commit chapter<br/>Source replacement also records retirements<br/>and removes old photo references
-  break Commit failed or uncertain
+  opt Acknowledgement lost
+    Chapters->>Saved: Reread to resolve the outcome
+  end
+  break Commit failed or still unresolved
     opt Source change outcome uncertain
       Chapters->>Import: Suspend chapter import
     end
@@ -101,6 +105,8 @@ sequenceDiagram
   end
 ```
 
+- A browser profile edits through one tab; a session owns at most one spread or the whole Cover. Other sessions keep read access and cannot force a takeover.
+- Session, tab binding and target grant expire independently: unbinding a tab ends neither the session nor its grant, and releasing a target does not end the session.
 - Authority is volatile: a backend restart clears sessions and grants, never saved books. [OpenAPI](http-api.openapi.json) owns binding, lease and renewal rules.
 - Edits inside a spread or Cover and destructive spread changes need that target's grant. Metadata, catalogs and nondestructive insertion or reordering do not.
 - A failed read of affected targets is a failure, never an empty set.

@@ -38,6 +38,8 @@ flowchart TB
 
 The [Unraid template](../unraid/album-layout-studio.xml) owns concrete ports, host paths, mount modes and WUD labels; the [runtime Dockerfile](../containers/photography/Dockerfile) owns the process identity and image defaults. Follow the [operator runbook](../unraid/README.md) to publish, install or update.
 
+Keep the SQLite data mount on NAS-local storage; never run live SQLite over a network filesystem.
+
 Keep the listener on a trusted network or behind an authenticated reverse proxy; the application does not provide user authentication.
 
 [Application configuration](../backend/src/main/resources/application.conf) owns environment settings and defaults; invalid configuration stops startup.
@@ -73,7 +75,7 @@ The backend writes diagnostics, including import failures, to process output; ca
 Back up:
 
 1. Pause automatic replacement and stop the backend; confirm no process still uses its database.
-2. Copy the data directory, including SQLite sidecars, and the thumbnail directory as one stopped-state checkpoint. Record the image version and deployment configuration; originals have their own backup.
+2. Copy the data directory, including SQLite sidecars, and the thumbnail directory as one stopped-state checkpoint. Record the image version, digest and deployment configuration; originals have their own backup.
 3. Verify both directories are in the checkpoint before restarting or updating.
 
 Restore, with the backend stopped and replacement paused:
@@ -91,5 +93,5 @@ Restore, with the backend stopped and replacement paused:
 ## Print handoff
 
 1. Stop editing, then export the saved book.
-2. Open the empty Saal InDesign template.
-3. Run [place-spreads.jsx](../scripts/indesign/place-spreads.jsx) and [place-cover.jsx](../scripts/indesign/place-cover.jsx) against the same exported JSON.
+2. Open the empty Saal spreads template and run [place-spreads.jsx](../scripts/indesign/place-spreads.jsx) with the exported JSON.
+3. Open the empty Saal cover template and run [place-cover.jsx](../scripts/indesign/place-cover.jsx) with the same JSON.
