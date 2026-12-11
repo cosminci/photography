@@ -1,6 +1,6 @@
 import com.typesafe.sbt.packager.universal.UniversalPlugin.autoImport.{stagingDirectory => packagingStagingDirectory}
 
-ThisBuild / scalaVersion := "3.10.0"
+ThisBuild / scalaVersion := "3.10.1"
 ThisBuild / organization := "com.cosminci"
 ThisBuild / version      := "0.1.0"
 
