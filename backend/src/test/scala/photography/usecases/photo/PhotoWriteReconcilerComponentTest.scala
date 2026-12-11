@@ -169,17 +169,17 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       val reconciler = buildReconciler(refs, pending = pending, cleaning = cleaning)
       val program    =
         for
-          worker    <- reconciler.reconcileUnfinished.start
-          _         <- deleted.get
-          _         <- worker.cancel
-          outcome   <- worker.join
-          attempted <- refs.completed.get
-          retried   <- buildReconciler(refs, pending = pending).reconcileUnfinished
-          completed <- refs.completed.get
+          worker      <- reconciler.reconcileUnfinished.start
+          _           <- deleted.get
+          _           <- worker.cancel
+          outcome     <- worker.join
+          attempted   <- refs.completed.get
+          retryResult <- buildReconciler(refs, pending = pending).reconcileUnfinished
+          completed   <- refs.completed.get
         yield
           assert(outcome.isCanceled)
           assertEquals(attempted, Vector.empty)
-          assertEquals(retried, ReconcileResult.Reconciled)
+          assertEquals(retryResult, ReconcileResult.Reconciled)
           assertEquals(completed, Vector(writeId))
 
       TestControl.executeEmbed(program)

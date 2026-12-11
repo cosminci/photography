@@ -216,16 +216,16 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
             maybeAcquired <- acquired.tryGet
             _             <- finish.complete(())
             _             <- canceling.joinWithNever
-            saved         <- writing.joinWithNever
-            rejected      <- queued.joinWithNever
+            writeResult   <- writing.joinWithNever
+            queuedResult  <- queued.joinWithNever
             _             <- acquiring.joinWithNever
             observed      <- acquired.get
             calls         <- refs.calls.get
           yield
             assertEquals(maybeCanceled, none[Unit])
             assertEquals(maybeAcquired, none[Int])
-            assertEquals(saved, Result.Completed(()))
-            assertEquals(rejected, Result.Rejected[Unit](Failure.StaleSession))
+            assertEquals(writeResult, Result.Completed(()))
+            assertEquals(queuedResult, Result.Rejected[Unit](Failure.StaleSession))
             waiting match
               case Outcome.Canceled() => ()
               case other              => fail(s"Expected canceled waiter, obtained $other")
