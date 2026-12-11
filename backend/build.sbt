@@ -61,7 +61,7 @@ lazy val root = (project in file("."))
       "org.typelevel"           %% "doobie-hikari"             % "1.0.0-RC13",
       "com.github.pureconfig"   %% "pureconfig-core"           % "0.17.12",
       "com.github.pureconfig"   %% "pureconfig-generic-scala3" % "0.17.11",
-      "com.github.pureconfig"   %% "pureconfig-cats-effect"    % "0.17.11",
+      "com.github.pureconfig"   %% "pureconfig-cats-effect"    % "0.17.12",
       "com.github.pureconfig"   %% "pureconfig-http4s"         % "0.17.11",
       "com.github.pureconfig"   %% "pureconfig-ip4s"           % "0.17.11",
       "com.github.geirolz"      %% "fly4s"                     % "2.0.0",
