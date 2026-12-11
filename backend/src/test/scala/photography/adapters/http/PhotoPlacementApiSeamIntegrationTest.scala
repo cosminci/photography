@@ -15,7 +15,7 @@ import photography.domain.editing.*
 import photography.domain.layout.*
 import photography.usecases.cover.CoverManager.Composition
 import photography.usecases.cover.CoverManager
-import photography.usecases.editing.EditingAccess
+import photography.usecases.editing.EditingGuard
 import photography.usecases.spread.SpreadManager
 import java.util.UUID
 import java.nio.charset.StandardCharsets
@@ -134,8 +134,8 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(statuses, Vector(Status.Ok, Status.Ok))
       assertEquals(calls, Vector(PlacementCall.SetBleed(album, spread.id, enabled = true), PlacementCall.SetSpineOwner(album, SpineOwner.Back)))
       val expectedAdmissions = Vector(
-        (connection, EditingAccess.Protection.OwnSpread(EditingTarget.Spread(spread.id)), grant.some),
-        (connection, EditingAccess.Protection.OwnSpread(EditingTarget.Cover(album)), grant.some)
+        (connection, EditingGuard.Protection.OwnSpread(EditingTarget.Spread(spread.id)), grant.some),
+        (connection, EditingGuard.Protection.OwnSpread(EditingTarget.Cover(album)), grant.some)
       )
       assertEquals(admissions, expectedAdmissions)
 
@@ -150,7 +150,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     (changes ++ settings).foreach { case (request, target) =>
-      assertEquals(api.definition.routes.lift(request).map(_.access), Routes.Access.Editor(EditingAccess.Protection.OwnSpread(target)).some)
+      assertEquals(api.definition.routes.lift(request).map(_.access), Routes.Access.Editor(EditingGuard.Protection.OwnSpread(target)).some)
     }
     Vector(coverPath, spreadPath).foreach: path =>
       assertEquals(api.definition.routes.lift(Request[IO](Method.GET, Uri.unsafeFromString(path))).map(_.access), Routes.Access.Public.some)
@@ -594,7 +594,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       val feedback  = responses.map { case (status, body) => (status, hasFeedback(body)) }
       assertEquals(feedback, Vector.fill(responses.size)((Status.BadRequest, true)))
       assertEquals(calls, Vector.empty[PlacementCall])
-      assertEquals(admissions, Vector.empty[(EditorConnection, EditingAccess.Protection, Option[GrantId])])
+      assertEquals(admissions, Vector.empty[(EditorConnection, EditingGuard.Protection, Option[GrantId])])
 
   test("should exclude noncanonical path identities without calling application services"):
     val refs              = Refs()
@@ -674,7 +674,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     case SetSpineOwner(album: AlbumId, owner: SpineOwner)
   final private case class Refs():
     val calls: Ref[IO, Vector[PlacementCall]] = Ref.unsafe(a = Vector.empty[PlacementCall])
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingAccess.Protection, grant: Option[GrantId])]] =
+    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingGuard.Protection, grant: Option[GrantId])]] =
       Ref.unsafe(Vector.empty)
   final private case class Api(definition: Routes[IO], http: HttpRoutes[IO])
 
@@ -727,15 +727,15 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
           request: SpreadManager.Edit
       ): IO[SpreadManager.PlacementResult] =
         refs.calls.update(_ :+ PlacementCall.Edit(id, spread, request)).as(spreadResult)
-    val access = new EditingAccess[IO]:
-      override def run[A](
+    val guard = new EditingGuard[IO]:
+      override def runAuthorized[A](
           editor: EditorConnection,
-          protection: EditingAccess.Protection,
+          protection: EditingGuard.Protection,
           maybeGrant: Option[GrantId]
-      )(write: IO[A]): IO[EditingAccess.Result[A]] =
-        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
+      )(write: IO[A]): IO[EditingGuard.Result[A]] =
+        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
     val definitions = PhotoPlacementApi.make(spreads, covers)
-    Api(definitions, Routes.make(access)(definitions))
+    Api(definitions, Routes.make(guard)(definitions))
 
   private def send(api: Api, request: Request[IO]) =
     val authenticated = request.putHeaders(

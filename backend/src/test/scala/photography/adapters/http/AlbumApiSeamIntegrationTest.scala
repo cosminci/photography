@@ -12,7 +12,7 @@ import org.http4s.headers.`Content-Type`
 import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, Author, Chapter}
 import photography.domain.layout.*
 import photography.domain.editing.*
-import photography.usecases.editing.EditingAccess
+import photography.usecases.editing.EditingGuard
 import photography.usecases.album.AlbumManager
 import photography.usecases.album.AlbumManager.*
 import photography.ports.album.AlbumRepository
@@ -67,7 +67,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(response, ApiResponse(Status.Ok, maybeJsonMediaType, expected.some))
         assertEquals(contentCalls, Vector(ContentCall.Synopsis(id, text = text)))
         assertEquals(otherCalls, Vector.empty[String])
-        assertEquals(admissions, Vector((connection, EditingAccess.Protection.OwnAlbumOpening(id), grant.some)))
+        assertEquals(admissions, Vector((connection, EditingGuard.Protection.OwnAlbumOpening(id), grant.some)))
   }
 
   Author.all.subsets().filter(_.nonEmpty).foreach { selection =>
@@ -90,7 +90,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(response, ApiResponse(Status.Ok, maybeJsonMediaType, expected.some))
         assertEquals(contentCalls, Vector(ContentCall.Authors(id, authors)))
         assertEquals(otherCalls, Vector.empty[String])
-        assertEquals(admissions, Vector((connection, EditingAccess.Protection.ActiveTab, none[GrantId])))
+        assertEquals(admissions, Vector((connection, EditingGuard.Protection.ActiveTab, none[GrantId])))
   }
 
   Vector(
@@ -358,8 +358,8 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   test("should bind synopsis writes to the requested album opening and author writes to the active tab"):
     val server       = buildAlbumApi(Refs())
     val declarations = Vector(
-      s"$albumPath/synopsis" -> EditingAccess.Protection.OwnAlbumOpening(id),
-      s"$albumPath/authors"  -> EditingAccess.Protection.ActiveTab
+      s"$albumPath/synopsis" -> EditingGuard.Protection.OwnAlbumOpening(id),
+      s"$albumPath/authors"  -> EditingGuard.Protection.ActiveTab
     )
 
     declarations.foreach { case (path, protection) =>
@@ -371,7 +371,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class Refs():
     val calls: Ref[IO, Vector[String]]             = Ref.unsafe(Vector.empty)
     val contentCalls: Ref[IO, Vector[ContentCall]] = Ref.unsafe(a = Vector.empty[ContentCall])
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingAccess.Protection, grant: Option[GrantId])]] =
+    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingGuard.Protection, grant: Option[GrantId])]] =
       Ref.unsafe(Vector.empty)
 
   private enum ContentCall:
@@ -405,18 +405,18 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
         refs.calls.update(_ :+ s"create:$year").as(createAlbumResult)
       override def rename(albumId: AlbumId, title: AlbumTitle): IO[RenameResult] =
         refs.calls.update(_ :+ s"rename:${albumId.value}:$title").as(renameResult)
-    val metadata = new AlbumRepository.MetadataRead[IO]:
+    val metadata = new AlbumRepository.MetadataReader[IO]:
       override def readMetadata(album: AlbumId): IO[AlbumRepository.MetadataResult] =
         refs.calls.update(_ :+ s"metadata:${album.value}").as(metadataResult)
-    val access = new EditingAccess[IO]:
-      override def run[A](
+    val guard = new EditingGuard[IO]:
+      override def runAuthorized[A](
           editor: EditorConnection,
-          protection: EditingAccess.Protection,
+          protection: EditingGuard.Protection,
           maybeGrant: Option[GrantId]
-      )(write: IO[A]): IO[EditingAccess.Result[A]] =
-        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
+      )(write: IO[A]): IO[EditingGuard.Result[A]] =
+        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
     val definitions = AlbumApi.make(albums, metadata)
-    Api(definitions, Routes.make(access)(definitions).orNotFound)
+    Api(definitions, Routes.make(guard)(definitions).orNotFound)
 
   private def send(server: Api, method: Method, path: String, body: String) =
     val original = Request[IO](method, Uri.unsafeFromString(path)).withEntity(body).putHeaders(`Content-Type`(MediaType.application.json))

@@ -7,8 +7,8 @@ import org.http4s.{Headers, HttpRoutes, Request, Response, Status}
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.server.middleware.StaticHeaders
 import photography.adapters.http.EditorCredentials.*
-import photography.usecases.editing.EditingAccess
-import photography.usecases.editing.EditingAccess.Protection
+import photography.usecases.editing.EditingGuard
+import photography.usecases.editing.EditingGuard.Protection
 import photography.domain.editing.GrantId
 
 trait Routes[F[_]]:
@@ -27,7 +27,7 @@ object Routes:
     def write[F[_]: Monad](protection: Protection)(response: => F[Response[F]]): Route[F, Unit] =
       Route(Access.Editor(protection), ().asRight[Response[F]].pure[F], _ => response)
 
-  def make[F[_]: Monad](access: EditingAccess[F])(definitions: Routes[F]): HttpRoutes[F] =
+  def make[F[_]: Monad](guard: EditingGuard[F])(definitions: Routes[F]): HttpRoutes[F] =
     def serve[A](request: Request[F], route: Route[F, A]): F[Response[F]] =
       def decodeAndHandle: F[Response[F]] = route.decode.flatMap(_.fold(_.pure[F], route.handle))
       route.access match
@@ -44,19 +44,19 @@ object Routes:
               route.decode.flatMap:
                 case Left(response) => response.pure[F]
                 case Right(value)   =>
-                  access.run(connection, protection, maybeGrant)(value.pure[F].flatMap(route.handle)).map:
-                    case EditingAccess.Result.Completed(response) => response
-                    case EditingAccess.Result.Rejected(reason)    =>
+                  guard.runAuthorized(connection, protection, maybeGrant)(value.pure[F].flatMap(route.handle)).map:
+                    case EditingGuard.Result.Completed(response) => response
+                    case EditingGuard.Result.Rejected(reason)    =>
                       Response[F](Status.Conflict).withEntity(Map("code" -> encodeFailure(reason)))
-                    case EditingAccess.Result.AlbumNotFound() =>
+                    case EditingGuard.Result.AlbumNotFound() =>
                       Response[F](Status.NotFound).withEntity(Map("code" -> "album_not_found"))
-                    case EditingAccess.Result.ChapterNotFound() =>
+                    case EditingGuard.Result.ChapterNotFound() =>
                       Response[F](Status.NotFound).withEntity(Map("code" -> "chapter_not_found"))
-                    case EditingAccess.Result.PhotoNotFound() =>
+                    case EditingGuard.Result.PhotoNotFound() =>
                       Response[F](Status.NotFound).withEntity(Map("code" -> "photo_not_found"))
-                    case EditingAccess.Result.Failed() =>
+                    case EditingGuard.Result.Failed() =>
                       Response[F](Status.InternalServerError).withEntity(Map("code" -> "service_failure"))
-                    case EditingAccess.Result.Blocked(owner, alias) =>
+                    case EditingGuard.Result.Blocked(owner, alias) =>
                       Response[F](Status.Conflict).withEntity {
                         Map[String, String](
                           "code"    -> "target_locked",

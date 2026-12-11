@@ -11,7 +11,7 @@ trait AlbumCompositionRepository[Db[_]]:
   def findChapterOrder(album: AlbumId, chapter: ChapterId): Db[Option[NonEmptyList[SpreadId]]]
 
 object AlbumCompositionRepository:
-  trait MembershipRead[Db[_]]:
+  trait MembershipReader[Db[_]]:
     def readComposition(album: AlbumId): Db[CompositionResult]
     def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): Db[OpeningResult]
 

@@ -10,8 +10,8 @@ import org.typelevel.ci.CIString
 import photography.domain.album.AlbumId
 import photography.domain.album.{ChapterId, PhotoId}
 import photography.domain.layout.{SpreadId, PhotoSpreadSlotId, CoverSlotId}
-import photography.usecases.album.BookExport
-import photography.usecases.album.BookExport.*
+import photography.usecases.album.BookExporter
+import photography.usecases.album.BookExporter.*
 import java.util.UUID
 
 final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
@@ -124,7 +124,7 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
     }
 
   test("should reject a noncanonical album identity without invoking export"):
-    val forbidden = new BookExport[IO]:
+    val forbidden = new BookExporter[IO]:
       override def exportBook(id: AlbumId): IO[Result] = fail("Invalid IDs must not trigger acquisition")
 
     val invalidAlbumRequest = Request[IO](Method.GET, Uri.unsafeFromString("/api/albums/1-1-1-1-1/indesign-export"))
@@ -139,6 +139,6 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
     val exports: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
 
   private def requestBookExport(refs: Refs, result: Result, path: String) =
-    val bookExport = new BookExport[IO]:
+    val bookExport = new BookExporter[IO]:
       override def exportBook(id: AlbumId): IO[Result] = refs.exports.update(_ :+ id).as(result)
     PublicRoutes(BookExportApi.make(bookExport)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))

@@ -12,10 +12,10 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.Transaction
 import photography.domain.album.*
-import photography.usecases.photo.ChapterPhotoImport.{ExecutionOutcome, Scheduling, Status}
+import photography.usecases.photo.ChapterPhotoImporter.{ExecutionOutcome, Scheduling, Status}
 import java.util.UUID
 
-final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
+final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
   private type Db[A] = Kleisli[IO, Unit, A]
   private given Logger[IO] = Slf4jLogger.getLogger[IO]
   private given Transaction[Db, IO] with
@@ -36,22 +36,22 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       val pending = entered.complete(()).void >> release.get.as(firstResult)
       val replies = Ref.unsafe[IO, Vector[IO[PhotoManager.RefreshResult]]](Vector(pending, finished.pure[IO]))
       val refresh = replies.getAndUpdate(_.drop(1)).flatMap(_.headOption.liftTo[IO](new AssertionError("Unarranged reconciliation"))).flatten
-      val program = buildImport(refs, refresh)(using mutex).use { imports =>
+      val program = buildImporter(refs, refresh)(using mutex).use { importer =>
         for
-          first     <- imports.prepare(album, chapter, source)
-          _         <- imports.launch(first)
+          first     <- importer.prepare(album, chapter, source)
+          _         <- importer.launch(first)
           _         <- entered.get
-          second    <- imports.prepare(album, secondChapter, secondSource)
-          _         <- imports.launch(second)
-          queued    <- imports.readStatus(secondChapter)
+          second    <- importer.prepare(album, secondChapter, secondSource)
+          _         <- importer.launch(second)
+          queued    <- importer.readOutcome(secondChapter)
           _         <- IO(assertEquals(queued.status, Status.Queued))
-          suspended <- imports.prepare(album, suspendedChapter, secondSource)
-          _         <- imports.launch(suspended)
-          _         <- imports.suspend(suspendedChapter)
+          suspended <- importer.prepare(album, suspendedChapter, secondSource)
+          _         <- importer.launch(suspended)
+          _         <- importer.suspend(suspendedChapter)
           _         <- observe.get
-          firstDone <- imports.readStatus(chapter)
-          nextDone  <- imports.readStatus(secondChapter)
-          retained  <- imports.readStatus(suspendedChapter)
+          firstDone <- importer.readOutcome(chapter)
+          nextDone  <- importer.readOutcome(secondChapter)
+          retained  <- importer.readOutcome(suspendedChapter)
         yield
           assertEquals(firstDone, ExecutionOutcome(Status.Finished(firstResult), Vector.empty))
           assertEquals(nextDone, ExecutionOutcome(Status.Finished(finished), Vector.empty))
@@ -77,20 +77,20 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
     val refs = Refs()
     (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap { case (mutex, entered, release) =>
       val refresh = entered.complete(()).void >> release.get.as(finished)
-      buildImport(refs, refresh)(using mutex).use { imports =>
+      buildImporter(refs, refresh)(using mutex).use { importer =>
         for
-          initial   <- imports.prepare(album, chapter, source)
-          queued    <- imports.readStatus(chapter)
-          launched  <- imports.launch(initial)
+          initial   <- importer.prepare(album, chapter, source)
+          queued    <- importer.readOutcome(chapter)
+          launched  <- importer.launch(initial)
           _         <- entered.get
-          overlap   <- imports.prepare(album, chapter, source)
-          duplicate <- imports.launch(overlap)
-          running   <- imports.readStatus(chapter)
+          overlap   <- importer.prepare(album, chapter, source)
+          duplicate <- importer.launch(overlap)
+          running   <- importer.readOutcome(chapter)
           _         <- release.complete(())
-          _         <- awaitFinished(imports, chapter)
-          retry     <- imports.prepare(album, chapter, source)
-          _         <- imports.launch(retry)
-          _         <- awaitFinished(imports, chapter)
+          _         <- awaitFinished(importer, chapter)
+          retry     <- importer.prepare(album, chapter, source)
+          _         <- importer.launch(retry)
+          _         <- awaitFinished(importer, chapter)
           calls     <- refs.refreshes.get
         yield
           assertEquals(queued, ExecutionOutcome(Status.Queued, Vector.empty))
@@ -113,18 +113,19 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
             guarded.resolve(Kleisli.liftF[IO, Unit, Unit](IO.unit)).as(finished)
           buildManager(refs, IO.uncancelable(_ => entered.complete(()).void >> release.get >> write))
         given Mutex[IO] = mutex
-        val resource = ChapterPhotoImport.make(manager, buildRecovery(refs, PhotoWriteRecovery.RecoveryResult.Recovered), buildEvents(refs, IO.unit))
-        val program  = resource.use { imports =>
+        val resource    =
+          ChapterPhotoImporter.make(manager, buildReconciler(refs, PhotoWriteReconciler.ReconcileResult.Reconciled), buildEvents(refs, IO.unit))
+        val program = resource.use { importer =>
           for
-            old           <- imports.prepare(album, chapter, source)
-            _             <- imports.launch(old)
+            old           <- importer.prepare(album, chapter, source)
+            _             <- importer.launch(old)
             _             <- entered.get
-            _             <- imports.prepare(album, chapter, replacement)
-            fresh         <- imports.prepare(album, chapter, source)
-            _             <- imports.launch(fresh)
+            _             <- importer.prepare(album, chapter, replacement)
+            fresh         <- importer.prepare(album, chapter, source)
+            _             <- importer.launch(fresh)
             _             <- refs.invalidations.set(Vector.empty)
             _             <- release.get
-            _             <- awaitFinished(imports, chapter)
+            _             <- awaitFinished(importer, chapter)
             saved         <- refs.publishedSources.get
             notifications <- refs.invalidations.get
             refreshes     <- refs.refreshes.get
@@ -147,13 +148,13 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
     Mutex[IO].flatMap { mutex =>
       val refs    = Refs()
       val refresh = finished.pure[IO]
-      buildImport(refs, refresh)(using mutex).use { imports =>
+      buildImporter(refs, refresh)(using mutex).use { importer =>
         for
-          idle       <- imports.readStatus(chapter)
-          request    <- imports.prepare(album, chapter, source)
-          _          <- imports.suspend(chapter)
-          scheduling <- imports.launch(request)
-          status     <- imports.readStatus(chapter)
+          idle       <- importer.readOutcome(chapter)
+          request    <- importer.prepare(album, chapter, source)
+          _          <- importer.suspend(chapter)
+          scheduling <- importer.launch(request)
+          status     <- importer.readOutcome(chapter)
           calls      <- refs.refreshes.get
         yield
           assertEquals(idle, ExecutionOutcome(Status.Idle, Vector.empty))
@@ -173,15 +174,15 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
         val manager      = (_: Transaction[Db, IO]) => buildManager(refs, refresh)
         given Mutex[IO]  = mutex
         val resource     =
-          ChapterPhotoImport.make(manager, buildRecovery(refs, PhotoWriteRecovery.RecoveryResult.Recovered), buildEvents(refs, notification))
-        val acquireClosed = resource.allocated.flatMap { case (imports, close) => close.as(imports) }
+          ChapterPhotoImporter.make(manager, buildReconciler(refs, PhotoWriteReconciler.ReconcileResult.Reconciled), buildEvents(refs, notification))
+        val acquireClosed = resource.allocated.flatMap { case (importer, close) => close.as(importer) }
         resource.use { live =>
           for
-            imports <- if scenario === "launch" then acquireClosed else live.pure[IO]
-            request <- imports.prepare(album, chapter, source)
-            result  <- imports.launch(request)
-            _       <- if scenario === "delivery" then awaitFinished(imports, chapter) else IO.unit
-            status  <- imports.readStatus(chapter)
+            importer <- if scenario === "launch" then acquireClosed else live.pure[IO]
+            request  <- importer.prepare(album, chapter, source)
+            result   <- importer.launch(request)
+            _        <- if scenario === "delivery" then awaitFinished(importer, chapter) else IO.unit
+            status   <- importer.readOutcome(chapter)
           yield
             assertEquals(result, if scenario === "launch" then Scheduling.Failed else Scheduling.Queued)
             assertEquals(status.status, if scenario === "launch" then Status.LaunchFailed else Status.Finished(finished))
@@ -196,29 +197,29 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
       PhotoId(new UUID(0L, 4L)),
       ThumbnailLocation(new UUID(0L, 5L))
     )
-    val issue = PhotoWriteRecovery.Issue.Cleanup(intent.id, intent.location)
-    Vector(PhotoWriteRecovery.RecoveryResult.Recovered, PhotoWriteRecovery.RecoveryResult.Failed(Vector(issue))).traverse_ { recovery =>
+    val issue = PhotoWriteReconciler.Issue.Cleanup(intent.id, intent.location)
+    Vector(PhotoWriteReconciler.ReconcileResult.Reconciled, PhotoWriteReconciler.ReconcileResult.Failed(Vector(issue))).traverse_ { reconciled =>
       Mutex[IO].flatMap { mutex =>
         val refs    = Refs()
         val refresh = finished.pure[IO]
-        buildImport(refs, refresh, recovery)(using mutex).use { imports =>
-          val awaitRetirementIssues = recovery match
-            case PhotoWriteRecovery.RecoveryResult.Recovered => IO.unit
-            case PhotoWriteRecovery.RecoveryResult.Failed(_) =>
-              (IO.cede >> imports.readStatus(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
+        buildImporter(refs, refresh, reconciled)(using mutex).use { importer =>
+          val awaitRetirementIssues = reconciled match
+            case PhotoWriteReconciler.ReconcileResult.Reconciled => IO.unit
+            case PhotoWriteReconciler.ReconcileResult.Failed(_)  =>
+              (IO.cede >> importer.readOutcome(chapter)).iterateUntil(_.retirementIssues.nonEmpty).void
           for
-            _       <- imports.retire(album, Vector(intent))
+            _       <- importer.retirePhotos(album, Vector(intent))
             _       <- (IO.cede >> refs.retirements.get).iterateUntil(_.nonEmpty)
             _       <- awaitRetirementIssues
-            request <- imports.prepare(album, chapter, source)
-            _       <- imports.launch(request)
-            _       <- awaitFinished(imports, chapter)
-            status  <- imports.readStatus(chapter)
+            request <- importer.prepare(album, chapter, source)
+            _       <- importer.launch(request)
+            _       <- awaitFinished(importer, chapter)
+            status  <- importer.readOutcome(chapter)
             calls   <- refs.retirements.get
           yield
-            val issues = recovery match
-              case PhotoWriteRecovery.RecoveryResult.Recovered      => Vector.empty[PhotoWriteRecovery.Issue]
-              case PhotoWriteRecovery.RecoveryResult.Failed(values) => values
+            val issues = reconciled match
+              case PhotoWriteReconciler.ReconcileResult.Reconciled     => Vector.empty[PhotoWriteReconciler.Issue]
+              case PhotoWriteReconciler.ReconcileResult.Failed(values) => values
             assertEquals(calls, Vector(intent))
             assertEquals(status, ExecutionOutcome(Status.Finished(finished), issues))
         }
@@ -226,9 +227,9 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
     }
 
   private def awaitFinished(
-      imports: ChapterPhotoImport[IO],
+      importer: ChapterPhotoImporter[IO],
       chapter: ChapterId
-  ) = (IO.cede >> imports.readStatus(chapter)).iterateUntil {
+  ) = (IO.cede >> importer.readOutcome(chapter)).iterateUntil {
     _.status match
       case _: Status.Finished => true
       case _                  => false
@@ -240,14 +241,14 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
     val invalidations    = Ref.unsafe[IO, Vector[(AlbumId, ChapterId)]](Vector.empty)
     val publishedSources = Ref.unsafe[IO, Vector[PhotoSource]](Vector.empty)
 
-  private def buildImport(
+  private def buildImporter(
       refs: Refs,
       response: IO[PhotoManager.RefreshResult],
-      recovery: PhotoWriteRecovery.RecoveryResult = PhotoWriteRecovery.RecoveryResult.Recovered
+      reconciled: PhotoWriteReconciler.ReconcileResult = PhotoWriteReconciler.ReconcileResult.Reconciled
   )(using Mutex[IO]) =
-    ChapterPhotoImport.make(
+    ChapterPhotoImporter.make(
       (_: Transaction[Db, IO]) => buildManager(refs, response),
-      buildRecovery(refs, recovery),
+      buildReconciler(refs, reconciled),
       buildEvents(refs, IO.unit)
     )
 
@@ -260,10 +261,11 @@ final class ChapterPhotoImportComponentTest extends CatsEffectSuite:
     override def read(photo: PhotoId): IO[PhotoManager.ReadResult]                                                 = fail("Scheduler only reconciles")
     override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[PhotoManager.SaveCaptionResult] = fail("Scheduler only reconciles")
 
-  private def buildRecovery(refs: Refs, response: PhotoWriteRecovery.RecoveryResult) = new PhotoWriteRecovery[IO]:
-    override def recover: IO[PhotoWriteRecovery.RecoveryResult]                           = fail("Startup owns recovery")
-    override def resolve(intent: PhotoWriteIntent): IO[PhotoWriteRecovery.RecoveryResult] = refs.retirements.update(_ :+ intent).as(response)
+  private def buildReconciler(refs: Refs, response: PhotoWriteReconciler.ReconcileResult) = new PhotoWriteReconciler[IO]:
+    override def reconcileUnfinished: IO[PhotoWriteReconciler.ReconcileResult]                 = fail("Startup owns recovery")
+    override def reconcile(intent: PhotoWriteIntent): IO[PhotoWriteReconciler.ReconcileResult] = refs.retirements.update(_ :+ intent).as(response)
 
-  private def buildEvents(refs: Refs, notification: IO[Unit]) = new AlbumPhotoEvents[IO]:
-    override def subscribe(album: AlbumId): IO[AlbumPhotoEvents.SubscribeResult[IO]] = fail("Scheduler only invalidates")
-    override def invalidate(album: AlbumId, chapter: ChapterId): IO[Unit] = refs.invalidations.update(_ :+ (album, chapter)) >> notification
+  private def buildEvents(refs: Refs, notification: IO[Unit]) = new AlbumPhotoEventPublisher[IO]:
+    override def subscribe(album: AlbumId): IO[AlbumPhotoEventPublisher.SubscribeResult[IO]] = fail("Scheduler only invalidates")
+    override def publishInventoryChange(album: AlbumId, chapter: ChapterId): IO[Unit]        = refs.invalidations.update(_ :+ (album, chapter)) >>
+      notification

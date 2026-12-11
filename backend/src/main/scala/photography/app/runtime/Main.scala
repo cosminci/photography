@@ -22,7 +22,7 @@ import photography.adapters.http.{GearApi, PhotosApi}
 import photography.adapters.sqlite.photo.SqlitePhotoRepository
 import photography.app.config.{AppConfig, HttpServerConfig}
 import photography.capabilities.{Clock, IdGenerator, Transaction}
-import photography.usecases.photo.PhotoWriteRecovery
+import photography.usecases.photo.PhotoWriteReconciler
 import photography.ports.photo.ThumbnailStorage
 import scala.concurrent.duration.*
 
@@ -38,47 +38,47 @@ object Main extends IOApp.Simple:
         given Transaction[ConnectionIO, IO] with
           override def run[A](program: ConnectionIO[A]): IO[A]     = program.transact(resources.sqlite)
           override def resolve[A](program: ConnectionIO[A]): IO[A] = program.transact(resources.sqlite)
-        val photos     = SqlitePhotoRepository.make
-        val thumbnails = FileThumbnailStorage.make[IO](config.thumbnails.root)
-        val recovery   = PhotoWriteRecovery.make(photos, thumbnails)
-        val recover    = recovery.recover.flatMap:
-          case PhotoWriteRecovery.RecoveryResult.Recovered       => IO.unit
-          case failure: PhotoWriteRecovery.RecoveryResult.Failed =>
-            new IllegalStateException(s"Photo write recovery failed: ${failure.issues}").raiseError[IO, Unit]
+        val photos                    = SqlitePhotoRepository.make
+        val thumbnails                = FileThumbnailStorage.make[IO](config.thumbnails.root)
+        val reconciler                = PhotoWriteReconciler.make(photos, thumbnails)
+        val reconcileUnfinishedWrites = reconciler.reconcileUnfinished.flatMap:
+          case PhotoWriteReconciler.ReconcileResult.Reconciled      => IO.unit
+          case failure: PhotoWriteReconciler.ReconcileResult.Failed =>
+            new IllegalStateException(s"Photo write reconciliation failed: ${failure.issues}").raiseError[IO, Unit]
         val pageSize      = config.albums.pageSize
         val photoRoot     = config.albums.photoRoot
         val quality       = config.thumbnails.quality
-        val buildManagers = ProgramsBuilder.make[IO](resources.sqlite, pageSize, photos, thumbnails, quality).build
-        val serve         = buildManagers.use: managers =>
-          val server = buildHttpApp(managers, thumbnails, photoRoot).flatMap(httpApp => buildHttpServer(config.http, httpApp))
+        val buildPrograms = ProgramsBuilder.make[IO](resources.sqlite, pageSize, photos, thumbnails, quality).build
+        val serve         = buildPrograms.use: programs =>
+          val server = buildHttpApp(programs, thumbnails, photoRoot).flatMap(httpApp => buildHttpServer(config.http, httpApp))
           server.useForever.void
         for
           _ <- resources.flyway.migrate
-          _ <- recover
+          _ <- reconcileUnfinishedWrites
           _ <- logger.info(s"Migrations applied; serving on ${config.http.host}:${config.http.port}")
           _ <- serve
         yield ()
 
-  private def buildHttpApp(managers: Programs[IO], thumbnails: ThumbnailStorage[IO], photoRoot: photography.domain.album.PhotoSource) =
+  private def buildHttpApp(programs: Programs[IO], thumbnails: ThumbnailStorage[IO], photoRoot: photography.domain.album.PhotoSource) =
     val definitions: List[Routes[IO]] = List(
       HealthRoutes.make[IO],
-      EditorSessionApi.make(managers.editorSessions),
-      AlbumApi.make(managers.albums, managers.metadata),
-      BookExportApi.make(managers.bookExport),
-      ChapterApi.make(managers.chapters, managers.chapterMetadata, managers.chapterGear),
-      PhotosApi.make(managers.inventories, managers.photos),
+      EditorSessionApi.make(programs.editorSessions),
+      AlbumApi.make(programs.albums, programs.albumMetadata),
+      BookExportApi.make(programs.exporter),
+      ChapterApi.make(programs.chapters, programs.albumChapters, programs.chapterGear),
+      PhotosApi.make(programs.inventory, programs.photos),
       ThumbnailApi.make(thumbnails),
-      AlbumPhotoEventsApi.make(managers.photoEvents),
-      AlbumCompositionApi.make(managers.membership),
-      CountryApi.make(managers.countries),
+      AlbumPhotoEventsApi.make(programs.photoEvents),
+      AlbumCompositionApi.make(programs.membership),
+      CountryApi.make(programs.countries),
       PhotoSourceApi.make(photoRoot),
-      SpreadTemplateApi.make(managers.templates),
-      GearApi.make(managers.gear),
-      ChapterCompositionApi.make(managers.spreads),
-      AlbumSpreadApi.make(managers.spreads),
-      PhotoPlacementApi.make(managers.spreads, managers.coverPlacements)
+      SpreadTemplateApi.make(programs.templates),
+      GearApi.make(programs.gear),
+      ChapterCompositionApi.make(programs.spreads),
+      AlbumSpreadApi.make(programs.spreads),
+      PhotoPlacementApi.make(programs.spreads, programs.coverPlacements)
     )
-    val api = definitions.map(Routes.make(managers.editingAccess)).foldLeft(HttpRoutes.empty[IO])(_ <+> _)
+    val api = definitions.map(Routes.make(programs.guard)).foldLeft(HttpRoutes.empty[IO])(_ <+> _)
     StaticSite.make(api, assetRoot = "frontend").map(_.app)
 
   private def buildHttpServer(config: HttpServerConfig, app: HttpApp[IO]) =

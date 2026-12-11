@@ -13,7 +13,7 @@ import org.typelevel.ci.CIString
 import org.http4s.circe.CirceEntityCodec.*
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.editing.*
-import photography.usecases.editing.EditingAccess
+import photography.usecases.editing.EditingGuard
 import photography.domain.layout.{SpreadId, SpreadTemplateId}
 import photography.usecases.spread.SpreadManager
 import photography.usecases.spread.SpreadManager.*
@@ -81,9 +81,9 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       val definitions         = ChapterCompositionApi.make(program)
       val maybeDeclaredAccess = definitions.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
       val replacement         = Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials).withEntity(body)
-      assertEquals(maybeDeclaredAccess, Routes.Access.Editor(EditingAccess.Protection.ActiveTab).some)
+      assertEquals(maybeDeclaredAccess, Routes.Access.Editor(EditingGuard.Protection.ActiveTab).some)
       for
-        response   <- Routes.make(buildAccess(refs))(definitions).orNotFound.run(replacement)
+        response   <- Routes.make(buildGuard(refs))(definitions).orNotFound.run(replacement)
         text       <- response.bodyText.compile.string
         calls      <- refs.orders.get
         admissions <- refs.admissions.get
@@ -91,13 +91,13 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(response.status, scenario.status)
         assertEquals(parse(text).toOption, scenario.maybeBody)
         assertEquals(calls, Vector(OrderCall(album, chapter, NonEmptyList.one(opening), NonEmptyList.one(opening))))
-        assertEquals(admissions, Vector((connection, EditingAccess.Protection.ActiveTab, none[GrantId])))
+        assertEquals(admissions, Vector((connection, EditingGuard.Protection.ActiveTab, none[GrantId])))
   }
 
   test("should reject malformed JSON, empty orders and noncanonical member IDs before mutation"):
     val refs    = Refs()
     val program = buildManager(refs, ReplacementResult.Failed)
-    val routes  = Routes.make(buildAccess(refs))(ChapterCompositionApi.make(program)).orNotFound
+    val routes  = Routes.make(buildGuard(refs))(ChapterCompositionApi.make(program)).orNotFound
     val invalid = Vector(
       "{}",
       "{",
@@ -129,13 +129,13 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       admissions <- refs.admissions.get
     yield
       assertEquals(calls, Vector.empty[OrderCall])
-      assertEquals(admissions, Vector.empty[(EditorConnection, EditingAccess.Protection, Option[GrantId])])
+      assertEquals(admissions, Vector.empty[(EditorConnection, EditingGuard.Protection, Option[GrantId])])
 
   final private case class Scenario(name: String, result: ReplacementResult, status: Status, maybeBody: Option[Json])
   final private case class OrderCall(album: AlbumId, chapter: ChapterId, expected: NonEmptyList[SpreadId], order: NonEmptyList[SpreadId])
   final private case class Refs():
     val orders: Ref[IO, Vector[OrderCall]] = Ref.unsafe(Vector.empty)
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingAccess.Protection, grant: Option[GrantId])]] =
+    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingGuard.Protection, grant: Option[GrantId])]] =
       Ref.unsafe(Vector.empty)
 
   private def buildManager(refs: Refs, result: ReplacementResult): SpreadManager[IO] = new SpreadManager[IO]:
@@ -168,10 +168,10 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
     override def editPlacements(album: AlbumId, spread: SpreadId, request: Edit): IO[PlacementResult] =
       new AssertionError("Unexpected placement edit").raiseError[IO, PlacementResult]
 
-  private def buildAccess(refs: Refs): EditingAccess[IO] = new EditingAccess[IO]:
-    override def run[A](
+  private def buildGuard(refs: Refs): EditingGuard[IO] = new EditingGuard[IO]:
+    override def runAuthorized[A](
         editor: EditorConnection,
-        protection: EditingAccess.Protection,
+        protection: EditingGuard.Protection,
         maybeGrant: Option[GrantId]
-    )(write: IO[A]): IO[EditingAccess.Result[A]] =
-      refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
+    )(write: IO[A]): IO[EditingGuard.Result[A]] =
+      refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))

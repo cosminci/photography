@@ -13,16 +13,16 @@ import io.github.iltotore.iron.constraint.all.*
 import photography.usecases.album.AlbumManager
 import photography.usecases.album.AlbumManager.*
 import photography.adapters.http.Routes.Route
-import photography.usecases.editing.EditingAccess.Protection
+import photography.usecases.editing.EditingGuard.Protection
 import photography.ports.album.AlbumRepository
 
 trait AlbumApi[F[_]] extends Routes[F]
 
 object AlbumApi:
-  def make[F[_]: Async](albums: AlbumManager[F], metadata: AlbumRepository.MetadataRead[F]): AlbumApi[F] =
-    new LiveAlbumApi(albums, metadata)
+  def make[F[_]: Async](albums: AlbumManager[F], albumMetadata: AlbumRepository.MetadataReader[F]): AlbumApi[F] =
+    new LiveAlbumApi(albums, albumMetadata)
 
-  final private class LiveAlbumApi[F[_]: Async](albums: AlbumManager[F], metadata: AlbumRepository.MetadataRead[F])
+  final private class LiveAlbumApi[F[_]: Async](albums: AlbumManager[F], albumMetadata: AlbumRepository.MetadataReader[F])
       extends AlbumApi[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ PUT -> Root / "api" / "albums" / CanonicalId(id) / "synopsis" => saveSynopsis(AlbumId(id), request)
@@ -40,7 +40,7 @@ object AlbumApi:
     }
 
     private def readMetadata(id: AlbumId) =
-      metadata.readMetadata(id).flatMap:
+      albumMetadata.readMetadata(id).flatMap:
         case AlbumRepository.MetadataResult.Found(value) => Ok(value)
         case AlbumRepository.MetadataResult.NotFound     => respondAlbumNotFound
         case _: AlbumRepository.MetadataResult.Failed    => respondServiceFailure

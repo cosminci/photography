@@ -13,14 +13,14 @@ import photography.domain.album.*
 import photography.domain.layout.*
 import photography.usecases.chapter.ChapterMetadataManager
 import photography.domain.gear.*
-import photography.usecases.chapter.ChapterManager
-import photography.usecases.chapter.ChapterManager.{GearReadResult, GearReplaceResult}
+import photography.usecases.chapter.ChapterGearManager
+import photography.usecases.chapter.ChapterGearManager.{GearReadResult, GearReplaceResult}
 import org.typelevel.ci.CIString
 import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
-import photography.usecases.photo.ChapterPhotoImport.Scheduling
+import photography.usecases.photo.ChapterPhotoImporter.Scheduling
 import photography.ports.album.AlbumRepository
 import photography.domain.editing.*
-import photography.usecases.editing.EditingAccess
+import photography.usecases.editing.EditingGuard
 
 import java.nio.file.Path
 import java.time.{Instant, LocalDate}
@@ -105,7 +105,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(descriptions, Vector(DescriptionCall(album.id, chapter.id, text = text)))
         assertEquals(otherCalls, Vector.empty[String])
         assertEquals(gearCalls, Vector.empty[GearCall])
-        assertEquals(admissions, Vector((connection, EditingAccess.Protection.OwnChapterOpening(album.id, chapter.id), grant.some)))
+        assertEquals(admissions, Vector((connection, EditingGuard.Protection.OwnChapterOpening(album.id, chapter.id), grant.some)))
   }
 
   Vector(
@@ -575,7 +575,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val api                    = buildApi(Refs())
     val maybeDescriptionAccess = api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(s"$chapterPath/description"))).map(_.access)
 
-    assertEquals(maybeDescriptionAccess, Routes.Access.Editor(EditingAccess.Protection.OwnChapterOpening(album.id, chapter.id)).some)
+    assertEquals(maybeDescriptionAccess, Routes.Access.Editor(EditingGuard.Protection.OwnChapterOpening(album.id, chapter.id)).some)
     Vector(chapterPath, gearPath).foreach: path =>
       assertEquals(api.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access), Routes.Access.Public.some)
 
@@ -594,7 +594,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val calls: Ref[IO, Vector[String]]                 = Ref.unsafe(Vector.empty)
     val gearCalls: Ref[IO, Vector[GearCall]]           = Ref.unsafe(a = Vector.empty[GearCall])
     val descriptions: Ref[IO, Vector[DescriptionCall]] = Ref.unsafe(a = Vector.empty[DescriptionCall])
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingAccess.Protection, grant: Option[GrantId])]] =
+    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingGuard.Protection, grant: Option[GrantId])]] =
       Ref.unsafe(Vector.empty)
 
   final private case class ApiResponse(status: Status, body: Json)
@@ -631,19 +631,19 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       ) =
         val call = s"update:${id.value}:${target.value}:$name|$period|$folder|${countries.toList.map(_.value).mkString(",")}"
         refs.calls.update(_ :+ call).as(updateResult)
-    val metadata = new AlbumRepository.ChapterRead[IO]:
+    val metadata = new AlbumRepository.ChapterReader[IO]:
       override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
         refs.calls.update(_ :+ s"chapters:${id.value}").as(metadataResult)
-    val gear = new ChapterManager[IO]:
+    val gear = new ChapterGearManager[IO]:
       override def readGear(album: AlbumId, chapter: ChapterId): IO[GearReadResult] =
         refs.gearCalls.update(_ :+ GearCall.Read(album, chapter)) >> gearReadResult
       override def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): IO[GearReplaceResult] =
         refs.gearCalls.update(_ :+ GearCall.Replace(album, chapter, selection = selection)) >> gearReplaceResult
     val definitions = ChapterApi.make(chapters, metadata, gear)
-    val access      = new EditingAccess[IO]:
-      override def run[A](editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])(write: IO[A]) =
-        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
-    Api(definitions, Routes.make(access)(definitions).orNotFound)
+    val guard       = new EditingGuard[IO]:
+      override def runAuthorized[A](editor: EditorConnection, protection: EditingGuard.Protection, maybeGrant: Option[GrantId])(write: IO[A]) =
+        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
+    Api(definitions, Routes.make(guard)(definitions).orNotFound)
 
   private def send(server: Api, method: Method, path: String, body: String = "") =
     sendRaw(server, method, path = path, body = body).map { case (status, content, _, _) =>

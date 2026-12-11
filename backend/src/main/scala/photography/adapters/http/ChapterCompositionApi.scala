@@ -9,7 +9,7 @@ import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.adapters.http.Routes.Route
-import photography.usecases.editing.EditingAccess.Protection
+import photography.usecases.editing.EditingGuard.Protection
 import photography.domain.layout.SpreadId
 import photography.usecases.spread.SpreadManager
 

@@ -14,7 +14,7 @@ import org.http4s.{Header, Headers}
 import org.typelevel.ci.CIString
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.editing.*
-import photography.usecases.editing.EditingAccess
+import photography.usecases.editing.EditingGuard
 import photography.domain.layout.{SpreadId, SpreadTemplateId}
 import photography.usecases.spread.SpreadManager
 import photography.usecases.spread.SpreadManager.*
@@ -169,18 +169,18 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     val target    = EditingTarget.Spread(SpreadId(spread))
     val addSpread = EditRoute(
       buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))),
-      EditingAccess.Protection.ActiveTab,
+      EditingGuard.Protection.ActiveTab,
       none[GrantId]
     )
     val changeTemplate = EditRoute(
       buildPut(s"$albumUrl/spreads/$spread/template", Json.obj("templateId" -> Json.fromString(layout.toString))),
-      EditingAccess.Protection.OwnSpread(target),
+      EditingGuard.Protection.OwnSpread(target),
       grant.some
     )
     val cases = Vector(
       addSpread,
       changeTemplate,
-      EditRoute(buildDelete(s"$albumUrl/spreads/$spread"), EditingAccess.Protection.ChangeSpreads(Set(target)), grant.some)
+      EditRoute(buildDelete(s"$albumUrl/spreads/$spread"), EditingGuard.Protection.ChangeSpreads(Set(target)), grant.some)
     )
     val declarations = cases.map(edit => api.definition.routes.lift(edit.request).map(_.access))
 
@@ -191,7 +191,7 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(declarations, cases.map(edit => Routes.Access.Editor(edit.protection).some))
       assertEquals(admissions, cases.map(edit => Admission(connection, edit.protection, edit.maybeGrant)))
 
-  final private case class EditRoute(request: Request[IO], protection: EditingAccess.Protection, maybeGrant: Option[GrantId])
+  final private case class EditRoute(request: Request[IO], protection: EditingGuard.Protection, maybeGrant: Option[GrantId])
 
   private def buildRawJson = Stream.emits("{".getBytes(StandardCharsets.UTF_8).toSeq).covary[IO]
 
@@ -213,7 +213,7 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class Refs():
     val calls: Ref[IO, Vector[String]]         = Ref.unsafe(Vector.empty)
     val admissions: Ref[IO, Vector[Admission]] = Ref.unsafe(Vector.empty)
-  final private case class Admission(editor: EditorConnection, protection: EditingAccess.Protection, maybeGrant: Option[GrantId])
+  final private case class Admission(editor: EditorConnection, protection: EditingGuard.Protection, maybeGrant: Option[GrantId])
   final private case class Api(definition: Routes[IO], app: HttpApp[IO])
 
   private def buildApi(
@@ -258,12 +258,12 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
           confirmPlacements: Boolean
       ): IO[DeleteResult] =
         refs.calls.update(_ :+ s"delete:${album.value}:${spread.value}:$confirmPlacements").as(deleteOutcome)
-    val access = new EditingAccess[IO]:
-      override def run[A](
+    val guard = new EditingGuard[IO]:
+      override def runAuthorized[A](
           editor: EditorConnection,
-          protection: EditingAccess.Protection,
+          protection: EditingGuard.Protection,
           maybeGrant: Option[GrantId]
-      )(write: IO[A]): IO[EditingAccess.Result[A]] =
-        refs.admissions.update(_ :+ Admission(editor, protection, maybeGrant)) >> write.map(EditingAccess.Result.Completed(_))
+      )(write: IO[A]): IO[EditingGuard.Result[A]] =
+        refs.admissions.update(_ :+ Admission(editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
     val definitions = AlbumSpreadApi.make(spreads)
-    Api(definitions, Routes.make(access)(definitions).orNotFound)
+    Api(definitions, Routes.make(guard)(definitions).orNotFound)

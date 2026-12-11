@@ -9,22 +9,22 @@ import photography.capabilities.Transaction
 import org.typelevel.log4cats.Logger
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
-import photography.usecases.chapter.ChapterManager.*
+import photography.usecases.chapter.ChapterGearManager.*
 
-trait ChapterManager[F[_]]:
+trait ChapterGearManager[F[_]]:
   def readGear(album: AlbumId, chapter: ChapterId): F[GearReadResult]
   def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): F[GearReplaceResult]
 
-object ChapterManager:
+object ChapterGearManager:
   def make[F[_]: MonadCancelThrow: Mutex: Logger, Db[_]](chapters: ChapterRepository[Db], gear: GearRepository[F])(using
       Transaction[Db, F]
-  ): ChapterManager[F] =
-    new LiveChapterManager(chapters, gear)
+  ): ChapterGearManager[F] =
+    new LiveChapterGearManager(chapters, gear)
 
-  final private class LiveChapterManager[F[_]: MonadCancelThrow: Mutex: Logger, Db[_]](
+  final private class LiveChapterGearManager[F[_]: MonadCancelThrow: Mutex: Logger, Db[_]](
       chapters: ChapterRepository[Db],
       gear: GearRepository[F]
-  )(using Transaction[Db, F]) extends ChapterManager[F]:
+  )(using Transaction[Db, F]) extends ChapterGearManager[F]:
     override def readGear(album: AlbumId, chapter: ChapterId): F[GearReadResult] =
       Transaction[Db, F].run(chapters.readGear(album, chapter)).map:
         case ChapterRepository.GearReadResult.Found(selection) => GearReadResult.Found(selection = selection)

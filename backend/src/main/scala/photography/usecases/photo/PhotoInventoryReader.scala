@@ -7,26 +7,26 @@ import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.{PhotoPlacementRepository, PhotoRepository}
-import photography.usecases.photo.PhotoInventory.*
+import photography.usecases.photo.PhotoInventoryReader.*
 import java.time.LocalDateTime
 import java.util.Locale
 
-trait PhotoInventory[F[_]]:
-  def listChapter(chapter: ChapterId): F[ListResult]
+trait PhotoInventoryReader[F[_]]:
+  def read(chapter: ChapterId): F[ListResult]
 
-object PhotoInventory:
+object PhotoInventoryReader:
   def make[F[_]: MonadThrow: Logger, Db[_]: Monad](
       photos: PhotoRepository[Db],
       placements: PhotoPlacementRepository[Db],
       chapters: ChapterRepository.Metadata[Db]
-  )(using Transaction[Db, F]): PhotoInventory[F] = new LivePhotoInventory(photos, placements, chapters)
+  )(using Transaction[Db, F]): PhotoInventoryReader[F] = new LivePhotoInventoryReader(photos, placements, chapters)
 
-  final private class LivePhotoInventory[F[_]: MonadThrow: Logger, Db[_]: Monad](
+  final private class LivePhotoInventoryReader[F[_]: MonadThrow: Logger, Db[_]: Monad](
       photos: PhotoRepository[Db],
       placements: PhotoPlacementRepository[Db],
       chapters: ChapterRepository.Metadata[Db]
-  )(using Transaction[Db, F]) extends PhotoInventory[F]:
-    override def listChapter(chapter: ChapterId): F[ListResult] =
+  )(using Transaction[Db, F]) extends PhotoInventoryReader[F]:
+    override def read(chapter: ChapterId): F[ListResult] =
       val snapshot = (photos.listChapter(chapter), placements.findPlacedPhotos(chapter)).mapN:
         case (PhotoRepository.ListResult.Listed(values), PhotoPlacementRepository.FindResult.Found(placed)) =>
           ListResult.Listed(Inventory(photos = values.sortBy(deriveOrder), placed = placed))

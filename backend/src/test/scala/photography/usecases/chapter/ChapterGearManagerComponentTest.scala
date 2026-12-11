@@ -16,11 +16,11 @@ import photography.domain.gear.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.domain.gear.GearCatalog.Failure
-import photography.usecases.chapter.ChapterManager.*
+import photography.usecases.chapter.ChapterGearManager.*
 import java.util.UUID
 import scala.concurrent.duration.*
 
-final class ChapterManagerComponentTest extends CatsEffectSuite:
+final class ChapterGearManagerComponentTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]
   private val album        = AlbumId(new UUID(0L, 1L))
   private val chapter      = ChapterId(new UUID(0L, 2L))
@@ -231,7 +231,7 @@ final class ChapterManagerComponentTest extends CatsEffectSuite:
       override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = failUnexpected
     maybeMutex.fold(Mutex[IO])(_.pure[IO]).map { mutex =>
       given Mutex[IO] = mutex
-      ChapterManager.make(chapters, gear)
+      ChapterGearManager.make(chapters, gear)
     }
 
   private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected operation").raiseError[IO, A]

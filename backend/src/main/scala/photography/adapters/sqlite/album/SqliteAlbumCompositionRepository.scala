@@ -18,17 +18,17 @@ import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Fa
 import java.util.UUID
 
 object SqliteAlbumCompositionRepository:
-  def make(using Logger[ConnectionIO]): AlbumCompositionRepository[ConnectionIO] & AlbumCompositionRepository.MembershipRead[ConnectionIO] =
+  def make(using Logger[ConnectionIO]): AlbumCompositionRepository[ConnectionIO] & AlbumCompositionRepository.MembershipReader[ConnectionIO] =
     new LiveSqliteAlbumCompositionRepository(FunctionK.id[ConnectionIO])
 
-  def makeMembershipRead[F[_]: Async: Logger](transactor: Transactor[F]): AlbumCompositionRepository.MembershipRead[F] =
+  def makeMembershipReader[F[_]: Async: Logger](transactor: Transactor[F]): AlbumCompositionRepository.MembershipReader[F] =
     val resolve = new FunctionK[ConnectionIO, F]:
       override def apply[A](query: ConnectionIO[A]): F[A] =
         query.transact(transactor)
     new LiveSqliteAlbumCompositionRepository(resolve)
 
   final private class LiveSqliteAlbumCompositionRepository[F[_]: MonadThrow: Logger](resolve: FunctionK[ConnectionIO, F])
-      extends AlbumCompositionRepository[F] with AlbumCompositionRepository.MembershipRead[F]:
+      extends AlbumCompositionRepository[F] with AlbumCompositionRepository.MembershipReader[F]:
     override def readComposition(album: AlbumId): F[CompositionResult] =
       val read = hasSavedAlbum(album).flatMap:
         case false => (CompositionResult.AlbumNotFound: CompositionResult).pure[ConnectionIO]

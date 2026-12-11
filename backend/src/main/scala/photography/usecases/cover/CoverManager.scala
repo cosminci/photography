@@ -20,12 +20,12 @@ trait CoverManager[F[_]]:
 object CoverManager:
   def make[F[_]: MonadCancelThrow: IdGenerator: Logger, Db[_]: MonadThrow](
       covers: CoverRepository[Db],
-      photos: PhotoPlacementRepository[Db]
-  )(using Transaction[Db, F]): CoverManager[F] = new LiveCoverManager(covers, photos)
+      placements: PhotoPlacementRepository[Db]
+  )(using Transaction[Db, F]): CoverManager[F] = new LiveCoverManager(covers, placements)
 
   final private class LiveCoverManager[F[_]: MonadCancelThrow: IdGenerator: Logger, Db[_]: MonadThrow](
       covers: CoverRepository[Db],
-      photos: PhotoPlacementRepository[Db]
+      placements: PhotoPlacementRepository[Db]
   )(using Transaction[Db, F]) extends CoverManager[F]:
     private def compose(stored: CoverRepository.Stored) =
       Composition(stored.cover, stored.placements, CoverDimensions.forSpreads(stored.interiorSpreads, stored.specifications))
@@ -86,7 +86,7 @@ object CoverManager:
 
     private def checkPhoto(album: AlbumId, request: Edit) = request match
       case place: Edit.Place =>
-        photos.inspect(album, maybeChapter = none[ChapterId], place.photo).map:
+        placements.inspect(album, maybeChapter = none[ChapterId], place.photo).map:
           case PhotoPlacementRepository.InspectResult.Found(inCollection, placed) =>
             if !inCollection then Failure.PhotoNotInCollection.asLeft[Unit]
             else if placed then Failure.PhotoAlreadyUsed.asLeft[Unit]
