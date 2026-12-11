@@ -446,16 +446,16 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       )
 
       for
-        service   <- manager
-        created   <- service.create(albumId, name = "Kyoto", countries = countryIds, period, sourceFolder = "/photos/new")
-        refreshed <- service.refresh(chapter.id)
-        updated   <- service.update(albumId, chapter.id, name, countries = countryIds, period, sourceFolder = "/photos/changed")
-        prepared  <- refs.preparations.get
-        retired   <- refs.retirements.get
+        service       <- manager
+        createResult  <- service.create(albumId, name = "Kyoto", countries = countryIds, period, sourceFolder = "/photos/new")
+        refreshResult <- service.refresh(chapter.id)
+        updateResult  <- service.update(albumId, chapter.id, name, countries = countryIds, period, sourceFolder = "/photos/changed")
+        prepared      <- refs.preparations.get
+        retired       <- refs.retirements.get
       yield
-        assertEquals(created, CreateResult.Created(ChapterId(buildUuid(index = 10)), Scheduling.Failed))
-        assertEquals(refreshed, RefreshResult.Scheduled(Scheduling.Failed))
-        assertEquals(updated, UpdateResult.Updated(Scheduling.Failed))
+        assertEquals(createResult, CreateResult.Created(ChapterId(buildUuid(index = 10)), Scheduling.Failed))
+        assertEquals(refreshResult, RefreshResult.Scheduled(Scheduling.Failed))
+        assertEquals(updateResult, UpdateResult.Updated(Scheduling.Failed))
         assertEquals(retired.map(_.location), Vector(photo.thumbnail.location))
         val expectedSources = Vector(
           (ChapterId(buildUuid(index = 10)), "/photos/new": PhotoSource),

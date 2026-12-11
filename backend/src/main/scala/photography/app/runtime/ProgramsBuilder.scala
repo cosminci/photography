@@ -48,7 +48,7 @@ final case class Programs[F[_]](
     albumChapters: AlbumRepository.ChapterReader[F],
     membership: AlbumCompositionRepository.MembershipReader[F],
     countries: CountryRepository[F],
-    photoEvents: AlbumPhotoEventPublisher[F],
+    eventPublisher: AlbumPhotoEventPublisher[F],
     spreads: SpreadManager[F],
     coverPlacements: CoverManager[F],
     editorSessions: EditorSessionManager[F],
@@ -99,11 +99,11 @@ object ProgramsBuilder:
 
     override def build: Resource[F, Programs[F]] =
       for
-        mutex    <- Resource.eval(Mutex[F])
-        sessions <- Resource.eval(buildSessionManager(using mutex))
-        events   <- Resource.eval(AlbumPhotoEventPublisher.make(albums))
-        importer <- buildImporter(events)(using mutex)
-        exporter <- Resource.eval(BookExporter.make(albums, composition, chapters, coverPlacements, photos, gear))
+        mutex          <- Resource.eval(Mutex[F])
+        sessions       <- Resource.eval(buildSessionManager(using mutex))
+        eventPublisher <- Resource.eval(AlbumPhotoEventPublisher.make(albums))
+        importer       <- buildImporter(eventPublisher)(using mutex)
+        exporter       <- Resource.eval(BookExporter.make(albums, composition, chapters, coverPlacements, photos, gear))
       yield
         given Mutex[F] = mutex
         Programs(
@@ -118,7 +118,7 @@ object ProgramsBuilder:
           albumChapters = albums,
           membership = membership,
           countries = SqliteCountryRepository.make[F](sqlite),
-          photoEvents = events,
+          eventPublisher = eventPublisher,
           spreads = SpreadManager.make(templates, composition, spreads, placements, defaultPhotoLayout),
           coverPlacements = coverPlacements,
           editorSessions = sessions,
@@ -126,11 +126,11 @@ object ProgramsBuilder:
           exporter = exporter
         )
 
-    private def buildImporter(events: AlbumPhotoEventPublisher[F])(using Mutex[F]) =
+    private def buildImporter(eventPublisher: AlbumPhotoEventPublisher[F])(using Mutex[F]) =
       val buildManager = (guarded: Transaction[ConnectionIO, F]) =>
         given Transaction[ConnectionIO, F] = guarded
         PhotoManager.make(originals, thumbnails, photos, generator, reconciler)
-      ChapterPhotoImporter.make(buildManager, reconciler, events)
+      ChapterPhotoImporter.make(buildManager, reconciler, eventPublisher)
 
     private def buildSessionManager(using Mutex[F]) =
       EditorSessionManager.make[F](lease = 30L)

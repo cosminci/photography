@@ -20,7 +20,7 @@ object FileThumbnailStorage:
   def make[F[_]: Async: Logger](root: Path): ThumbnailStorage[F] = new LiveFileThumbnailStorage(root)
 
   final private class LiveFileThumbnailStorage[F[_]: Async: Logger](root: Path) extends ThumbnailStorage[F]:
-    override def storeThumbnail(location: ThumbnailLocation, image: EncodedThumbnail): F[StoreResult] =
+    override def store(location: ThumbnailLocation, image: EncodedThumbnail): F[StoreResult] =
       val partial = root.resolve(s"${location.value}.tmp")
       val target  = root.resolve(s"${location.value}.jpg")
       val write   =
@@ -40,7 +40,7 @@ object FileThumbnailStorage:
         StoreResult.Stored(Thumbnail(location, version = version, image.metadata))
       .handleError(error => StoreResult.Failed(error))
 
-    override def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): F[ReadResult] =
+    override def read(location: ThumbnailLocation, version: String :| Not[Blank]): F[ReadResult] =
       val read = checkRoot().liftTo[F] >> resolveThumbnail(location).flatMap:
         case None       => ReadResult.NotFound.pure[F]
         case Some(path) =>
@@ -53,7 +53,7 @@ object FileThumbnailStorage:
         case _: NoSuchFileException => ReadResult.NotFound.pure[F]
         case error                  => Logger[F].error(error)("Managed thumbnail read failed").as(ReadResult.Failed)
 
-    override def removeThumbnail(location: ThumbnailLocation): F[RemoveResult] =
+    override def remove(location: ThumbnailLocation): F[RemoveResult] =
       val remove =
         for
           _      <- checkRoot().liftTo[F]

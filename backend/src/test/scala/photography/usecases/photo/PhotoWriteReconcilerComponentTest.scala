@@ -215,10 +215,10 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult] =
         pending
     val storage = new ThumbnailStorage[IO]:
-      override def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
+      override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
         new AssertionError("Unexpected read").raiseError[IO, ThumbnailStorage.ReadResult]
-      override def storeThumbnail(location: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
+      override def store(location: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
         new AssertionError("Unexpected thumbnail storage").raiseError[IO, ThumbnailStorage.StoreResult]
-      override def removeThumbnail(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
+      override def remove(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         refs.removed.update(_ :+ location) >> cleaning
     PhotoWriteReconciler.make(photos, storage)

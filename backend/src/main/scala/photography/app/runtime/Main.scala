@@ -68,7 +68,7 @@ object Main extends IOApp.Simple:
       ChapterApi.make(programs.chapters, programs.albumChapters, programs.chapterGear),
       PhotosApi.make(programs.inventory, programs.photos),
       ThumbnailApi.make(thumbnails),
-      AlbumPhotoEventsApi.make(programs.photoEvents),
+      AlbumPhotoEventsApi.make(programs.eventPublisher),
       AlbumCompositionApi.make(programs.membership),
       CountryApi.make(programs.countries),
       PhotoSourceApi.make(photoRoot),

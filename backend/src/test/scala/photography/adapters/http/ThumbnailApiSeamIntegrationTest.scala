@@ -85,9 +85,9 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildStorage(refs: Refs, response: IO[ThumbnailStorage.ReadResult]) =
     new ThumbnailStorage[IO]:
-      override def readThumbnail(id: ThumbnailLocation, requestedVersion: String :| Not[Blank]) =
+      override def read(id: ThumbnailLocation, requestedVersion: String :| Not[Blank]) =
         refs.reads.update(_ :+ ThumbnailRead(id, requestedVersion)) >> response
-      override def storeThumbnail(id: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
+      override def store(id: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
         new AssertionError("Unexpected write").raiseError[IO, ThumbnailStorage.StoreResult]
-      override def removeThumbnail(id: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
+      override def remove(id: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         new AssertionError("Unexpected removal").raiseError[IO, ThumbnailStorage.RemoveResult]

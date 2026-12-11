@@ -5,9 +5,9 @@ import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 
 trait ThumbnailStorage[F[_]]:
-  def storeThumbnail(location: ThumbnailLocation, image: EncodedThumbnail): F[ThumbnailStorage.StoreResult]
-  def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): F[ThumbnailStorage.ReadResult]
-  def removeThumbnail(location: ThumbnailLocation): F[ThumbnailStorage.RemoveResult]
+  def store(location: ThumbnailLocation, image: EncodedThumbnail): F[ThumbnailStorage.StoreResult]
+  def read(location: ThumbnailLocation, version: String :| Not[Blank]): F[ThumbnailStorage.ReadResult]
+  def remove(location: ThumbnailLocation): F[ThumbnailStorage.RemoveResult]
 
 object ThumbnailStorage:
   enum StoreResult:

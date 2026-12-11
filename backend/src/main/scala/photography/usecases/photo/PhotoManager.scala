@@ -126,7 +126,7 @@ object PhotoManager:
     private def publish(intent: PhotoWriteIntent.Publication, photo: Thumbnail => Photo, image: EncodedThumbnail) =
       Async[F].uncancelable: _ =>
         Transaction[Db, F].run(recordWrite(intent)) >>
-          thumbnails.storeThumbnail(intent.location, image).handleError(ThumbnailStorage.StoreResult.Failed(_)).flatMap:
+          thumbnails.store(intent.location, image).handleError(ThumbnailStorage.StoreResult.Failed(_)).flatMap:
             case ThumbnailStorage.StoreResult.Failed(cause) =>
               Logger[F].error(cause)(s"Photo thumbnail storage failed for chapter ${intent.chapter.value}, photo ${intent.photo.value}") >>
                 finishWrite(intent).map(Issue.Storage +: _)
