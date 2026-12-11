@@ -28,7 +28,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
   private val grant            = GrantId(new UUID(0L, 10L))
   private val chapter          = ChapterId(new UUID(0L, 11L))
   private val photo            = PhotoId(new UUID(0L, 12L))
-  private val found            = OpeningResult.Found(opening)
+  private val openingResult    = OpeningResult.Found(opening)
   private val unusedMembership = new AlbumCompositionRepository.MembershipReader[IO]:
     override def readComposition(album: AlbumId): IO[CompositionResult] =
       new AssertionError("Unexpected whole-album membership acquisition").raiseError[IO, CompositionResult]
@@ -56,19 +56,19 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           val guardedWrite = guard.runAuthorized(connection, ownSpread, grant.some)(write)
 
           for
-            saved    <- guardedWrite
-            _        <- photoTarget.set(TargetResult.Found(maybeTarget = None))
-            unplaced <- guard.runAuthorized(connection, ownSpread, maybeGrant = None)(write)
-            _        <- photoTarget.set(TargetResult.Found(maybeTarget))
-            _        <- grantAuthorization.set(AuthorizationResult.Rejected(Failure.StaleGrant))
-            rejected <- guardedWrite
-            _        <- photoTarget.set(TargetResult.PhotoNotFound)
-            missing  <- guardedWrite
-            _        <- photoTarget.set(TargetResult.Failed)
-            failed   <- guardedWrite
-            _        <- connectionAuthorization.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
-            obsolete <- guardedWrite
-            calls    <- refs.calls.get
+            writeResult              <- guardedWrite
+            _                        <- photoTarget.set(TargetResult.Found(maybeTarget = None))
+            unplacedResult           <- guard.runAuthorized(connection, ownSpread, maybeGrant = None)(write)
+            _                        <- photoTarget.set(TargetResult.Found(maybeTarget))
+            _                        <- grantAuthorization.set(AuthorizationResult.Rejected(Failure.StaleGrant))
+            staleGrantResult         <- guardedWrite
+            _                        <- photoTarget.set(TargetResult.PhotoNotFound)
+            photoNotFoundResult      <- guardedWrite
+            _                        <- photoTarget.set(TargetResult.Failed)
+            targetFailureResult      <- guardedWrite
+            _                        <- connectionAuthorization.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
+            obsoleteConnectionResult <- guardedWrite
+            calls                    <- refs.calls.get
           yield
             val grantCheck    = maybeTarget.fold[Call](Call.Affected(connection, Set.empty, grant.some))(Call.Target(connection, _, grant))
             val targetLookup  = Vector(Call.Connection(connection), Call.PhotoTarget(chapter, photo))
@@ -76,12 +76,12 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
               targetLookup ++ Vector(grantCheck, Call.Written) ++ targetLookup ++
                 Vector(Call.Affected(connection, Set.empty, maybeGrant = None), Call.Written) ++
                 targetLookup ++ Vector(grantCheck) ++ targetLookup ++ targetLookup ++ Vector(Call.Connection(connection))
-            assertEquals(saved, Result.Completed(()))
-            assertEquals(unplaced, Result.Completed(()))
-            assertEquals(rejected, Result.Rejected[Unit](Failure.StaleGrant))
-            assertEquals(missing, Result.PhotoNotFound[Unit]())
-            assertEquals(failed, Result.Failed[Unit]())
-            assertEquals(obsolete, Result.Rejected[Unit](Failure.ObsoleteConnection))
+            assertEquals(writeResult, Result.Completed(()))
+            assertEquals(unplacedResult, Result.Completed(()))
+            assertEquals(staleGrantResult, Result.Rejected[Unit](Failure.StaleGrant))
+            assertEquals(photoNotFoundResult, Result.PhotoNotFound[Unit]())
+            assertEquals(targetFailureResult, Result.Failed[Unit]())
+            assertEquals(obsoleteConnectionResult, Result.Rejected[Unit](Failure.ObsoleteConnection))
             assertEquals(calls, expectedCalls)
         }
   }
@@ -98,7 +98,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
         (
           Ref.of[IO, ConnectionAuthorizationResult](ConnectionAuthorizationResult.Authorized),
           Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized),
-          Ref.of[IO, OpeningResult](found)
+          Ref.of[IO, OpeningResult](openingResult)
         ).flatMapN { (connected, authorized, current) =>
           val sessions   = new AuthorizationStub(refs.calls, connected.get, authorized.get)
           val membership = buildMembership(refs.calls, current.get)
@@ -106,29 +106,29 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           val save       = guard.runAuthorized(connection, protection, grant.some)(refs.calls.update(_ :+ Call.Written))
 
           for
-            saved       <- save
-            _           <- current.set(OpeningResult.Found(replacedOpening))
-            _           <- authorized.set(AuthorizationResult.Rejected(Failure.StaleGrant))
-            replaced    <- save
-            _           <- current.set(maybeChapter.fold[OpeningResult](OpeningResult.AlbumNotFound)(_ => OpeningResult.ChapterNotFound))
-            missing     <- save
-            _           <- current.set(OpeningResult.AlbumNotFound)
-            absentAlbum <- save
-            _           <- current.set(OpeningResult.Failed(AlbumCompositionRepository.Failure.Unavailable))
-            failed      <- save
-            _           <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
-            obsolete    <- save
-            observed    <- refs.calls.get
+            initialResult            <- save
+            _                        <- current.set(OpeningResult.Found(replacedOpening))
+            _                        <- authorized.set(AuthorizationResult.Rejected(Failure.StaleGrant))
+            replacedOpeningResult    <- save
+            _                        <- current.set(maybeChapter.fold[OpeningResult](OpeningResult.AlbumNotFound)(_ => OpeningResult.ChapterNotFound))
+            missingOpeningResult     <- save
+            _                        <- current.set(OpeningResult.AlbumNotFound)
+            absentAlbumResult        <- save
+            _                        <- current.set(OpeningResult.Failed(AlbumCompositionRepository.Failure.Unavailable))
+            failedOpeningResult      <- save
+            _                        <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
+            obsoleteConnectionResult <- save
+            observed                 <- refs.calls.get
           yield
             val initial  = relationship ++ Vector(Call.Target(connection, target, grant), Call.Written)
             val changed  = relationship :+ Call.Target(connection, EditingTarget.Spread(replacedOpening), grant)
             val expected = initial ++ changed ++ Vector.fill(3)(relationship).flatten :+ Call.Connection(connection)
-            assertEquals(saved, Result.Completed(()))
-            assertEquals(replaced, Result.Rejected[Unit](Failure.StaleGrant))
-            assertEquals(missing, maybeChapter.fold[Result[Unit]](Result.AlbumNotFound())(_ => Result.ChapterNotFound()))
-            assertEquals(absentAlbum, Result.AlbumNotFound[Unit]())
-            assertEquals(failed, Result.Failed[Unit]())
-            assertEquals(obsolete, Result.Rejected[Unit](Failure.ObsoleteConnection))
+            assertEquals(initialResult, Result.Completed(()))
+            assertEquals(replacedOpeningResult, Result.Rejected[Unit](Failure.StaleGrant))
+            assertEquals(missingOpeningResult, maybeChapter.fold[Result[Unit]](Result.AlbumNotFound())(_ => Result.ChapterNotFound()))
+            assertEquals(absentAlbumResult, Result.AlbumNotFound[Unit]())
+            assertEquals(failedOpeningResult, Result.Failed[Unit]())
+            assertEquals(obsoleteConnectionResult, Result.Rejected[Unit](Failure.ObsoleteConnection))
             assertEquals(observed, expected)
         }
   }
@@ -153,28 +153,28 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
               Deferred[IO, Unit]
             ).flatMapN { (authorization, entered, finish) =>
               val sessions   = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], authorization.get)
-              val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(found))
+              val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(openingResult))
               val targets    = pausedTarget(entered, finish)
               val guard      = EditingGuard.make(sessions, membership, targets)
 
               for
-                writing  <- guard.runAuthorized(connection, protection, grant.some)(refs.written.update(_ + 1)).start
-                _        <- entered.get
-                paused   <- refs.calls.get
-                _        <- authorization.set(AuthorizationResult.Rejected(failure))
-                _        <- finish.complete(())
-                rejected <- writing.joinWithNever
-                before   <- refs.written.get
-                _        <- authorization.set(AuthorizationResult.Authorized)
-                saved    <- guard.runAuthorized(connection, protection, grant.some)(refs.written.update(_ + 1))
-                after    <- refs.written.get
-                observed <- refs.calls.get
+                writing             <- guard.runAuthorized(connection, protection, grant.some)(refs.written.update(_ + 1)).start
+                _                   <- entered.get
+                paused              <- refs.calls.get
+                _                   <- authorization.set(AuthorizationResult.Rejected(failure))
+                _                   <- finish.complete(())
+                authorizationResult <- writing.joinWithNever
+                before              <- refs.written.get
+                _                   <- authorization.set(AuthorizationResult.Authorized)
+                writeResult         <- guard.runAuthorized(connection, protection, grant.some)(refs.written.update(_ + 1))
+                after               <- refs.written.get
+                observed            <- refs.calls.get
               yield
                 val expected = Vector.fill(2)(Vector(Call.Connection(connection), relationship, Call.Target(connection, target, grant))).flatten
                 assertEquals(paused, Vector(Call.Connection(connection), relationship))
-                assertEquals(rejected, Result.Rejected[Unit](failure))
+                assertEquals(authorizationResult, Result.Rejected[Unit](failure))
                 assertEquals(before, 0)
-                assertEquals(saved, Result.Completed(()))
+                assertEquals(writeResult, Result.Completed(()))
                 assertEquals(after, 1)
                 assertEquals(observed, expected)
             }
@@ -244,7 +244,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           Deferred[IO, Int]
         ).flatMapN { (entered, finish, acquired) =>
           val sessions = new AuthorizationStub(refs.calls, ConnectionAuthorizationResult.Authorized.pure[IO], AuthorizationResult.Authorized.pure[IO])
-          val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(found))
+          val membership = buildMembership(refs.calls, entered.complete(()).void >> finish.get.as(openingResult))
           val guard      = EditingGuard.make(sessions, membership, unusedTargets)
 
           for
@@ -254,14 +254,14 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
             _                     <- IO.sleep(1.second)
             maybeEarlyAcquisition <- acquired.tryGet
             _                     <- finish.complete(())
-            saved                 <- writing.joinWithNever
+            writeResult           <- writing.joinWithNever
             _                     <- acquiring.joinWithNever
             observed              <- acquired.get
             reads                 <- refs.calls.get
           yield
             assertEquals(maybeEarlyAcquisition, none[Int])
             assertEquals(reads, Vector(Call.Connection(connection), Call.Opening(album, maybeChapter = None), Call.Target(connection, target, grant)))
-            assertEquals(saved, Result.Completed(()))
+            assertEquals(writeResult, Result.Completed(()))
             assertEquals(observed, 1)
         }
 
@@ -276,16 +276,16 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           val mutation = refs.written.update(_ + 1)
 
           for
-            missing  <- guard.runAuthorized(connection, Protection.OwnSpread(destination), maybeGrant = None)(mutation)
-            saved    <- guard.runAuthorized(connection, Protection.OwnSpread(destination), grant.some)(mutation)
-            shared   <- guard.runAuthorized(connection, Protection.ChangeSpreads(Set(destination)), grant.some)(mutation)
-            unlocked <- guard.runAuthorized(connection, Protection.ChangeSpreads(Set(destination)), maybeGrant = None)(mutation)
-            _        <- authorization.set(AuthorizationResult.Rejected(Failure.StaleGrant))
-            rejected <- guard.runAuthorized(connection, Protection.OwnSpread(destination), grant.some)(mutation)
-            _        <- authorization.set(AuthorizationResult.Blocked(destination, EditorId(new UUID(0L, 6L)), "Other"))
-            blocked  <- guard.runAuthorized(connection, Protection.ChangeSpreads(Set(destination)), maybeGrant = None)(mutation)
-            count    <- refs.written.get
-            observed <- refs.calls.get
+            unownedTargetResult <- guard.runAuthorized(connection, Protection.OwnSpread(destination), maybeGrant = None)(mutation)
+            ownedTargetResult   <- guard.runAuthorized(connection, Protection.OwnSpread(destination), grant.some)(mutation)
+            sharedResult        <- guard.runAuthorized(connection, Protection.ChangeSpreads(Set(destination)), grant.some)(mutation)
+            unlockedResult      <- guard.runAuthorized(connection, Protection.ChangeSpreads(Set(destination)), maybeGrant = None)(mutation)
+            _                   <- authorization.set(AuthorizationResult.Rejected(Failure.StaleGrant))
+            staleGrantResult    <- guard.runAuthorized(connection, Protection.OwnSpread(destination), grant.some)(mutation)
+            _                   <- authorization.set(AuthorizationResult.Blocked(destination, EditorId(new UUID(0L, 6L)), "Other"))
+            blockedResult       <- guard.runAuthorized(connection, Protection.ChangeSpreads(Set(destination)), maybeGrant = None)(mutation)
+            count               <- refs.written.get
+            observed            <- refs.calls.get
           yield
             val expected = Vector(
               Call.Target(connection, destination, grant),
@@ -294,12 +294,12 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
               Call.Target(connection, destination, grant),
               Call.Affected(connection, Set(destination), maybeGrant = None)
             )
-            assertEquals(missing, Result.Rejected[Unit](Failure.StaleGrant))
-            assertEquals(blocked, Result.Blocked[Unit](EditorId(new UUID(0L, 6L)), "Other"))
-            assertEquals(saved, Result.Completed(()))
-            assertEquals(shared, Result.Completed(()))
-            assertEquals(unlocked, Result.Completed(()))
-            assertEquals(rejected, Result.Rejected[Unit](Failure.StaleGrant))
+            assertEquals(unownedTargetResult, Result.Rejected[Unit](Failure.StaleGrant))
+            assertEquals(blockedResult, Result.Blocked[Unit](EditorId(new UUID(0L, 6L)), "Other"))
+            assertEquals(ownedTargetResult, Result.Completed(()))
+            assertEquals(sharedResult, Result.Completed(()))
+            assertEquals(unlockedResult, Result.Completed(()))
+            assertEquals(staleGrantResult, Result.Rejected[Unit](Failure.StaleGrant))
             assertEquals(count, 3)
             assertEquals(observed, expected)
   }
@@ -316,13 +316,13 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
         val write    = refs.written.update(_ + 1)
 
         for
-          failedAccessResult <- guard.runAuthorized(connection, spreads, maybeGrant = None)(cause.raiseError[IO, Unit]).attempt
-          saved              <- guard.runAuthorized(connection, spreads, maybeGrant = None)(write)
-          independent        <- guard.runAuthorized(connection, Protection.ActiveTab, maybeGrant = None)(write)
-          _                  <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
-          obsolete           <- guard.runAuthorized(connection, Protection.ActiveTab, maybeGrant = None)(write)
-          count              <- refs.written.get
-          observed           <- refs.calls.get
+          failedWriteResult        <- guard.runAuthorized(connection, spreads, maybeGrant = None)(cause.raiseError[IO, Unit]).attempt
+          spreadWriteResult        <- guard.runAuthorized(connection, spreads, maybeGrant = None)(write)
+          independentWriteResult   <- guard.runAuthorized(connection, Protection.ActiveTab, maybeGrant = None)(write)
+          _                        <- connected.set(ConnectionAuthorizationResult.Rejected(Failure.ObsoleteConnection))
+          obsoleteConnectionResult <- guard.runAuthorized(connection, Protection.ActiveTab, maybeGrant = None)(write)
+          count                    <- refs.written.get
+          observed                 <- refs.calls.get
         yield
           val expected = Vector(
             Call.Affected(connection, Set(target), maybeGrant = None),
@@ -330,10 +330,10 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
             Call.Connection(connection),
             Call.Connection(connection)
           )
-          assertEquals(failedAccessResult, cause.asLeft[Result[Unit]])
-          assertEquals(saved, Result.Completed(()))
-          assertEquals(independent, Result.Completed(()))
-          assertEquals(obsolete, Result.Rejected[Unit](Failure.ObsoleteConnection))
+          assertEquals(failedWriteResult, cause.asLeft[Result[Unit]])
+          assertEquals(spreadWriteResult, Result.Completed(()))
+          assertEquals(independentWriteResult, Result.Completed(()))
+          assertEquals(obsoleteConnectionResult, Result.Rejected[Unit](Failure.ObsoleteConnection))
           assertEquals(count, 2)
           assertEquals(observed, expected)
 

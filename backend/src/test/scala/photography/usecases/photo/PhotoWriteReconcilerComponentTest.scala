@@ -57,18 +57,19 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       val superseded = new Transaction[IO, IO]:
         override def run[A](program: IO[A]): IO[A]     = new AssertionError("Superseded import cannot start guarded writes").raiseError[IO, A]
         override def resolve[A](program: IO[A]): IO[A] = program
+      val intentReconciler = buildReconciler(refs, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])(using superseded)
 
       for
-        first     <- reconciler.reconcileUnfinished
-        resolved  <- buildReconciler(refs, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])(using superseded).reconcile(intent)
-        second    <- buildReconciler(refs).reconcileUnfinished
-        deletions <- refs.removed.get
-        completed <- refs.completed.get
-        reads     <- refs.chapterReads.get
+        initialResult <- reconciler.reconcileUnfinished
+        intentResult  <- intentReconciler.reconcile(intent)
+        retryResult   <- buildReconciler(refs).reconcileUnfinished
+        deletions     <- refs.removed.get
+        completed     <- refs.completed.get
+        reads         <- refs.chapterReads.get
       yield
-        assertEquals(first, ReconcileResult.Reconciled)
-        assertEquals(resolved, ReconcileResult.Reconciled)
-        assertEquals(second, ReconcileResult.Reconciled)
+        assertEquals(initialResult, ReconcileResult.Reconciled)
+        assertEquals(intentResult, ReconcileResult.Reconciled)
+        assertEquals(retryResult, ReconcileResult.Reconciled)
         assertEquals(deletions, removed ++ removed)
         assertEquals(completed, Vector(intent.id, intent.id))
         assertEquals(reads, Vector(intent.chapter, intent.chapter))
@@ -119,14 +120,14 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
         val issue = if completionFails then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
 
         for
-          failed    <- buildReconciler(refs, pending = pending, cleaning = cleaning, completing = completing).reconcileUnfinished
-          attempted <- refs.completed.get
-          retried   <- buildReconciler(refs, pending = pending).reconcileUnfinished
-          completed <- refs.completed.get
+          result      <- buildReconciler(refs, pending = pending, cleaning = cleaning, completing = completing).reconcileUnfinished
+          attempted   <- refs.completed.get
+          retryResult <- buildReconciler(refs, pending = pending).reconcileUnfinished
+          completed   <- refs.completed.get
         yield
-          assertEquals(failed, ReconcileResult.Failed(issues = Vector(issue)))
+          assertEquals(result, ReconcileResult.Failed(issues = Vector(issue)))
           assertEquals(attempted, if completionFails then Vector(writeId) else Vector.empty[PhotoWriteIntentId])
-          assertEquals(retried, ReconcileResult.Reconciled)
+          assertEquals(retryResult, ReconcileResult.Reconciled)
           assertEquals(completed, attempted :+ writeId)
       }
     }
@@ -148,16 +149,16 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
     val empty     = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]).pure[IO]
 
     for
-      failed    <- buildReconciler(refs, pending = pending, listed = empty, cleaning = cleaning).reconcileUnfinished
-      attempted <- refs.completed.get
-      removed   <- refs.removed.get
-      retried   <- buildReconciler(refs, pending = remaining, listed = empty).reconcileUnfinished
-      completed <- refs.completed.get
+      result      <- buildReconciler(refs, pending = pending, listed = empty, cleaning = cleaning).reconcileUnfinished
+      attempted   <- refs.completed.get
+      removed     <- refs.removed.get
+      retryResult <- buildReconciler(refs, pending = remaining, listed = empty).reconcileUnfinished
+      completed   <- refs.completed.get
     yield
-      assertEquals(failed, ReconcileResult.Failed(issues = Vector(Issue.Cleanup(writeId, fresh))))
+      assertEquals(result, ReconcileResult.Failed(issues = Vector(Issue.Cleanup(writeId, fresh))))
       assertEquals(attempted, Vector(otherId))
       assertEquals(removed, Vector(fresh, old, otherLocation))
-      assertEquals(retried, ReconcileResult.Reconciled)
+      assertEquals(retryResult, ReconcileResult.Reconciled)
       assertEquals(completed, Vector(otherId, writeId))
 
   test("should retain evidence when recovery is interrupted after deletion and complete it on retry"):
