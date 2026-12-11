@@ -19,9 +19,6 @@ updates:
     directory: "/backend"
     schedule:
       interval: "weekly"
-    ignore:
-      - dependency-name: "*"
-        versions: ["*-*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
