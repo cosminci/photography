@@ -23,7 +23,7 @@ object ThumbnailApi:
   final private class LiveThumbnailApi[F[_]: Monad](thumbnails: ThumbnailStorage[F]) extends ThumbnailApi[F] with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case request @ (GET | HEAD) -> Root / "thumbnails" / Location(location) / Version(version) => Route.public {
-          thumbnails.readThumbnail(location, version = version).flatMap:
+          thumbnails.read(location, version = version).flatMap:
             case ReadResult.Read(bytes) =>
               val matches  = request.headers.get[`If-None-Match`].exists(_.tags.forall(_.exists(_.tag === version)))
               val response = if matches then NotModified() else Ok(bytes.toArray)

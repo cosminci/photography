@@ -336,14 +336,14 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                 override def readOriginal(original: OriginalPhotoLocation): IO[PhotoStorage.ReadResult] =
                   PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
               val thumbnailBoundary = new ThumbnailStorage[IO]:
-                override def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
+                override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
                   new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]
-                override def storeThumbnail(target: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
+                override def store(target: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
                   repository.listUnfinishedWrites.transact(xa).flatMap: pending =>
-                    refs.storedThumbnails.update(_ :+ StoredThumbnail(target, value, pending)) >> storage.storeThumbnail(target, value)
-                override def removeThumbnail(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
+                    refs.storedThumbnails.update(_ :+ StoredThumbnail(target, value, pending)) >> storage.store(target, value)
+                override def remove(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
                   if finalization === Finalization.CleanupFailed then ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
-                  else storage.removeThumbnail(target)
+                  else storage.remove(target)
               val calls       = Ref.unsafe[IO, Int](0)
               val resolutions = Ref.unsafe[IO, Int](0)
               given Transaction[ConnectionIO, IO] with
@@ -367,7 +367,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
               )
               for
                 _       <- (seed >> repository.save(photo)).transact(xa)
-                _       <- storage.storeThumbnail(location, image)
+                _       <- storage.store(location, image)
                 _       <- Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)).blocking[IO]
                 result  <- manager.refresh(chapter, photo.original.source)
                 pending <- repository.listUnfinishedWrites.transact(xa)
@@ -431,13 +431,13 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           override def readOriginal(original: OriginalPhotoLocation): IO[PhotoStorage.ReadResult] =
             PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
         val interruptedStorage = new ThumbnailStorage[IO]:
-          override def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
+          override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
             new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]
-          override def storeThumbnail(target: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
+          override def store(target: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
             val partial = root.resolve(s"${target.value}.tmp")
-            storage.storeThumbnail(target, value) >> Files.write(partial, Array(2.toByte)).blocking[IO] >>
+            storage.store(target, value) >> Files.write(partial, Array(2.toByte)).blocking[IO] >>
               IO.canceled.as(ThumbnailStorage.StoreResult.Failed(error))
-          override def removeThumbnail(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
+          override def remove(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
             ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
 
         def manager =
@@ -446,7 +446,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
 
         for
           _       <- (seed >> repository.save(photo)).transact(xa)
-          _       <- storage.storeThumbnail(location, image)
+          _       <- storage.store(location, image)
           _       <- Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)).blocking[IO]
           worker  <- manager.refresh(chapter, photo.original.source).start
           outcome <- worker.join

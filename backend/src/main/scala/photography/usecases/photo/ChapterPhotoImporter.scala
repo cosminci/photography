@@ -20,7 +20,7 @@ object ChapterPhotoImporter:
   def make[F[_]: Async: Logger: Mutex, Db[_]](
       buildManager: Transaction[Db, F] => PhotoManager[F],
       reconciler: PhotoWriteReconciler[F],
-      events: AlbumPhotoEventPublisher[F]
+      eventPublisher: AlbumPhotoEventPublisher[F]
   )(using Transaction[Db, F]): Resource[F, ChapterPhotoImporter[F]] =
     for
       chapterFeedback <- Resource.eval(Ref.of[F, Map[ChapterId, Feedback[F]]](Map.empty))
@@ -28,13 +28,13 @@ object ChapterPhotoImporter:
       supervisor      <- Supervisor[F](await = false)
     yield
       given Semaphore[F] = processing
-      new LiveChapterPhotoImporter(buildManager, reconciler, chapterFeedback, events, supervisor)
+      new LiveChapterPhotoImporter(buildManager, reconciler, chapterFeedback, eventPublisher, supervisor)
 
   final private class LiveChapterPhotoImporter[F[_]: Async: Logger: Mutex: Semaphore, Db[_]](
       buildManager: Transaction[Db, F] => PhotoManager[F],
       reconciler: PhotoWriteReconciler[F],
       chapterFeedback: Ref[F, Map[ChapterId, Feedback[F]]],
-      events: AlbumPhotoEventPublisher[F],
+      eventPublisher: AlbumPhotoEventPublisher[F],
       supervisor: Supervisor[F]
   )(using transaction: Transaction[Db, F]) extends ChapterPhotoImporter[F]:
     override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): F[Request] =
@@ -48,7 +48,7 @@ object ChapterPhotoImporter:
             val previous   = maybePrevious.toList.flatMap(entry => entry.previous ++ entry.maybeWorker.toList).toVector
             val queued     = Entry(request, Status.Queued, maybeWorker = None, previous = previous)
             (current.updated(chapter, feedback.copy(maybeEntry = queued.some)), (request, true))
-      }.flatMap { case (request, changed) => invalidateInventory(album, chapter).whenA(changed).as(request) }
+      }.flatMap { case (request, changed) => publishInventoryChange(album, chapter).whenA(changed).as(request) }
 
     override def launch(request: Request): F[Scheduling] =
       val scheduleWorker = summon[Mutex[F]].lock.surround:
@@ -73,7 +73,7 @@ object ChapterPhotoImporter:
     override def retirePhotos(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): F[Unit] =
       Async[F].uncancelable: _ =>
         retirements.traverse_(intent => supervisor.supervise(retirePhoto(album, intent)).void) >>
-          retirements.map(_.chapter).distinct.traverse_(chapter => invalidateInventory(album, chapter))
+          retirements.map(_.chapter).distinct.traverse_(chapter => publishInventoryChange(album, chapter))
 
     override def suspend(chapter: ChapterId): F[Unit] =
       chapterFeedback.modify { current =>
@@ -81,7 +81,7 @@ object ChapterPhotoImporter:
         val suspended    =
           current.updatedWith(chapter)(_.map(feedback => feedback.copy(maybeEntry = feedback.maybeEntry.map(_.copy(status = Status.Uncertain)))))
         (suspended, maybeRequest)
-      }.flatMap(_.traverse_(request => invalidateInventory(request.album, chapter)))
+      }.flatMap(_.traverse_(request => publishInventoryChange(request.album, chapter)))
 
     override def readOutcome(chapter: ChapterId): F[ExecutionOutcome] =
       chapterFeedback.get.map: current =>
@@ -111,8 +111,9 @@ object ChapterPhotoImporter:
               val isCurrent = current.get(request.chapter).flatMap(_.maybeEntry).exists(entry => entry.request === request && isActive(entry.status))
               if isCurrent then transaction.run(program)
               else new IllegalStateException("Photo import source was superseded").raiseError[F, A]
-          execute.flatTap(_ => invalidateInventory(request.album, request.chapter))
-        override def resolve[A](program: Db[A]): F[A] = transaction.resolve(program).flatTap(_ => invalidateInventory(request.album, request.chapter))
+          execute.flatTap(_ => publishInventoryChange(request.album, request.chapter))
+        override def resolve[A](program: Db[A]): F[A] =
+          transaction.resolve(program).flatTap(_ => publishInventoryChange(request.album, request.chapter))
 
     private def retirePhoto(album: AlbumId, intent: PhotoWriteIntent.Retirement) =
       reconciler.reconcile(intent).flatMap:
@@ -121,7 +122,7 @@ object ChapterPhotoImporter:
           chapterFeedback.update { current =>
             val feedback = current.getOrElse(intent.chapter, Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue]))
             current.updated(intent.chapter, feedback.copy(retirementIssues = feedback.retirementIssues ++ failures))
-          } >> invalidateInventory(album, intent.chapter)
+          } >> publishInventoryChange(album, intent.chapter)
 
     private def recordStatus(request: Request, status: Status) =
       chapterFeedback.modify { current =>
@@ -135,10 +136,10 @@ object ChapterPhotoImporter:
           case Some((feedback, entry)) =>
             (current.updated(request.chapter, feedback.copy(maybeEntry = entry.copy(status = status).some)), true)
           case _ => (current, false)
-      }.flatMap(changed => invalidateInventory(request.album, request.chapter).whenA(changed).as(changed))
+      }.flatMap(changed => publishInventoryChange(request.album, request.chapter).whenA(changed).as(changed))
 
-    private def invalidateInventory(album: AlbumId, chapter: ChapterId) =
-      events.publishInventoryChange(album, chapter).handleErrorWith(error => Logger[F].error(error)("Photo invalidation delivery failed"))
+    private def publishInventoryChange(album: AlbumId, chapter: ChapterId) =
+      eventPublisher.publishInventoryChange(album, chapter).handleErrorWith(error => Logger[F].error(error)("Photo invalidation delivery failed"))
 
     private def isActive(status: Status) = status match
       case Status.Queued | Status.Running => true

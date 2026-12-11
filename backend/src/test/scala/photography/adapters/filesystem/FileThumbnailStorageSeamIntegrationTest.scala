@@ -31,15 +31,15 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
         Thumbnail(location, version = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222", image.metadata)
 
       for
-        stored    <- storage.storeThumbnail(location, image)
-        duplicate <- storage.storeThumbnail(location, image)
+        stored    <- storage.store(location, image)
+        duplicate <- storage.store(location, image)
         content   <- IO.blocking(Files.readAllBytes(file).toVector)
         _         <- IO.blocking(Files.write(partial, Array(3.toByte)))
         _         <- IO.blocking(Files.write(original, Array(4.toByte)))
-        removed   <- storage.removeThumbnail(location)
-        repeated  <- storage.removeThumbnail(location)
+        removed   <- storage.remove(location)
+        repeated  <- storage.remove(location)
         remains   <- IO.blocking((Files.exists(file), Files.exists(partial), Files.readAllBytes(original).toVector))
-        missing   <- FileThumbnailStorage.make[IO](root.resolve("absent")).removeThumbnail(location)
+        missing   <- FileThumbnailStorage.make[IO](root.resolve("absent")).remove(location)
       yield
         assertEquals(stored, StoreResult.Stored(expected))
         assertEquals(extractFailureCause(duplicate).getMessage, "requirement failed: Thumbnail location already exists")
@@ -55,8 +55,8 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
 
       invalidRoots.traverse_ { invalidRoot =>
         for
-          stored  <- FileThumbnailStorage.make[IO](invalidRoot).storeThumbnail(location, image)
-          removed <- FileThumbnailStorage.make[IO](invalidRoot).removeThumbnail(location)
+          stored  <- FileThumbnailStorage.make[IO](invalidRoot).store(location, image)
+          removed <- FileThumbnailStorage.make[IO](invalidRoot).remove(location)
         yield
           assertEquals(extractFailureCause(stored).getMessage, "Expected an absolute normalized thumbnail root")
           assertEquals(extractFailureCause(removed).getMessage, "Expected an absolute normalized thumbnail root")
@@ -74,7 +74,7 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
 
         for
           hash   <- version
-          stored <- FileThumbnailStorage.make[IO](root).storeThumbnail(location, encoded)
+          stored <- FileThumbnailStorage.make[IO](root).store(location, encoded)
           actual <- IO.blocking(Files.readAllBytes(root.resolve(s"${location.value}.jpg")).toVector)
         yield
           val metadata = ThumbnailMetadata.from(dimensions, quality, bytes = quality.maximumBytes).fold(message => fail(message), identity)
@@ -90,17 +90,17 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
       val version: String :| Not[Blank] = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"
 
       for
-        absent      <- storage.readThumbnail(location, version = version)
-        _           <- storage.storeThumbnail(location, image)
-        found       <- storage.readThumbnail(location, version = version)
-        stale       <- storage.readThumbnail(location, version = "wrong-version")
-        missingRoot <- FileThumbnailStorage.make[IO](root.resolve("absent")).readThumbnail(location, version = version)
-        invalidRoot <- FileThumbnailStorage.make[IO](file).readThumbnail(location, version = version)
-        relative    <- FileThumbnailStorage.make[IO](Path.of("relative")).readThumbnail(location, version = version)
+        absent      <- storage.read(location, version = version)
+        _           <- storage.store(location, image)
+        found       <- storage.read(location, version = version)
+        stale       <- storage.read(location, version = "wrong-version")
+        missingRoot <- FileThumbnailStorage.make[IO](root.resolve("absent")).read(location, version = version)
+        invalidRoot <- FileThumbnailStorage.make[IO](file).read(location, version = version)
+        relative    <- FileThumbnailStorage.make[IO](Path.of("relative")).read(location, version = version)
         _           <- IO.blocking(Files.write(file, Array.emptyByteArray))
-        empty       <- storage.readThumbnail(location, version = version)
+        empty       <- storage.read(location, version = version)
         _           <- IO.blocking(Files.write(file, Array.fill[Byte](300001)(1)))
-        excessive   <- storage.readThumbnail(location, version = version)
+        excessive   <- storage.read(location, version = version)
       yield
         assertEquals(found, ReadResult.Read(image.bytes))
         assertEquals(Vector(absent, stale, missingRoot), Vector.fill(3)(ReadResult.NotFound))
@@ -116,7 +116,7 @@ final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
         _      <- IO.blocking(Files.createDirectory(nested))
         _      <- IO.blocking(Files.write(outside, bytes.toArray))
         _      <- IO.blocking(Files.createSymbolicLink(link, outside))
-        result <- FileThumbnailStorage.make[IO](nested).readThumbnail(location, version = "version")
+        result <- FileThumbnailStorage.make[IO](nested).read(location, version = "version")
         _      <- IO.blocking(Files.delete(link))
         _      <- IO.blocking(Files.delete(nested))
         _      <- IO.blocking(Files.delete(outside))

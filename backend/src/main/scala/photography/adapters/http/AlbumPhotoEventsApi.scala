@@ -18,12 +18,13 @@ import scala.concurrent.duration.*
 trait AlbumPhotoEventsApi[F[_]] extends Routes[F]
 
 object AlbumPhotoEventsApi:
-  def make[F[_]: Async](events: AlbumPhotoEventPublisher[F]): AlbumPhotoEventsApi[F] = new LiveAlbumPhotoEventsApi(events)
+  def make[F[_]: Async](eventPublisher: AlbumPhotoEventPublisher[F]): AlbumPhotoEventsApi[F] = new LiveAlbumPhotoEventsApi(eventPublisher)
 
-  final private class LiveAlbumPhotoEventsApi[F[_]: Async](events: AlbumPhotoEventPublisher[F]) extends AlbumPhotoEventsApi[F] with Http4sDsl[F]:
+  final private class LiveAlbumPhotoEventsApi[F[_]: Async](eventPublisher: AlbumPhotoEventPublisher[F]) extends AlbumPhotoEventsApi[F]
+      with Http4sDsl[F]:
     override def routes: PartialFunction[Request[F], Route[F, ?]] = {
       case GET -> Root / "api" / "albums" / CanonicalId(id) / "photo-events" => Route.public {
-          events.subscribe(AlbumId(id)).flatMap:
+          eventPublisher.subscribe(AlbumId(id)).flatMap:
             case SubscribeResult.Opened(notifications) =>
               val heartbeat = Stream.awakeEvery[F](15.seconds).as(ServerSentEvent(comment = "heartbeat".some))
               Ok(notifications.map(encodeEvent).merge(heartbeat)).map(_.putHeaders("X-Accel-Buffering" -> "no"))

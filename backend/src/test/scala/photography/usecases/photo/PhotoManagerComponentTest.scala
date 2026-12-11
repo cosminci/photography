@@ -421,11 +421,11 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       override def readOriginal(location: OriginalPhotoLocation): IO[PhotoStorage.ReadResult] =
         refs.originals.update(_ :+ location) >> events.update(_ :+ "read") >> readResult
     val thumbnails = new ThumbnailStorage[IO]:
-      override def readThumbnail(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
+      override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
         new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]
-      override def storeThumbnail(location: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
+      override def store(location: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
         refs.thumbnails.update(_.appended((location = location, image = value))) >> events.update(_ :+ "store") >> storage
-      override def removeThumbnail(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
+      override def remove(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         new AssertionError("Unexpected cleanup outside recovery").raiseError[IO, ThumbnailStorage.RemoveResult]
     val writePhoto  = save
     val removePhoto = remove

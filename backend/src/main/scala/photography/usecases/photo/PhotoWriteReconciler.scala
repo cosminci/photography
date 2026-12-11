@@ -48,7 +48,7 @@ object PhotoWriteReconciler:
       .handleErrorWith(error => Logger[F].error(error)("Photo write reference read failed").as(Vector(Issue.References(intent.id))))
 
     private def cleanup(id: PhotoWriteIntentId, location: ThumbnailLocation) =
-      thumbnails.removeThumbnail(location).handleError(ThumbnailStorage.RemoveResult.Failed(_)).flatMap:
+      thumbnails.remove(location).handleError(ThumbnailStorage.RemoveResult.Failed(_)).flatMap:
         case ThumbnailStorage.RemoveResult.Removed       => Vector.empty[Issue].pure[F]
         case ThumbnailStorage.RemoveResult.Failed(cause) =>
           Logger[F].error(cause)(s"Photo write cleanup failed for ${id.value}, thumbnail ${location.value}").as(Vector(Issue.Cleanup(id, location)))

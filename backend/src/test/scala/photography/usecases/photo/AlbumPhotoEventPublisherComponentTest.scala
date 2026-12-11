@@ -32,8 +32,8 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
   ).foreach { case (metadata, expected) =>
     test(s"should return $expected for $metadata before allocating a subscription"):
       for
-        events     <- AlbumPhotoEventPublisher.make(buildAlbums(metadata.pure[IO]))
-        subscribed <- events.subscribe(album)
+        eventPublisher <- AlbumPhotoEventPublisher.make(buildAlbums(metadata.pure[IO]))
+        subscribed     <- eventPublisher.subscribe(album)
       yield assertEquals(subscribed, expected)
   }
 
@@ -43,21 +43,21 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
 
   test("should register before acknowledgement, coalesce chapter changes, isolate albums and release canceled subscribers"):
     for
-      events          <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
-      stream          <- events.subscribe(album)
+      eventPublisher  <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
+      stream          <- eventPublisher.subscribe(album)
       received        <- Queue.unbounded[IO, Event]
       acknowledged    <- Deferred[IO, Unit]
       release         <- Deferred[IO, Unit]
       worker          <- readEvents(stream).evalMap(event => received.offer(event) >> acknowledge(event, acknowledged, release)).compile.drain.start
       _               <- acknowledged.get
-      _               <- (1 to 100).toVector.traverse_(_ => events.publishInventoryChange(album, chapter))
-      _               <- events.publishInventoryChange(album, other)
-      _               <- events.publishInventoryChange(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
+      _               <- (1 to 100).toVector.traverse_(_ => eventPublisher.publishInventoryChange(album, chapter))
+      _               <- eventPublisher.publishInventoryChange(album, other)
+      _               <- eventPublisher.publishInventoryChange(AlbumId(new UUID(0L, 9L)), ChapterId(new UUID(0L, 10L)))
       _               <- release.complete(())
       first           <- received.take
       pending         <- Vector.fill(2)(()).traverse(_ => received.take)
       _               <- worker.cancel
-      _               <- events.publishInventoryChange(album, chapter)
+      _               <- eventPublisher.publishInventoryChange(album, chapter)
       maybeExtraEvent <- received.tryTake
     yield
       assertEquals(first, Event.Subscribed)
@@ -66,9 +66,9 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
 
   test("should keep a fast subscriber responsive while another is blocked and after it disconnects"):
     for
-      events          <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
-      slow            <- events.subscribe(album)
-      fast            <- events.subscribe(album)
+      eventPublisher  <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
+      slow            <- eventPublisher.subscribe(album)
+      fast            <- eventPublisher.subscribe(album)
       blocked         <- Deferred[IO, Unit]
       ready           <- Deferred[IO, Unit]
       received        <- Queue.unbounded[IO, Event]
@@ -76,11 +76,11 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
       worker          <- readEvents(fast).evalMap(event => received.offer(event) >> ready.complete(()).void).compile.drain.start
       _               <- blocked.get
       _               <- ready.get
-      _               <- events.publishInventoryChange(album, chapter)
+      _               <- eventPublisher.publishInventoryChange(album, chapter)
       acknowledgement <- received.take
       first           <- received.take
       _               <- stalled.cancel
-      _               <- events.publishInventoryChange(album, other)
+      _               <- eventPublisher.publishInventoryChange(album, other)
       second          <- received.take
       _               <- worker.cancel
     yield
