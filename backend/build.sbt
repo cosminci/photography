@@ -58,7 +58,7 @@ lazy val root = (project in file("."))
       "io.github.iltotore"      %% "iron-doobie"               % "3.4.1",
       "io.github.iltotore"      %% "iron-pureconfig"           % "3.4.1",
       "org.typelevel"           %% "doobie-core"               % "1.0.0-RC13",
-      "org.typelevel"           %% "doobie-hikari"             % "1.0.0-RC13",
+      "org.typelevel"           %% "doobie-hikari"             % "1.0.0-RC14",
       "com.github.pureconfig"   %% "pureconfig-core"           % "0.17.12",
       "com.github.pureconfig"   %% "pureconfig-generic-scala3" % "0.17.11",
       "com.github.pureconfig"   %% "pureconfig-cats-effect"    % "0.17.11",
