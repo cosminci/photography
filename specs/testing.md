@@ -22,10 +22,9 @@ flowchart LR
 
 ## Backend evidence requirements
 
-- Session-authority and editing-admission component tests prove admission, fencing and lease races. HTTP seams prove credential translation and stream finalization; SQLite seams prove actual commit/rollback.
-- Import coordination, photo reconciliation and write-recovery component tests prove source-generation scheduling, publication ordering and committed-reference cleanup respectively. Real repository/file seams establish durable evidence and filesystem guarantees.
-- Arrange failed, missing, rejected and uncertain outcomes separately; observe complete results and requested effects. An acknowledged write followed by a failed read needs a different scenario from a write whose commit outcome is unknown.
-- Saved-book export component tests prove acquisition, blocking issues, warnings and schema validity. They use saved records; local original-file availability and print fidelity require the consumer checks below.
+- Component tests prove coordination: admission, fencing, lease races, scheduling and publication order.
+- Seams prove what substitutes cannot: credential translation, stream finalization, SQLite commit and rollback, durable file writes.
+- Arrange failed, missing, rejected and uncertain outcomes separately. An acknowledged write followed by a failed read is a different scenario from a write whose commit outcome is unknown.
 
 ## Nomenclature
 
@@ -35,4 +34,4 @@ The [shared engineering workflow](../.agents/skills/agentic-engineering/SKILL.md
 
 Browser component tests use rendered accessible controls and real events, with collaborators substituted. Real-browser checks establish native selection/focus, profile/tab isolation, socket cancellation and draft/history recovery; [InDesign handoff](operational.md#print-handoff) checks actual originals, page geometry and final composition.
 
-Map changed guarantees to owning scenarios and record results with change evidence. The [backend build](../backend/build.sbt) and [frontend test configuration](../frontend/vitest.config.ts) own coverage thresholds/exclusions; [contribution validation](../CONTRIBUTING.md#validation) owns gate commands, and [Dagger testing](../ci/specs/testing.md) owns verification infrastructure.
+The [backend build](../backend/build.sbt) and [frontend test configuration](../frontend/vitest.config.ts) own coverage thresholds and exclusions.

@@ -1,22 +1,22 @@
 # Album Layout Studio on Unraid
 
-Use this runbook for authorized publication and Unraid installation/update actions. [Service operations](../specs/operational.md#run-on-the-nas) owns the deployment diagram, network/storage policy and recovery procedure.
+Use this runbook for authorized publication, reinstallation and updates. [Service operations](../specs/operational.md#run-on-the-nas) owns the deployment diagram, network/storage policy and recovery procedure.
+
+Set `NAS` to the NAS SSH destination and `APP` to the listener URL from the [template](album-layout-studio.xml) before running the commands below.
 
 ## Publish
 
-Explicitly dispatch [publish](../.github/workflows/release.yml) from **main**. Only trusted maintainers should dispatch it: publishing runs repository code with `contents: write` and `packages: write`; credentials are the ephemeral Actions token, never NAS configuration.
+Only trusted maintainers dispatch [publish](../.github/workflows/release.yml) from **main**: it runs repository code with `contents: write` and `packages: write`, using the ephemeral Actions token, never NAS credentials.
 
-The workflow verifies the source, publishes a timestamped image and creates its matching annotated `v` Git tag. [Release workflow](../.github/workflows/release.yml) owns exact gates, registry checks and tagging; [image contracts](../ci/specs/contracts.md#consumed-boundaries) define the target platform.
+The workflow verifies the source, publishes a timestamped image and creates its matching annotated `v` Git tag. It owns the exact gates, registry checks and tagging.
 
-The GHCR package must be **public** for anonymous NAS and WUD pulls. GitHub repository visibility does not establish package visibility: new GHCR packages initially default to private.
+The GHCR package must be **public** for anonymous NAS and WUD pulls. New GHCR packages start private, whatever the repository visibility. If public-visibility verification stops tagging after a successful publication, make the package public in its GitHub settings, verify an anonymous pull, then recover the tag below. Never republish or replace an existing image version.
 
-On the first dispatch, publication can succeed while public-visibility verification stops release tagging. Open the album-layout-studio package settings in GitHub and change its visibility to public; verify anonymous pulls, then recover the matching Git tag as below without republishing or replacing the existing image version.
+If publication succeeds but tag creation or push fails:
 
-An existing non-public package or duplicate image/Git tag stops publication. Registry lookup errors also stop the workflow; a successful release requires both public-package visibility and an anonymous manifest read.
-
-Record the exact version, digest and revision from the workflow. If publication succeeds but tag creation/push fails, inspect the published image's `org.opencontainers.image.revision` label, confirm it equals the built main revision, and annotate **that exact commit**:
-
-Set `VERSION` to that published timestamped version and `VERIFIED_REVISION` to its verified full commit SHA before running the recovery commands:
+1. Record the version, digest and revision from the workflow.
+2. Confirm the published image's `org.opencontainers.image.revision` label equals the built main revision, and that the tag is absent.
+3. Set `VERSION` to the published version and `VERIFIED_REVISION` to that full commit SHA, then tag **that exact commit** with the personal signing identity:
 
 ```sh
 git fetch origin main --tags
@@ -24,59 +24,38 @@ git tag -a "v$VERSION" "$VERIFIED_REVISION" -m "Album Layout Studio $VERSION"
 git push origin "refs/tags/v$VERSION"
 ```
 
-Use the configured personal signing identity. These commands are operator actions, not authorization to publish; confirm the tag is absent before creating it.
+## Install
 
-## First installation
+Read the [template](album-layout-studio.xml) and [runtime Dockerfile](../containers/photography/Dockerfile) first. Get explicit authorization, and preserve the existing `layout-tool` container, other appdata, originals and other applications' credentials.
 
-Read the [template](album-layout-studio.xml) before installation; it owns network, listener, runtime mounts and WUD settings. Preserve the existing `layout-tool`, its retained albums and originals.
-
-Before production installation, obtain authorization for an isolated NAS smoke deployment. Use a temporary container name and disposable data/thumbnail directories, keeping the original-photo mount read-only; disable WUD monitoring for that temporary container.
-
-Confirm frontend/API delivery, editing SSE, actual photo processing and thumbnail delivery, then restart and confirm saved state remains available. Check runtime UID/GID, mounts and access permissions on the NAS; remove only the temporary container and its disposable state afterward.
-
-1. Obtain explicit installation authorization. Create only the approved photography data/thumbnail directories, granting the Dockerfile's runtime identity write/traverse access; preserve permissions on originals and existing appdata.
-2. Verify that identity can read/traverse the selected originals and all chapter subdirectories. NAS user-share ACL inheritance alone does not prove container access; resolve any access issue with narrowly scoped permissions.
-3. Confirm the published version is anonymously pullable from GHCR. Public images need no Docker login or WUD registry credentials; remove neither existing NAS credentials nor other applications' private GHCR configuration.
-4. Copy `unraid/album-layout-studio.xml` to `/boot/config/plugins/dockerMan/templates-user/my-album-layout-studio.xml` on the approved NAS. In the Docker page, replace `REPLACE_WITH_PUBLISHED_VERSION` with an existing timestamped version; confirm network, port, read-only originals and both writable mounts before Apply.
-5. Confirm the saved template retains its restart policy, bounded logs and WUD labels. Arrange [stopped-state checkpoints](../specs/operational.md#recovery-and-maintenance) before allowing unattended replacement; labels do not create backups.
-6. Apply once, inspect startup logs, and check the application from both LAN and Tailscale. Inspect the actual runtime UID/GID and mounts before any seeding.
+1. Create only the approved data and thumbnail directories, writable by the runtime identity. Verify that identity can read and traverse the originals and every chapter subdirectory; share ACL inheritance alone does not prove container access. Fix gaps with narrowly scoped permissions.
+2. Confirm the version is anonymously pullable from GHCR; public images need no Docker login or WUD registry credentials.
+3. Copy `unraid/album-layout-studio.xml` to `/boot/config/plugins/dockerMan/templates-user/my-album-layout-studio.xml`. In the Docker page, replace `REPLACE_WITH_PUBLISHED_VERSION` with a published version and confirm read-only originals and both writable mounts. After saving, confirm the template still has its restart policy, log limits and WUD labels.
+4. Arrange [stopped-state checkpoints](../specs/operational.md#recovery-and-maintenance) before allowing unattended replacement; WUD labels do not create backups.
+5. Apply once, then run the checks below.
 
 ```sh
-ssh root@192.168.1.3 'docker exec album-layout-studio id'
-ssh root@192.168.1.3 'docker inspect album-layout-studio --format "{{json .Mounts}}"'
-curl -fsS http://192.168.1.3:10002/health
+ssh "$NAS" 'docker exec album-layout-studio id'
+ssh "$NAS" 'docker inspect album-layout-studio --format "{{json .Mounts}}"'
+curl -fsS "$APP/health"
 ```
 
-Compare runtime identity/mount modes with the template and Dockerfile; expect health JSON `{"status":"ok"}`. Open the UI and verify saved album navigation, photo processing and thumbnail delivery from LAN and Tailscale.
+Expect the template's identity and mount modes, and health `{"status":"ok"}`. Then open the UI from LAN and Tailscale and check saved albums, photo processing and thumbnail delivery.
 
-Keep the browser origin stable for remembered identity and local drafts. Apply the service [network/proxy requirements](../specs/operational.md#run-on-the-nas) before exposing the listener.
+Keep the browser origin stable: remembered identity and local drafts belong to it. Apply the [network/proxy requirements](../specs/operational.md#run-on-the-nas) before exposing the listener.
 
-## One-time album population
+## Update
 
-Populate albums **after** the new app is running and its mounts/health are verified. Seeding is an explicitly authorized, one-time operator action, never startup, a release gate or an update hook.
+WUD's Docker trigger owns replacement timing; the template's labels select eligible versions. Confirm WUD also keeps the chosen version in the saved Unraid template, so a later Apply does not revert it.
 
-The saved seed client and its **2020–2026** extension are private local delivery artifacts, outside the reviewed repository and release gates. Preserve them independently of Git.
-
-Use fresh NAS destination plans and journals; never copy the rehearsal SQLite database or reuse its IDs/receipts. Revalidate the client's compatibility with the installed API and schema before approving its writes; historical local approvals do not authorize the NAS destination.
-
-The client runtime must resolve originals at the template's container path; approve its exact mounts and input plans before execution.
-
-Preserve the private inputs and journals outside Git and the production image. Any offline seed stage needs a separately approved runtime with the same read-only originals, an accessible local SQLite mount and the backend stopped; do not operate live SQLite over a network filesystem.
-
-## Updates and authentication
-
-The template's labels opt into the existing WUD watcher and restrict eligible versions. WUD's Docker trigger owns replacement timing; confirm it also retains the chosen version in the saved Unraid template so a later Apply does not revert it.
-
-WUD tag discovery and Docker image pulls are independent. Both can be anonymous for the verified public album-layout-studio package; other private applications still require their own credentials.
-
-Before each update, complete the service [backup procedure](../specs/operational.md#recovery-and-maintenance). If unattended backup coordination is unavailable, keep album-layout-studio replacement paused until the operator completes that checkpoint.
-
-After replacement, rerun the installation runtime/health checks and verify saved albums/chapters and thumbnail delivery on LAN and Tailscale. Follow [editing recovery](../specs/operational.md#editing-access-and-recovery) for open browsers.
+1. Complete the [backup procedure](../specs/operational.md#recovery-and-maintenance). Without unattended backup coordination, keep replacement paused until the checkpoint exists.
+2. After replacement, rerun the install checks.
+3. Follow [editing recovery](../specs/operational.md#editing-access-and-recovery) for open browsers.
 
 ## Diagnose or recover
 
 ```sh
-ssh root@192.168.1.3 'docker logs --tail 200 album-layout-studio'
+ssh "$NAS" 'docker logs --tail 200 album-layout-studio'
 ```
 
-Retain this output with the installed image version and runtime inspection. Use [service recovery](../specs/operational.md#recovery-and-maintenance) for state restoration; preserve private seed journals alongside the matching checkpoint.
+Keep this output with the installed image version and runtime inspection. Use [service recovery](../specs/operational.md#recovery-and-maintenance) to restore state.
