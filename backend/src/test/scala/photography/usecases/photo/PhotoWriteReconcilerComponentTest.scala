@@ -54,16 +54,16 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
     ).traverse_ { case (intent, photos, removed) =>
       val refs       = Refs()
       val pending    = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(intent)).pure[IO]
-      val reconciler = buildPhotoWriteReconciler(refs, pending = pending, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])
+      val reconciler = buildReconciler(refs, pending = pending, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])
       val superseded = new Transaction[IO, IO]:
         override def run[A](program: IO[A]): IO[A]     = new AssertionError("Superseded import cannot start guarded writes").raiseError[IO, A]
         override def resolve[A](program: IO[A]): IO[A] = program
-      val intentReconciler = buildPhotoWriteReconciler(refs, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])(using superseded)
+      val intentReconciler = buildReconciler(refs, listed = PhotoRepository.ListResult.Listed(photos = photos).pure[IO])(using superseded)
 
       for
         initialResult <- reconciler.reconcileUnfinished
         intentResult  <- intentReconciler.reconcile(intent)
-        retryResult   <- buildPhotoWriteReconciler(refs).reconcileUnfinished
+        retryResult   <- buildReconciler(refs).reconcileUnfinished
         removals      <- refs.thumbnailRemovals.get
         completions   <- refs.journalCompletions.get
       yield
@@ -80,7 +80,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
         val refs = Refs()
 
         for
-          result      <- buildPhotoWriteReconciler(refs, pending = pending).reconcileUnfinished
+          result      <- buildReconciler(refs, pending = pending).reconcileUnfinished
           removals    <- refs.thumbnailRemovals.get
           completions <- refs.journalCompletions.get
         yield
@@ -94,7 +94,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        result      <- buildPhotoWriteReconciler(refs, listed = listed).reconcile(publication)
+        result      <- buildReconciler(refs, listed = listed).reconcile(publication)
         removals    <- refs.thumbnailRemovals.get
         completions <- refs.journalCompletions.get
       yield
@@ -119,9 +119,9 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
         val issue = if completionFails then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
 
         for
-          result      <- buildPhotoWriteReconciler(refs, pending = pending, cleaning = cleaning, completing = completing).reconcileUnfinished
+          result      <- buildReconciler(refs, pending = pending, cleaning = cleaning, completing = completing).reconcileUnfinished
           attempted   <- refs.journalCompletions.get
-          retryResult <- buildPhotoWriteReconciler(refs, pending = pending).reconcileUnfinished
+          retryResult <- buildReconciler(refs, pending = pending).reconcileUnfinished
           completions <- refs.journalCompletions.get
         yield
           assertEquals(result, ReconcileResult.Failed(issues = Vector(issue)))
@@ -147,8 +147,8 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
 
     Queue.unbounded[IO, ThumbnailStorage.RemoveResult].flatMap: responses =>
       val cleaning  = responses.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unexpected cleanup")))
-      val firstPass = buildPhotoWriteReconciler(refs, pending = pending, listed = empty, cleaning = cleaning)
-      val retry     = buildPhotoWriteReconciler(refs, pending = remaining, listed = empty)
+      val firstPass = buildReconciler(refs, pending = pending, listed = empty, cleaning = cleaning)
+      val retry     = buildReconciler(refs, pending = remaining, listed = empty)
 
       for
         _           <- removalOutcomes.traverse_(responses.offer)
@@ -169,7 +169,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       val refs       = Refs()
       val pending    = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication)).pure[IO]
       val cleaning   = deleted.complete(()).void >> release.get.as(ThumbnailStorage.RemoveResult.Removed)
-      val reconciler = buildPhotoWriteReconciler(refs, pending = pending, cleaning = cleaning)
+      val reconciler = buildReconciler(refs, pending = pending, cleaning = cleaning)
       val program    =
         for
           worker      <- reconciler.reconcileUnfinished.start
@@ -177,7 +177,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
           _           <- worker.cancel
           outcome     <- worker.join
           attempted   <- refs.journalCompletions.get
-          retryResult <- buildPhotoWriteReconciler(refs, pending = pending).reconcileUnfinished
+          retryResult <- buildReconciler(refs, pending = pending).reconcileUnfinished
           completions <- refs.journalCompletions.get
         yield
           assert(outcome.isCanceled)
@@ -192,7 +192,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
     val journalCompletions: Ref[IO, Vector[PhotoWriteIntentId]] = Ref.unsafe(Vector.empty)
     val thumbnailRemovals: Ref[IO, Vector[ThumbnailLocation]]   = Ref.unsafe(Vector.empty)
 
-  private def buildPhotoWriteReconciler(
+  private def buildReconciler(
       refs: Refs,
       listed: IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(photos = Vector(photo)).pure[IO],
       pending: IO[PhotoRepository.ListUnfinishedWritesResult] =
@@ -205,8 +205,10 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
         new AssertionError("Unexpected photo read").raiseError[IO, PhotoRepository.FindResult]
       override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): IO[PhotoRepository.SaveCaptionResult] =
         new AssertionError("Unexpected caption mutation").raiseError[IO, PhotoRepository.SaveCaptionResult]
-      override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] = listed
-      override def save(value: Photo): IO[PhotoRepository.WriteResult]        =
+      override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] =
+        if id.value === chapter.value then listed
+        else new AssertionError(s"Unexpected reconciliation chapter $id").raiseError[IO, PhotoRepository.ListResult]
+      override def save(value: Photo): IO[PhotoRepository.WriteResult] =
         new AssertionError("Unexpected publication").raiseError[IO, PhotoRepository.WriteResult]
       override def remove(id: PhotoId): IO[PhotoRepository.WriteResult] =
         new AssertionError("Unexpected photo removal").raiseError[IO, PhotoRepository.WriteResult]
