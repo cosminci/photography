@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import com.comcast.ip4s.{Host, Port}
 import io.github.iltotore.iron.pureconfig.given
+import photography.adapters.sqlite.SqliteConnection
 import photography.usecases.album.AlbumPageSize
 import photography.domain.album.{PhotoSource, ThumbnailQuality}
 import pureconfig.ConfigReader
@@ -14,14 +15,14 @@ import pureconfig.module.ip4s.*
 
 import java.nio.file.Path
 
-final case class AppConfig(sqlite: SqliteConfig, albums: AlbumsConfig, thumbnails: ThumbnailsConfig, http: HttpServerConfig) derives ConfigReader
+final case class AppConfig(sqlite: SqliteConnection.Settings, albums: AlbumsConfig, thumbnails: ThumbnailsConfig, http: HttpServerConfig)
+    derives ConfigReader
 
 object AppConfig:
+  private given ConfigReader[SqliteConnection.Settings] = ConfigReader.derived
 
   def make: IO[AppConfig] =
     ConfigSource.defaultApplication.at("photography").loadF[IO, AppConfig]()
-
-final case class SqliteConfig(path: Path, connectionAcquisitionThreads: Int, maxSessions: Int) derives ConfigReader
 
 final case class AlbumsConfig(pageSize: AlbumPageSize, photoRoot: PhotoSource) derives ConfigReader
 
