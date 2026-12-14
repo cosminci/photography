@@ -56,7 +56,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
 
       Queue.unbounded[IO, UUID].flatMap: openingIds =>
         val generatedId = openingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged opening ID")))
-        val planner     = buildChapterPlanner(chapterStartTemplates = openings.pure[IO], generatedId = generatedId)
+        val planner     = buildPlanner(chapterStartTemplates = openings.pure[IO], generatedId = generatedId)
 
         val plan = planner.planCreation(album, name = "Home", countries = countryIds, Period.AlbumYear, folder = "/photos/home")
         (ids.traverse_(openingIds.offer) >> plan).map: result =>
@@ -97,7 +97,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
 
   test("should resolve edits to Home against both leap and ordinary album years"):
     Vector((2024: AlbumYear, 366: VisitDays), (2026: AlbumYear, 365: VisitDays)).foreach { case (year, days) =>
-      val planner = buildChapterPlanner()
+      val planner = buildPlanner()
       val period  = VisitPeriod(firstDay = LocalDate.of(year, 1, 1), days = days)
       val home    = chapter.copy(destination = chapter.destination.copy(name = "Home"), period = period)
       val saved   = PlanningSnapshot(year, chapters = Vector(home), spreadCount = 2)
@@ -108,7 +108,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
     }
 
   test("should plan edits from saved identity and source facts without conflicting with the edited chapter"):
-    val planner       = buildChapterPlanner()
+    val planner       = buildPlanner()
     val chapters      = Vector(chapter)
     val period        = Period.Dates(chapter.period)
     val expectedOrder = NonEmptyList.one(chapter.id)
@@ -141,7 +141,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
 
     Queue.unbounded[IO, UUID].flatMap: openingIds =>
       val generatedId = openingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged opening ID")))
-      val planner     = buildChapterPlanner(generatedId = generatedId)
+      val planner     = buildPlanner(generatedId = generatedId)
       val result      = planner.planUpdate(album, chapter.id, name = "Kyoto", Period.Dates(chapter.period), folder = "/photos/new")
 
       val plan = planner.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), folder = "/photos/new")
@@ -152,7 +152,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
         case other => fail(s"Expected an ordered creation plan, got $other")
 
   test("should prioritize Home conflicts over occupied sources for creation and edits"):
-    val planner   = buildChapterPlanner()
+    val planner   = buildPlanner()
     val edited    = chapter.copy(id = ChapterId(new UUID(0L, 20L)), sourceFolder = "/photos/edited")
     val fullYear  = VisitPeriod(LocalDate.of(2026, 1, 1), days = 365)
     val home      = edited.copy(destination = edited.destination.copy(name = "Home"), period = chapter.period.copy(days = 365))
@@ -185,7 +185,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
 
     Queue.unbounded[IO, UUID].flatMap: openingIds =>
       val generatedId = openingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged opening ID")))
-      val planner     = buildChapterPlanner(generatedId = generatedId)
+      val planner     = buildPlanner(generatedId = generatedId)
 
       for
         _        <- ids.traverse_(openingIds.offer)
@@ -198,13 +198,13 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
 
   test("should report unavailable opening templates instead of producing a partial plan"):
     val unavailable = ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
-    val planner     = buildChapterPlanner(unavailable.pure[IO])
+    val planner     = buildPlanner(unavailable.pure[IO])
     val album       = PlanningSnapshot(year = 2026, chapters = Vector.empty[ChapterMetadata], spreadCount = 1)
 
     planner.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), chapter.sourceFolder)
       .map(actual => assertEquals(actual, CreationResult.Failed))
 
-  private def buildChapterPlanner(
+  private def buildPlanner(
       chapterStartTemplates: IO[ListChapterStartTemplatesResult] = ListChapterStartTemplatesResult.Listed(NonEmptyList.one(template)).pure[IO],
       generatedId: IO[UUID] = new AssertionError("Unexpected chapter ID generation").raiseError[IO, UUID]
   ) =

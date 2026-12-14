@@ -143,7 +143,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       }
       TestControl.executeEmbed:
         Mutex[IO].flatMap: mutex =>
-          val manager = buildChapterMetadataManager(
+          val manager = buildManager(
             refs,
             planningRead = savedChapterPlanning,
             metadataWrite = metadataResult.pure[IO],
@@ -154,19 +154,19 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           )(using mutex)
 
           for
-            result     <- manager.update(albumId, chapter.id, name, countries = countryIds, visit, source)
-            dispatched <- refs.retirements.get
-            prepared   <- refs.preparations.get
-            records    <- refs.journalEntries.get
-            removals   <- refs.removals.get
+            result         <- manager.update(albumId, chapter.id, name, countries = countryIds, visit, source)
+            dispatched     <- refs.retirements.get
+            preparations   <- refs.preparations.get
+            journalEntries <- refs.journalEntries.get
+            removals       <- refs.removals.get
           yield
             assertEquals(result, expected)
             val expectedRetirements  = Vector((album = albumId, retirements = Vector(intent)))
             val expectedPreparations = Vector((album = albumId, chapter = chapter.id, source = source))
             assertEquals(dispatched, if succeeds then expectedRetirements else Vector.empty)
-            assertEquals(records, journaled)
+            assertEquals(journalEntries, journaled)
             assertEquals(removals, removed)
-            assertEquals(prepared, if succeeds then expectedPreparations else Vector.empty)
+            assertEquals(preparations, if succeeds then expectedPreparations else Vector.empty)
     }
 
   test("should resolve lost update acknowledgements and suspend old writes when the saved state is uncertain"):
@@ -184,8 +184,8 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           case "absent-chapter" =>
             AlbumRepository.PlanningResult.Found(current.copy(chapters = Vector.empty[ChapterMetadata])).pure[IO]
           case "unknown" =>
-            val unexpected = chapter.copy(sourceFolder = "/photos/elsewhere")
-            AlbumRepository.PlanningResult.Found(current.copy(chapters = Vector(unexpected))).pure[IO]
+            val relocated = chapter.copy(sourceFolder = "/photos/elsewhere")
+            AlbumRepository.PlanningResult.Found(current.copy(chapters = Vector(relocated))).pure[IO]
           case _ => error.raiseError[IO, AlbumRepository.PlanningResult]
         val responses = Ref.unsafe[IO, List[IO[AlbumRepository.PlanningResult]]](
           List(AlbumRepository.PlanningResult.Found(current).pure[IO], response)
@@ -202,7 +202,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
         val visit                 = Period.Dates(chapter.period)
 
         for
-          manager   <- Mutex[IO].map(mutex => buildChapterMetadataManager(refs, planningRead = read, metadataWrite = update)(using mutex))
+          manager   <- Mutex[IO].map(mutex => buildManager(refs, planningRead = read, metadataWrite = update)(using mutex))
           result    <- manager.update(albumId, chapter.id, name, countries = countryIds, visit, source)
           suspended <- refs.suspensions.get
           prepared  <- refs.preparations.get
@@ -226,7 +226,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       val visit                      = Period.Dates(chapter.period)
       val changedSource: PhotoSource = "/photos/changed"
       Mutex[IO].flatMap: mutex =>
-        val manager = buildChapterMetadataManager(
+        val manager = buildManager(
           refs,
           planningRead = savedChapterPlanning,
           chapterPhotos = chapterPhotos,
@@ -257,8 +257,8 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
         val handoff                    = entered.complete(()).void >> release.get
         val update                     = (if cancelsAtCommit then handoff else IO.unit).as(ChapterRepository.UpdateResult.Saved)
         val launch                     = (if cancelsAtCommit then IO.unit else handoff).as(Scheduling.Queued)
-        val program                    = Mutex[IO].flatMap { mutex =>
-          val manager = buildChapterMetadataManager(
+        val updateChapter              = Mutex[IO].flatMap { mutex =>
+          val manager = buildManager(
             refs,
             planningRead = AlbumRepository.PlanningResult.Found(current).pure[IO],
             chapterPhotos = photoListing,
@@ -282,7 +282,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
         }
 
         for
-          control             <- TestControl.execute(program)
+          control             <- TestControl.execute(updateChapter)
           _                   <- control.tick
           maybeWaitingOutcome <- control.results
           _                   <- release.complete(())
@@ -318,22 +318,22 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed:
       Mutex[IO].flatMap: mutex =>
         val scheduling = mutex.lock.surround(Scheduling.Queued.pure[IO])
-        val manager    = buildChapterMetadataManager(
+        val manager    = buildManager(
           refs,
           planningRead = AlbumRepository.PlanningResult.Found(current).pure[IO],
-          creationPlan = planCreation,
+          maybeCreationResponseFor = planCreation.some,
           creationWrite = save,
           scheduling = scheduling
         )(using mutex)
 
         for
-          result   <- manager.create(albumId, newChapter.name, countries = countryIds, period, newChapter.sourceFolder)
-          writes   <- refs.creations.get
-          launched <- refs.launches.get
+          result    <- manager.create(albumId, newChapter.name, countries = countryIds, period, newChapter.sourceFolder)
+          creations <- refs.creations.get
+          launches  <- refs.launches.get
         yield
           assertEquals(result, CreateResult.Created(newChapter.id, Scheduling.Queued))
-          assertEquals(writes, Vector((album = albumId, chapter = newChapter, order = order)))
-          assertEquals(launched, Vector(Request(albumId, newChapter.id, newChapter.sourceFolder, generation = BigInt(0))))
+          assertEquals(creations, Vector((album = albumId, chapter = newChapter, order = order)))
+          assertEquals(launches, Vector(Request(albumId, newChapter.id, newChapter.sourceFolder, generation = BigInt(0))))
 
   test("should persist the planner's resolved edit and order with the requested countries and source"):
     val refs       = Refs()
@@ -354,7 +354,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
 
     val planningRead = AlbumRepository.PlanningResult.Found(current).pure[IO]
     Mutex[IO].flatMap: mutex =>
-      val manager = buildChapterMetadataManager(refs, planningRead = planningRead, metadataPlan = planUpdate)(using mutex)
+      val manager = buildManager(refs, planningRead = planningRead, maybeUpdateResponseFor = planUpdate.some)(using mutex)
 
       for
         result  <- manager.update(albumId, chapter.id, chapter.destination.name, countryIds, Period.AlbumYear, chapter.sourceFolder)
@@ -382,10 +382,10 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     scenarios.traverse_ { case (creation, update, expected) =>
       val refs = Refs()
       Mutex[IO].flatMap: mutex =>
-        val manager = buildChapterMetadataManager(
+        val manager = buildManager(
           refs,
-          creationPlan = (_, _, _, _, _) => creation.pure[IO],
-          metadataPlan = (_, _, _, _, _) => update
+          creationResult = creation.pure[IO],
+          updateResult = update
         )(using mutex)
 
         for
@@ -409,7 +409,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val read      = snapshot.get.flatMap(saved => IO.cede.as(AlbumRepository.PlanningResult.Found(saved)))
     val expected  = Vector(CreateResult.Created(newChapter.id, Scheduling.Queued), CreateResult.Rejected(ChapterConflict.FolderAssigned))
 
-    def plan(saved: PlanningSnapshot) =
+    def plan(saved: PlanningSnapshot, _name: DestinationName, _countries: NonEmptyList[CountryId], _period: Period, _source: PhotoSource) =
       val result: ChapterPlanner.CreationResult =
         if saved.chapters.isEmpty then ChapterPlanner.CreationResult.Planned(newChapter, order)
         else ChapterPlanner.CreationResult.Rejected(ChapterConflict.FolderAssigned)
@@ -419,20 +419,20 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       val save = snapshot.set(committed).as(ChapterRepository.CreateResult.Saved)
 
       Mutex[IO].flatMap: mutex =>
-        val manager = buildChapterMetadataManager(
+        val manager = buildManager(
           refs,
           planningRead = read,
-          creationPlan = (saved, _, _, _, _) => plan(saved),
+          maybeCreationResponseFor = plan.some,
           creationWrite = save
         )(using mutex)
         val create = manager.create(albumId, newChapter.name, countries.map(_.id), Period.Dates(chapter.period), newChapter.sourceFolder)
 
         for
-          results <- (create, create).parMapN((first, second) => Set(first, second))
-          writes  <- refs.creations.get
+          results   <- (create, create).parMapN((first, second) => Set(first, second))
+          creations <- refs.creations.get
         yield
           assertEquals(results, expected.toSet)
-          assertEquals(writes, Vector((albumId, newChapter, order)))
+          assertEquals(creations, Vector((albumId, newChapter, order)))
 
   test("should report missing metadata and rejected writes without preparing or launching imports"):
     val current          = album.copy(chapters = Vector(chapter))
@@ -462,7 +462,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     scenarios.traverse_ { case (read, writes, expected) =>
       val refs = Refs()
       Mutex[IO].flatMap: mutex =>
-        val manager = buildChapterMetadataManager(
+        val manager = buildManager(
           refs,
           planningRead = read.pure[IO],
           creationWrite = writes.creation.pure[IO],
@@ -481,26 +481,26 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should preserve saved creation when launch fails and resolve Refresh from the saved source"):
-    val error                                                               = new RuntimeException("scheduling failed")
-    val countryIds                                                          = countries.map(_.id)
-    val name                                                                = chapter.destination.name
-    val period                                                              = Period.Dates(chapter.period)
-    val failedPreparation: (AlbumId, ChapterId, PhotoSource) => IO[Request] = (_, _, _) => error.raiseError[IO, Request]
-    val failures                                                            = Vector(
-      (buildImportRequest, Scheduling.Failed.pure[IO], IO.unit),
-      (buildImportRequest, error.raiseError[IO, Scheduling], IO.unit),
-      (failedPreparation, Scheduling.Queued.pure[IO], IO.unit),
-      (buildImportRequest, Scheduling.Queued.pure[IO], error.raiseError[IO, Unit])
+    val error                  = new RuntimeException("scheduling failed")
+    val countryIds             = countries.map(_.id)
+    val name                   = chapter.destination.name
+    val period                 = Period.Dates(chapter.period)
+    val maybeFailedPreparation = error.raiseError[IO, Request].some
+    val failures               = Vector(
+      (maybePreparationFailure = None, scheduling = Scheduling.Failed.pure[IO], retirement = IO.unit),
+      (maybePreparationFailure = None, scheduling = error.raiseError[IO, Scheduling], retirement = IO.unit),
+      (maybePreparationFailure = maybeFailedPreparation, scheduling = Scheduling.Queued.pure[IO], retirement = IO.unit),
+      (maybePreparationFailure = None, scheduling = Scheduling.Queued.pure[IO], retirement = error.raiseError[IO, Unit])
     )
 
-    failures.traverse_ { case (preparation, scheduling, retirement) =>
+    failures.traverse_ { case (maybePreparationFailure, scheduling, retirement) =>
       val refs    = Refs()
       val listing = PhotoRepository.ListResult.Listed(photos = Vector(photo)).pure[IO]
       Mutex[IO].flatMap: mutex =>
-        val manager = buildChapterMetadataManager(
+        val manager = buildManager(
           refs,
           planningRead = savedChapterPlanning,
-          preparation = preparation,
+          maybePreparationFailure = maybePreparationFailure,
           scheduling = scheduling,
           retirement = retirement,
           chapterPhotos = listing
@@ -536,7 +536,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager  <- Mutex[IO].map(mutex => buildChapterMetadataManager(refs, sourceRead = source)(using mutex))
+        manager  <- Mutex[IO].map(mutex => buildManager(refs, sourceRead = source)(using mutex))
         result   <- manager.refresh(chapter.id)
         prepared <- refs.preparations.get
       yield
@@ -552,7 +552,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed:
       Mutex[IO].flatMap: mutex =>
         val scheduling = mutex.lock.surround(Scheduling.Queued.pure[IO])
-        val manager    = buildChapterMetadataManager(refs, sourceRead = source, scheduling = scheduling)(using mutex)
+        val manager    = buildManager(refs, sourceRead = source, scheduling = scheduling)(using mutex)
 
         for
           result   <- manager.refresh(chapter.id)
@@ -575,7 +575,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager      <- Mutex[IO].map(mutex => buildChapterMetadataManager(refs, descriptionWrite = response.pure[IO])(using mutex))
+        manager      <- Mutex[IO].map(mutex => buildManager(refs, descriptionWrite = response.pure[IO])(using mutex))
         saved        <- manager.saveDescription(albumId, chapter.id, text = "日本\nVacanță")
         cleared      <- manager.saveDescription(albumId, chapter.id, text = "")
         writes       <- refs.descriptions.get
@@ -595,7 +595,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val lostAcknowledgement = new IllegalStateException("Lost acknowledgement").raiseError[IO, ChapterRepository.SaveDescriptionResult]
 
     for
-      manager <- Mutex[IO].map(mutex => buildChapterMetadataManager(refs, descriptionWrite = lostAcknowledgement)(using mutex))
+      manager <- Mutex[IO].map(mutex => buildManager(refs, descriptionWrite = lostAcknowledgement)(using mutex))
       result  <- manager.saveDescription(albumId, chapter.id, text = "Saved?")
       writes  <- refs.descriptions.get
     yield
@@ -608,14 +608,14 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       val text = "Protected description"
 
       Mutex[IO].flatMap: mutex =>
-        val manager = buildChapterMetadataManager(refs)(using mutex)
+        val manager = buildManager(refs)(using mutex)
 
         for
-          result <- mutex.lock.surround(manager.saveDescription(albumId, chapter.id, text))
-          writes <- refs.descriptions.get
+          result       <- mutex.lock.surround(manager.saveDescription(albumId, chapter.id, text))
+          descriptions <- refs.descriptions.get
         yield
           assertEquals(result, SaveDescriptionResult.Saved)
-          assertEquals(writes, Vector((album = albumId, chapter = chapter.id, text = text)))
+          assertEquals(descriptions, Vector((album = albumId, chapter = chapter.id, text = text)))
 
   test("should finish the description transaction handoff before honoring cancellation"):
     TestControl.executeEmbed:
@@ -626,7 +626,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
         val committing = entered.complete(()).void >> release.get >> committed.complete(()).as(ChapterRepository.SaveDescriptionResult.Saved)
 
         for
-          manager      <- Mutex[IO].map(mutex => buildChapterMetadataManager(refs, descriptionWrite = committing)(using mutex))
+          manager      <- Mutex[IO].map(mutex => buildManager(refs, descriptionWrite = committing)(using mutex))
           worker       <- manager.saveDescription(albumId, chapter.id, text = "Description").start
           _            <- entered.get
           cancellation <- (cancelStarted.complete(()).void >> worker.cancel).start
@@ -656,23 +656,30 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
 
     val updates: Ref[IO, Vector[ChapterRepository.Update]] = Ref.unsafe(Vector.empty)
 
-  private def buildChapterMetadataManager(
+  private def buildManager(
       refs: Refs,
       planningRead: IO[AlbumRepository.PlanningResult] = AlbumRepository.PlanningResult.Found(album).pure[IO],
       sourceRead: IO[ChapterRepository.SourceResult] = ChapterRepository.SourceResult.Found(albumId, chapter.sourceFolder).pure[IO],
       creationWrite: IO[ChapterRepository.CreateResult] = ChapterRepository.CreateResult.Saved.pure[IO],
       metadataWrite: IO[ChapterRepository.UpdateResult] = ChapterRepository.UpdateResult.Saved.pure[IO],
       descriptionWrite: IO[ChapterRepository.SaveDescriptionResult] = ChapterRepository.SaveDescriptionResult.Saved.pure[IO],
-      creationPlan: (PlanningSnapshot, DestinationName, NonEmptyList[CountryId], Period, PhotoSource) => IO[ChapterPlanner.CreationResult] =
-        (_, _, _, _, _) => ChapterPlanner.CreationResult.Planned(newChapter, NonEmptyList.one(newChapter.id)).pure[IO],
-      metadataPlan: (PlanningSnapshot, ChapterId, DestinationName, Period, PhotoSource) => ChapterPlanner.UpdateResult =
-        (_, _, _, _, _) => ChapterPlanner.UpdateResult.Planned(updatePlan),
-      preparation: (AlbumId, ChapterId, PhotoSource) => IO[Request] = buildImportRequest,
+      creationResult: IO[ChapterPlanner.CreationResult] =
+        ChapterPlanner.CreationResult.Planned(newChapter, NonEmptyList.one(newChapter.id)).pure[IO],
+      updateResult: ChapterPlanner.UpdateResult = ChapterPlanner.UpdateResult.Planned(updatePlan),
+      maybePreparationFailure: Option[IO[Request]] = None,
       scheduling: IO[Scheduling] = Scheduling.Queued.pure[IO],
       retirement: IO[Unit] = IO.unit,
       chapterPhotos: IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]).pure[IO],
       journalWrite: IO[PhotoRepository.RecordWriteResult] = PhotoRepository.RecordWriteResult.Recorded.pure[IO],
-      removal: IO[PhotoRepository.WriteResult] = PhotoRepository.WriteResult.Applied.pure[IO]
+      removal: IO[PhotoRepository.WriteResult] = PhotoRepository.WriteResult.Applied.pure[IO],
+      maybeCreationResponseFor: Option[(
+          PlanningSnapshot,
+          DestinationName,
+          NonEmptyList[CountryId],
+          Period,
+          PhotoSource
+      ) => IO[ChapterPlanner.CreationResult]] = None,
+      maybeUpdateResponseFor: Option[(PlanningSnapshot, ChapterId, DestinationName, Period, PhotoSource) => ChapterPlanner.UpdateResult] = None
   )(using Mutex[IO]) =
     given Logger[IO] = Slf4jLogger.getLogger[IO]
     given IdGenerator[IO] with
@@ -717,7 +724,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val imports = new ChapterPhotoImporter[IO]:
       override def prepare(parent: AlbumId, id: ChapterId, source: PhotoSource): IO[Request] =
         val command = (album = parent, chapter = id, source = source)
-        refs.preparations.update(_ :+ command) >> preparation(parent, id, source)
+        refs.preparations.update(_ :+ command) >> maybePreparationFailure.getOrElse(buildImportRequest(parent, id, source))
       override def launch(request: Request): IO[Scheduling] =
         refs.launches.update(_ :+ request) >> scheduling
       override def retirePhotos(parent: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): IO[Unit] =
@@ -755,12 +762,14 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           countries: NonEmptyList[CountryId],
           period: Period,
           folder: PhotoSource
-      ): IO[ChapterPlanner.CreationResult] = creationPlan(saved, name, countries, period, folder)
+      ): IO[ChapterPlanner.CreationResult] =
+        maybeCreationResponseFor.fold(creationResult)(respond => respond(saved, name, countries, period, folder))
       override def planUpdate(
           saved: PlanningSnapshot,
           id: ChapterId,
           name: DestinationName,
           period: Period,
           folder: PhotoSource
-      ): ChapterPlanner.UpdateResult = metadataPlan(saved, id, name, period, folder)
+      ): ChapterPlanner.UpdateResult =
+        maybeUpdateResponseFor.fold(updateResult)(respond => respond(saved, id, name, period, folder))
     ChapterMetadataManager.make(albums, repository, planner, imports, photoRepository)

@@ -45,10 +45,10 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val cases    = Vector[InteriorSpreadCount](0, 15, 16, 65)
 
     cases.traverse_ { count =>
-      val saved    = CoverRepository.ReadResult.Found(storedCover.copy(interiorSpreads = count, specifications = catalog))
-      val manager  = buildCoverManager(Refs(), coverRead = saved.pure[IO])
-      val selected = if count <= 15 then specification else expanded
-      val expected = empty.copy(dimensions = CoverDimensions.forSpreads(count, NonEmptyVector.one(selected)))
+      val saved                 = CoverRepository.ReadResult.Found(storedCover.copy(interiorSpreads = count, specifications = catalog))
+      val manager               = buildManager(Refs(), coverRead = saved.pure[IO])
+      val expectedSpecification = if count <= 15 then specification else expanded
+      val expected              = empty.copy(dimensions = CoverDimensions.forSpreads(count, NonEmptyVector.one(expectedSpecification)))
 
       manager.read(cover.album).map(result => assertEquals(result, ReadResult.Found(expected)))
     }
@@ -57,7 +57,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val occupied = empty.copy(placements = Vector(first, second))
     val saved    = CoverRepository.ReadResult.Found(storedCover.copy(placements = occupied.placements))
     val refs     = Refs()
-    val manager  = buildCoverManager(refs, coverRead = saved.pure[IO])
+    val manager  = buildManager(refs, coverRead = saved.pure[IO])
 
     for
       front  <- manager.setSpineOwner(cover.album, SpineOwner.Front)
@@ -82,24 +82,24 @@ class CoverManagerComponentTest extends CatsEffectSuite:
           inspectedPhotos.tryTake.flatMap:
             case Some(expected) if requested.value === expected.value => availablePhoto.pure[IO]
             case _                                                    => rejectInspection(requested)
-        val manager = buildCoverManager(refs, coverRead = coverRead, inspection = inspect)
+        val manager = buildManager(refs, coverRead = coverRead, inspection = inspect)
 
         for
-          _           <- savedCovers.traverse_(covers.offer)
-          _           <- List(photo, otherPhoto, photo).traverse_(inspectedPhotos.offer)
-          saved       <- manager.edit(cover.album, Edit.Place(cover.front.id, photo))
-          read        <- manager.read(cover.album)
-          changed     <- manager.edit(cover.album, Edit.Place(cover.front.id, otherPhoto))
-          removed     <- manager.edit(cover.album, Edit.Remove(fresh))
-          freshResult <- manager.edit(cover.album, Edit.Place(cover.front.id, photo))
-          writes      <- refs.replacements.get
+          _            <- savedCovers.traverse_(covers.offer)
+          _            <- List(photo, otherPhoto, photo).traverse_(inspectedPhotos.offer)
+          saved        <- manager.edit(cover.album, Edit.Place(cover.front.id, photo))
+          read         <- manager.read(cover.album)
+          changed      <- manager.edit(cover.album, Edit.Place(cover.front.id, otherPhoto))
+          removed      <- manager.edit(cover.album, Edit.Remove(fresh))
+          freshResult  <- manager.edit(cover.album, Edit.Place(cover.front.id, photo))
+          replacements <- refs.replacements.get
         yield
           assertEquals(saved, Result.Saved(placed))
           assertEquals(read, ReadResult.Found(placed))
           assertEquals(changed, Result.Saved(replaced))
           assertEquals(removed, Result.Saved(empty))
           assertEquals(freshResult, Result.Saved(placed))
-          assertEquals(writes, Vector(placed, replaced, empty, placed).map(value => (album = cover.album, placements = value.placements)))
+          assertEquals(replacements, Vector(placed, replaced, empty, placed).map(value => (album = cover.album, placements = value.placements)))
 
   test("should retain transforms when moving or swapping and save completed adjustments"):
     val occupied    = empty.copy(placements = Vector(first, second))
@@ -112,16 +112,16 @@ class CoverManagerComponentTest extends CatsEffectSuite:
 
     Queue.unbounded[IO, CoverRepository.ReadResult].flatMap: covers =>
       val coverRead = covers.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged cover read")))
-      val manager   = buildCoverManager(refs, coverRead = coverRead)
+      val manager   = buildManager(refs, coverRead = coverRead)
 
       for
-        _          <- savedCovers.traverse_(covers.offer)
-        swap       <- manager.edit(cover.album, Edit.Move(fresh, cover.back.id))
-        same       <- manager.edit(cover.album, Edit.Move(fresh, cover.back.id))
-        adjustment <- manager.edit(cover.album, Edit.Adjust(otherId, adjusted))
-        removal    <- manager.edit(cover.album, Edit.Remove(otherId))
-        move       <- manager.edit(cover.album, Edit.Move(fresh, cover.front.id))
-        writes     <- refs.replacements.get
+        _            <- savedCovers.traverse_(covers.offer)
+        swap         <- manager.edit(cover.album, Edit.Move(fresh, cover.back.id))
+        same         <- manager.edit(cover.album, Edit.Move(fresh, cover.back.id))
+        adjustment   <- manager.edit(cover.album, Edit.Adjust(otherId, adjusted))
+        removal      <- manager.edit(cover.album, Edit.Remove(otherId))
+        move         <- manager.edit(cover.album, Edit.Move(fresh, cover.front.id))
+        replacements <- refs.replacements.get
       yield
         assertEquals(swap, Result.Saved(swapped))
         assertEquals(same, swap)
@@ -129,7 +129,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
         assertEquals(removal, Result.Saved(released))
         assertEquals(move, Result.Saved(empty.copy(placements = Vector(first))))
         val expected = Vector(swapped.placements, swapped.placements, changed.placements, released.placements, Vector(first))
-        assertEquals(writes, expected.map(placements => (album = cover.album, placements = placements)))
+        assertEquals(replacements, expected.map(placements => (album = cover.album, placements = placements)))
 
   test("should reject stale slots, vanished sources and invalid zoom without changing saved state"):
     val saved    = CoverRepository.ReadResult.Found(storedCover.copy(placements = Vector(first)))
@@ -145,15 +145,14 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     )
 
     requests.traverse_ { case (request, failure) =>
-      val refs    = Refs()
-      val manager = buildCoverManager(refs, coverRead = saved.pure[IO])
+      val refs = Refs()
 
       for
-        result <- manager.edit(cover.album, request)
-        writes <- refs.replacements.get
+        result       <- buildManager(refs, coverRead = saved.pure[IO]).edit(cover.album, request)
+        replacements <- refs.replacements.get
       yield
         assertEquals(result, Result.Rejected(failure))
-        assertEquals(writes, Vector.empty)
+        assertEquals(replacements, Vector.empty)
     }
 
   test("should reject wrong-owner, missing and already-used photos before persistence"):
@@ -166,14 +165,14 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       val refs                                    = Refs()
       def inspectForeignPhoto(requested: PhotoId) =
         if requested.value === foreign.value then response.pure[IO] else rejectInspection(requested)
-      val manager = buildCoverManager(refs, inspection = inspectForeignPhoto)
+      val manager = buildManager(refs, inspection = inspectForeignPhoto)
 
       for
-        result <- manager.edit(cover.album, Edit.Place(cover.front.id, foreign))
-        writes <- refs.replacements.get
+        result       <- manager.edit(cover.album, Edit.Place(cover.front.id, foreign))
+        replacements <- refs.replacements.get
       yield
         assertEquals(result, Result.Rejected(failure))
-        assertEquals(writes, Vector.empty)
+        assertEquals(replacements, Vector.empty)
     }
 
   test("should preserve the first placement when the same photograph is already in use"):
@@ -187,16 +186,16 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       def inspect(requested: PhotoId) =
         if requested.value === photo.value then inspections.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged photo inspection")))
         else rejectInspection(requested)
-      val manager = buildCoverManager(refs, inspection = inspect)
+      val manager = buildManager(refs, inspection = inspect)
 
       for
-        _        <- inspectionOutcomes.traverse_(inspections.offer)
-        outcomes <- Vector(cover.front.id, cover.back.id).traverse(slot => manager.edit(cover.album, Edit.Place(slot, photo)))
-        writes   <- refs.replacements.get
+        _            <- inspectionOutcomes.traverse_(inspections.offer)
+        outcomes     <- Vector(cover.front.id, cover.back.id).traverse(slot => manager.edit(cover.album, Edit.Place(slot, photo)))
+        replacements <- refs.replacements.get
       yield
         val placements = Vector(first.copy(transform = initial))
         assertEquals(outcomes, Vector(Result.Saved(empty.copy(placements = placements)), Result.Rejected(Failure.PhotoAlreadyUsed)))
-        assertEquals(writes, Vector((album = cover.album, placements = placements)))
+        assertEquals(replacements, Vector((album = cover.album, placements = placements)))
 
   test("should distinguish missing cover and read, inspection or write failures without empty success"):
     val absent            = AlbumId(new UUID(0L, 99L))
@@ -204,32 +203,32 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val readFailure       = new IllegalStateException("read failed").raiseError[IO, CoverRepository.ReadResult]
     val writeFailure      = new IllegalStateException("write failed")
     val inspectionFailure = new IllegalStateException("inspection failed").raiseError[IO, PhotoPlacementRepository.InspectResult]
-    val missing           = buildCoverManager(refs, coverRead = CoverRepository.ReadResult.NotFound.pure[IO])
-    val broken            = buildCoverManager(refs, coverRead = readFailure)
-    val uninspectable     = buildCoverManager(refs, inspection = _ => inspectionFailure)
-    val unwritable        = buildCoverManager(
+    val placePhoto        = Edit.Place(cover.front.id, photo)
+    val missingCover      = buildManager(refs, coverRead = CoverRepository.ReadResult.NotFound.pure[IO])
+    val failingReads      = buildManager(refs, coverRead = readFailure)
+    val failingWrites     = buildManager(
       refs,
       replaced = writeFailure.raiseError[IO, CoverRepository.ReplaceResult],
       ownerWrite = writeFailure.raiseError[IO, CoverRepository.SetSpineOwnerResult]
     )
-    val vanished = buildCoverManager(
+    val missingOnWrite = buildManager(
       refs,
       replaced = CoverRepository.ReplaceResult.NotFound.pure[IO],
       ownerWrite = CoverRepository.SetSpineOwnerResult.NotFound.pure[IO]
     )
 
     for
-      absentRead       <- missing.read(absent)
-      absentEdit       <- missing.edit(absent, Edit.Place(cover.front.id, photo))
-      failedRead       <- broken.read(cover.album)
-      failedEdit       <- broken.edit(cover.album, Edit.Place(cover.front.id, photo))
-      failedInspection <- uninspectable.edit(cover.album, Edit.Place(cover.front.id, photo))
-      failedWrite      <- unwritable.edit(cover.album, Edit.Place(cover.front.id, photo))
-      vanishedWrite    <- vanished.edit(cover.album, Edit.Place(cover.front.id, photo))
-      absentOwner      <- missing.setSpineOwner(absent, SpineOwner.Front)
-      failedOwnerRead  <- broken.setSpineOwner(cover.album, SpineOwner.Front)
-      failedOwnerWrite <- unwritable.setSpineOwner(cover.album, SpineOwner.Front)
-      vanishedOwner    <- vanished.setSpineOwner(cover.album, SpineOwner.Front)
+      absentRead       <- missingCover.read(absent)
+      absentEdit       <- missingCover.edit(absent, Edit.Place(cover.front.id, photo))
+      failedRead       <- failingReads.read(cover.album)
+      failedEdit       <- failingReads.edit(cover.album, Edit.Place(cover.front.id, photo))
+      failedInspection <- buildManager(refs, maybeInspectionResult = inspectionFailure.some).edit(cover.album, placePhoto)
+      failedWrite      <- failingWrites.edit(cover.album, Edit.Place(cover.front.id, photo))
+      vanishedWrite    <- missingOnWrite.edit(cover.album, Edit.Place(cover.front.id, photo))
+      absentOwner      <- missingCover.setSpineOwner(absent, SpineOwner.Front)
+      failedOwnerRead  <- failingReads.setSpineOwner(cover.album, SpineOwner.Front)
+      failedOwnerWrite <- failingWrites.setSpineOwner(cover.album, SpineOwner.Front)
+      vanishedOwner    <- missingOnWrite.setSpineOwner(cover.album, SpineOwner.Front)
     yield
       assertEquals(absentRead, ReadResult.CoverNotFound)
       assertEquals(absentEdit, Result.CoverNotFound)
@@ -255,12 +254,13 @@ class CoverManagerComponentTest extends CatsEffectSuite:
   private def inspectAvailablePhoto(requested: PhotoId) =
     if requested.value === photo.value then availablePhoto.pure[IO] else rejectInspection(requested)
 
-  private def buildCoverManager(
+  private def buildManager(
       refs: Refs,
       coverRead: IO[CoverRepository.ReadResult] = CoverRepository.ReadResult.Found(storedCover).pure[IO],
       inspection: PhotoId => IO[PhotoPlacementRepository.InspectResult] = inspectAvailablePhoto,
       replaced: IO[CoverRepository.ReplaceResult] = CoverRepository.ReplaceResult.Replaced.pure[IO],
-      ownerWrite: IO[CoverRepository.SetSpineOwnerResult] = CoverRepository.SetSpineOwnerResult.Updated.pure[IO]
+      ownerWrite: IO[CoverRepository.SetSpineOwnerResult] = CoverRepository.SetSpineOwnerResult.Updated.pure[IO],
+      maybeInspectionResult: Option[IO[PhotoPlacementRepository.InspectResult]] = None
   ) =
     val repository = new CoverRepository[IO]:
       override def setSpineOwner(album: AlbumId, owner: SpineOwner): IO[CoverRepository.SetSpineOwnerResult] =
@@ -273,7 +273,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       override def findPlacedPhotos(chapter: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         new AssertionError("Unexpected chapter inventory").raiseError[IO, PhotoPlacementRepository.FindResult]
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], requested: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
-        if album.value === cover.album.value && maybeChapter.isEmpty then inspection(requested)
+        if album.value === cover.album.value && maybeChapter.isEmpty then maybeInspectionResult.getOrElse(inspection(requested))
         else rejectInspection(requested)
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = fresh.value.pure[IO]

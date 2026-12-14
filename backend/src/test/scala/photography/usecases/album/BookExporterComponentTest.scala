@@ -88,11 +88,9 @@ final class BookExporterComponentTest extends CatsEffectSuite:
     SavedBook(album, CoverManager.Composition(cover, coverPlacements, dimensions), photos, GearCatalog(Vector(camera, phone), Vector(lens)))
 
   test("should preserve exact saved text and permit empty captions without reading original files"):
-    val exporter = buildBookExporter()
-
     for
-      service <- exporter
-      result  <- service.exportBook(album.id)
+      exporter <- buildExporter()
+      result   <- exporter.exportBook(album.id)
     yield result match
       case Result.Ready(json, filename) =>
         val expectedSections = Set("formatVersion", "album", "sources", "interior", "chapters", "cover", "gear", "warnings")
@@ -127,7 +125,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       album = album.copy(synopsis = " ", chapters = Vector(chapter.copy(description = "\n"))),
       cover = book.cover.copy(placements = Vector.empty[CoverPlacement])
     )
-    val exporter = buildBookExporter(
+    val exporter = buildExporter(
       metadata = AlbumRepository.MetadataResult.Found(albumMetadata.copy(synopsis = incomplete.album.synopsis)).pure[IO],
       chapters = collectChapterMetadata(incomplete.album),
       coverRead = CoverManager.ReadResult.Found(incomplete.cover)
@@ -188,7 +186,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       cover = book.cover.copy(dimensions = CoverDimensions.forSpreads(5, cats.data.NonEmptyVector.one(specification)))
     )
     val located  = collectSpreads(saved.album)
-    val exporter = buildBookExporter(
+    val exporter = buildExporter(
       chapters = collectChapterMetadata(saved.album),
       membership = collectMembership(located),
       spreadRead = findSpread(located),
@@ -250,7 +248,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
     )
 
     cases.traverse_ { case (albumRead, coverRead, photoRead, gearRead, expected) =>
-      val exporter = buildBookExporter(
+      val exporter = buildExporter(
         metadata = albumRead.pure[IO],
         coverRead = coverRead,
         inventory = photoRead,
@@ -265,7 +263,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       AlbumRepository.ChaptersResult.AlbumNotFound,
       AlbumRepository.ChaptersResult.Failed(AlbumRepository.Failure.DatabaseFailure)
     ).traverse_ { response =>
-      buildBookExporter(chapters = response).flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
+      buildExporter(chapters = response).flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
     }
 
   test("should fail export when saved membership or spread geometry is unavailable"):
@@ -275,7 +273,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       (membership = CompositionResult.Found(NonEmptyList.one(Member(opening.id, maybeChapter = None))), spread = SpreadResult.NotFound)
     )
     cases.traverse_ { case (membership, spread) =>
-      val exporter = buildBookExporter(membership = membership, spreadRead = _ => spread)
+      val exporter = buildExporter(membership = membership, maybeSpreadResult = spread.some)
       exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
     }
 
@@ -298,7 +296,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       (members = complete, gear = ChapterRepository.GearReadResult.Failed)
     )
     cases.traverse_ { case (members, gearRead) =>
-      val exporter = buildBookExporter(membership = collectMembership(members), spreadRead = findSpread(members), chapterGear = _ => gearRead)
+      val exporter = buildExporter(membership = collectMembership(members), spreadRead = findSpread(members), maybeGearResult = gearRead.some)
       exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
     }
 
@@ -312,7 +310,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       )
       val current   = metadata.copy(dimensions = pixels)
       val inventory = PhotoRepository.ListResult.Listed(photos.map(_.copy(metadata = current)))
-      val exporter  = buildBookExporter(inventory = inventory)
+      val exporter  = buildExporter(inventory = inventory)
       val expected  = if warns then
         Vector(cover.front.id -> "Front cover", cover.back.id -> "Back cover").map { case (slot, side) =>
           Json.obj(
@@ -333,7 +331,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
 
   test("should identify empty interior photo slots before publishing"):
     val saved               = book.copy(album = album.copy(opening = opening.copy(placements = Vector.empty[SpreadPlacement])))
-    val exporter            = buildBookExporter(spreadRead = findSpread(collectSpreads(saved.album)))
+    val exporter            = buildExporter(spreadRead = findSpread(collectSpreads(saved.album)))
     val missingOpeningPhoto = Issue(
       Code.EmptyPhotoSlot,
       Severity.Blocking,
@@ -378,7 +376,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
     }
 
     val exporter =
-      buildBookExporter(spreadRead = findSpread(collectSpreads(saved.album)), inventory = PhotoRepository.ListResult.Listed(saved.photos))
+      buildExporter(spreadRead = findSpread(collectSpreads(saved.album)), inventory = PhotoRepository.ListResult.Listed(saved.photos))
     exporter.flatMap(_.exportBook(album.id)).map:
       case Result.Ready(json, _) => assertEquals(json.hcursor.get[Vector[Json]]("warnings"), expected.asRight[DecodingFailure])
       case other                 => fail(s"Expected actionable warnings, got $other")
@@ -387,7 +385,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
     val unused    = photos.take(1).map(_.copy(id = PhotoId(new UUID(9L, 9L))))
     val inventory = PhotoRepository.ListResult.Listed(photos ++ unused)
     for
-      exporter <- buildBookExporter(inventory = inventory)
+      exporter <- buildExporter(inventory = inventory)
       first    <- exporter.exportBook(album.id)
       second   <- exporter.exportBook(album.id)
     yield
@@ -400,16 +398,15 @@ final class BookExporterComponentTest extends CatsEffectSuite:
 
   test("should report unexpected saved-state acquisition failure explicitly"):
     val unavailable = new IllegalStateException("Album unavailable").raiseError[IO, AlbumRepository.MetadataResult]
-    val exporter    = buildBookExporter(metadata = unavailable)
 
-    exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
+    buildExporter(metadata = unavailable).flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
 
   test("should fail export when generated JSON violates the handoff date format"):
     val extendedVisit         = chapter.copy(period = VisitPeriod(LocalDate.of(10000, 1, 1), days = 1L))
     val unsupportedVisitAlbum = album.copy(chapters = Vector(extendedVisit))
-    val exporter              = buildBookExporter(chapters = collectChapterMetadata(unsupportedVisitAlbum))
+    val chapters              = collectChapterMetadata(unsupportedVisitAlbum)
 
-    exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
+    buildExporter(chapters = chapters).flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
 
   test("should retain authoritative frames, mirroring, every caption corner and either cover spine owner"):
     val corners = Vector(
@@ -427,7 +424,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
           cover = book.cover.copy(cover = cover.copy(spineOwner = owner))
         )
 
-        val exporter = buildBookExporter(spreadRead = findSpread(collectSpreads(saved.album)), coverRead = CoverManager.ReadResult.Found(saved.cover))
+        val exporter = buildExporter(spreadRead = findSpread(collectSpreads(saved.album)), coverRead = CoverManager.ReadResult.Found(saved.cover))
         exporter.flatMap(_.exportBook(album.id)).map:
           case Result.Ready(json, filename) =>
             assertEquals(filename, "album-2025-indesign.json")
@@ -453,7 +450,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
   test("should fail projection instead of generating a partial handoff when geometry cannot be converted"):
     val invalidSlot = photoSlot.copy(box = SlotBox(x = 0.0, y = 0.0, width = 0.001, height = 0.001))
     val invalid     = book.copy(album = album.copy(opening = opening.copy(photoSlots = Vector(invalidSlot))))
-    val exporter    = buildBookExporter(spreadRead = findSpread(collectSpreads(invalid.album)))
+    val exporter    = buildExporter(spreadRead = findSpread(collectSpreads(invalid.album)))
 
     exporter.flatMap(_.exportBook(album.id)).map(result => assertEquals(result, Result.Failed))
 
@@ -481,7 +478,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       ChapterRepository.GearReadResult.Found(chapter.gear)
     }
 
-  private def buildBookExporter(
+  private def buildExporter(
       metadata: IO[AlbumRepository.MetadataResult] = AlbumRepository.MetadataResult.Found(albumMetadata).pure[IO],
       chapters: AlbumRepository.ChaptersResult = collectChapterMetadata(album),
       membership: CompositionResult = collectMembership(collectSpreads(album)),
@@ -489,27 +486,33 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       chapterGear: ChapterId => ChapterRepository.GearReadResult = findChapterGear(album),
       coverRead: CoverManager.ReadResult = CoverManager.ReadResult.Found(book.cover),
       inventory: PhotoRepository.ListResult = PhotoRepository.ListResult.Listed(photos),
-      catalog: GearRepository.CatalogReadResult = GearRepository.CatalogReadResult.Found(book.gear)
+      catalog: GearRepository.CatalogReadResult = GearRepository.CatalogReadResult.Found(book.gear),
+      maybeSpreadResult: Option[SpreadResult] = None,
+      maybeGearResult: Option[ChapterRepository.GearReadResult] = None
   )(using Transaction[IO, IO]) =
+    def readAlbum[A](id: AlbumId)(response: IO[A]) =
+      if id.value === album.id.value then response
+      else new AssertionError(s"Unexpected export album $id").raiseError[IO, A]
+
     val albums = new AlbumRepository.MetadataReader[IO] with AlbumRepository.ChapterReader[IO]:
-      override def readMetadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = metadata
+      override def readMetadata(id: AlbumId): IO[AlbumRepository.MetadataResult] = readAlbum(id)(metadata)
       override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
-        chapters.pure[IO]
+        readAlbum(id)(chapters.pure[IO])
 
     val composition = new AlbumCompositionRepository[IO] with AlbumCompositionRepository.MembershipReader[IO]:
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         fail("Export reads membership")
       override def readComposition(id: AlbumId): IO[CompositionResult] =
-        membership.pure[IO]
+        readAlbum(id)(membership.pure[IO])
       override def findSpread(id: AlbumId, member: SpreadId): IO[SpreadResult] =
-        spreadRead(member).pure[IO]
+        readAlbum(id)(maybeSpreadResult.getOrElse(spreadRead(member)).pure[IO])
       override def hasAlbum(id: AlbumId): IO[Boolean]                                                    = fail("Export reads metadata")
       override def countInteriorSpreads(id: AlbumId): IO[Int]                                            = fail("Export acquires geometry")
       override def findChapterOrder(id: AlbumId, chapter: ChapterId): IO[Option[NonEmptyList[SpreadId]]] = fail("Export acquires membership")
 
     val selections = new ChapterRepository[IO]:
       override def readGear(id: AlbumId, chapter: ChapterId): IO[ChapterRepository.GearReadResult] =
-        chapterGear(chapter).pure[IO]
+        readAlbum(id)(maybeGearResult.getOrElse(chapterGear(chapter)).pure[IO])
       override def readSelections: IO[ChapterRepository.SelectionsReadResult] = fail("Export reads chapter gear")
       override def replaceGear(id: AlbumId, chapter: ChapterId, selection: GearSelection): IO[ChapterRepository.GearWriteResult] = fail("Read-only")
       override def saveDescription(id: AlbumId, chapter: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult]   = fail("Read-only")
@@ -519,7 +522,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
       override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = fail("Read-only")
 
     val covers = new CoverManager[IO]:
-      override def read(id: AlbumId): IO[CoverManager.ReadResult]                                      = coverRead.pure[IO]
+      override def read(id: AlbumId): IO[CoverManager.ReadResult]                                      = readAlbum(id)(coverRead.pure[IO])
       override def edit(id: AlbumId, request: CoverManager.Edit): IO[CoverManager.Result]              = fail("Read-only export")
       override def setSpineOwner(id: AlbumId, owner: SpineOwner): IO[CoverManager.SetSpineOwnerResult] = fail("Read-only export")
 
