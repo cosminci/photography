@@ -33,12 +33,12 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
         val code: LensExifCode = s"lens-${mount.ordinal}-${coverage.ordinal}".refineUnsafe
         lens.copy(id = id, code = code, mount = mount, coverage = coverage)
     val catalog  = GearCatalog(cameras = cameras, lenses = lenses)
-    val routes   = buildGearApi(Refs(), catalogResult = CatalogResult.Found(catalog))
+    val routes   = buildApi(Refs(), catalogResult = CatalogResult.Found(catalog))
     val expected = Json.obj("cameras" -> Json.arr(cameras.map(encodeCamera)*), "lenses" -> Json.arr(lenses.map(encodeLens)*))
 
     for
       response <- send(routes, Method.GET, path = "/api/gear", body = "")
-      empty    <- send(buildGearApi(Refs()), Method.GET, path = "/api/gear", body = "")
+      empty    <- send(buildApi(Refs()), Method.GET, path = "/api/gear", body = "")
     yield
       assertEquals(response, (Status.Ok, expected.noSpaces, MediaType.application.json.some, "no-store".some))
       assertEquals(empty, (Status.Ok, """{"cameras":[],"lenses":[]}""", MediaType.application.json.some, "no-store".some))
@@ -51,39 +51,39 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
     val checkCameras = cameras.traverse_ { value =>
       val refs           = Refs()
-      val routes         = buildGearApi(refs, cameraCreateResult = CameraCreateResult.Created(value))
+      val routes         = buildApi(refs, cameraCreateResult = CameraCreateResult.Created(value))
       val expectedCamera = encodeCamera(value)
       val creationInput  = expectedCamera.mapObject(_.remove(key = "id"))
       val updateInput    = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
 
       for
-        created <- send(routes, Method.POST, path = "/api/cameras", body = creationInput.noSpaces)
-        updated <- send(routes, Method.PUT, path = cameraPath, body = updateInput.noSpaces)
-        creates <- refs.cameraCreations.get
-        updates <- refs.cameraUpdates.get
+        created         <- send(routes, Method.POST, path = "/api/cameras", body = creationInput.noSpaces)
+        updated         <- send(routes, Method.PUT, path = cameraPath, body = updateInput.noSpaces)
+        cameraCreations <- refs.cameraCreations.get
+        cameraUpdates   <- refs.cameraUpdates.get
       yield
         assertEquals(created, (Status.Created, expectedCamera.noSpaces, MediaType.application.json.some, "no-store".some))
         assertEquals(updated, (Status.NoContent, "", None, "no-store".some))
-        assertEquals(creates, Vector(CreateCamera(value.code, value.friendlyName, value.kind)))
-        assertEquals(updates, Vector(value))
+        assertEquals(cameraCreations, Vector(CreateCamera(value.code, value.friendlyName, value.kind)))
+        assertEquals(cameraUpdates, Vector(value))
     }
     val checkLenses = lenses.traverse_ { value =>
       val refs          = Refs()
-      val routes        = buildGearApi(refs, lensCreateResult = LensCreateResult.Created(value))
+      val routes        = buildApi(refs, lensCreateResult = LensCreateResult.Created(value))
       val expectedLens  = encodeLens(value)
       val creationInput = expectedLens.mapObject(_.remove(key = "id"))
       val updateInput   = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
 
       for
-        created <- send(routes, Method.POST, path = "/api/lenses", body = creationInput.noSpaces)
-        updated <- send(routes, Method.PUT, path = lensPath, body = updateInput.noSpaces)
-        creates <- refs.lensCreations.get
-        updates <- refs.lensUpdates.get
+        created       <- send(routes, Method.POST, path = "/api/lenses", body = creationInput.noSpaces)
+        updated       <- send(routes, Method.PUT, path = lensPath, body = updateInput.noSpaces)
+        lensCreations <- refs.lensCreations.get
+        lensUpdates   <- refs.lensUpdates.get
       yield
         assertEquals(created, (Status.Created, expectedLens.noSpaces, MediaType.application.json.some, "no-store".some))
         assertEquals(updated, (Status.NoContent, "", None, "no-store".some))
-        assertEquals(creates, Vector(CreateLens(value.code, value.friendlyName, value.mount, value.coverage)))
-        assertEquals(updates, Vector(value))
+        assertEquals(lensCreations, Vector(CreateLens(value.code, value.friendlyName, value.mount, value.coverage)))
+        assertEquals(lensUpdates, Vector(value))
     }
 
     checkCameras >> checkLenses
@@ -113,7 +113,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case CreationScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera creation $cameraResult and lens creation $lensResult"):
       val refs   = Refs()
-      val routes = buildGearApi(refs, cameraCreateResult = cameraResult, lensCreateResult = lensResult)
+      val routes = buildApi(refs, cameraCreateResult = cameraResult, lensCreateResult = lensResult)
 
       for
         cameraResponse <- send(routes, Method.POST, path = "/api/cameras", body = fixedInput)
@@ -160,7 +160,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case UpdateScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera update $cameraResult and lens update $lensResult"):
       val refs   = Refs()
-      val routes = buildGearApi(refs, cameraUpdateResult = cameraResult, lensUpdateResult = lensResult)
+      val routes = buildApi(refs, cameraUpdateResult = cameraResult, lensUpdateResult = lensResult)
 
       for
         cameraResponse <- send(routes, Method.PUT, path = cameraPath, body = fixedInput)
@@ -200,7 +200,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case DeletionScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera deletion $cameraResult and lens deletion $lensResult"):
       val refs   = Refs()
-      val routes = buildGearApi(refs, cameraDeleteResult = cameraResult, lensDeleteResult = lensResult)
+      val routes = buildApi(refs, cameraDeleteResult = cameraResult, lensDeleteResult = lensResult)
 
       for
         cameraResponse <- send(routes, Method.DELETE, path = cameraPath, body = "")
@@ -335,7 +335,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
       lensWithUnknownCoverage
     )
     val refs   = Refs()
-    val routes = buildGearApi(refs)
+    val routes = buildApi(refs)
 
     Vector(Method.POST, Method.PUT).traverse_ { method =>
       val cameraTarget = if method === Method.POST then "/api/cameras" else cameraPath
@@ -360,7 +360,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject noncanonical route identities and keep read failure distinct from empty success"):
     val refs     = Refs()
-    val routes   = buildGearApi(refs, catalogResult = CatalogResult.Failed)
+    val routes   = buildApi(refs, catalogResult = CatalogResult.Failed)
     val ids      = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A")
     val requests = Vector(Method.PUT, Method.DELETE).flatMap { method =>
       ids.flatMap: id =>
@@ -423,7 +423,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     val lensUpdates: Ref[IO, Vector[Lens]]             = Ref.unsafe(Vector.empty)
     val lensDeletions: Ref[IO, Vector[LensId]]         = Ref.unsafe(Vector.empty)
 
-  private def buildGearApi(
+  private def buildApi(
       refs: Refs,
       catalogResult: CatalogResult = CatalogResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
       cameraCreateResult: CameraCreateResult = CameraCreateResult.Created(camera),
