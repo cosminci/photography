@@ -8,8 +8,6 @@ Set `NAS` to the NAS SSH destination and `APP` to the listener URL from the [tem
 
 Only trusted maintainers dispatch [publish](../.github/workflows/release.yml) from **main**: it runs repository code with `contents: write` and `packages: write`, using the ephemeral Actions token, never NAS credentials.
 
-The workflow verifies the source, publishes a timestamped image and creates its matching annotated `v` Git tag. It owns the exact gates, registry checks and tagging.
-
 The GHCR package must be **public** for anonymous NAS and WUD pulls. New GHCR packages start private, whatever the repository visibility. If public-visibility verification stops tagging after a successful publication, make the package public in its GitHub settings, verify an anonymous pull, then recover the tag below. Never republish or replace an existing image version.
 
 If publication succeeds but tag creation or push fails:

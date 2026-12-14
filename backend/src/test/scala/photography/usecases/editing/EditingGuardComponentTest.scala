@@ -39,16 +39,13 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
         val grantAuthorization      = Ref.unsafe[IO, AuthorizationResult](AuthorizationResult.Authorized)
         val currentTarget           = Ref.unsafe[IO, TargetResult](TargetResult.Found(maybeTarget))
 
-        def authorizeUnplaced(targets: Set[EditingTarget], maybeGrant: Option[GrantId]) =
-          if targets.isEmpty && maybeGrant.map(_.value) === grant.value.some then grantAuthorization.get else unexpected[AuthorizationResult]
-
         def authorizePlaced(requested: EditingTarget) =
           if maybeTarget.contains(requested) then grantAuthorization.get else unexpected[AuthorizationResult]
 
         val guard = buildGuard(
           connectionAuthorization = connectionAuthorization.get,
-          maybeAuthorizeTargetFor = authorizePlaced.some,
-          maybeAuthorizeAffectedFor = authorizeUnplaced.some,
+          targetAuthorization = authorizePlaced,
+          affectedAuthorizations = Map(Affected(Set.empty, grant.some) -> grantAuthorization.get),
           photoTarget = currentTarget.get
         )
         val protection    = Protection.OwnPhotoSpread(chapter, photo)
@@ -80,12 +77,8 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
     Mutex[IO].flatMap: mutex =>
       given Mutex[IO] = mutex
 
-      def authorizeUnplaced(targets: Set[EditingTarget], maybeGrant: Option[GrantId]) =
-        if targets.isEmpty && maybeGrant.isEmpty then AuthorizationResult.Authorized.pure[IO]
-        else unexpected[AuthorizationResult]
-
       val guard = buildGuard(
-        maybeAuthorizeAffectedFor = authorizeUnplaced.some,
+        affectedAuthorizations = Map(Affected(Set.empty, maybeGrant = None) -> AuthorizationResult.Authorized.pure[IO]),
         photoTarget = TargetResult.Found(maybeTarget = None).pure[IO]
       )
 
@@ -109,9 +102,8 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           }
         val guard = buildGuard(
           connectionAuthorization = connectionAuthorization.get,
-          maybeAuthorizeTargetFor = authorizeOpening.some,
-          openingResult = currentOpening.get,
-          maybeExpectedOpeningChapter = maybeChapter.some
+          targetAuthorization = authorizeOpening,
+          openings = Map(maybeChapter -> currentOpening.get)
         )
         val rejectedWrite = guard.runAuthorized(connection, protection, grant.some)(unexpectedWrite)
 
@@ -149,7 +141,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
             val pause         = entered.complete(()).void >> finish.get
             val guard         = buildGuard(
               targetAuthorization = authorization.get,
-              openingResult = pause.as(openingResult),
+              openings = Map(None -> pause.as(openingResult), chapter.some -> pause.as(openingResult)),
               photoTarget = pause.as(TargetResult.Found(target.some))
             )
 
@@ -236,7 +228,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
         ).flatMapN { (entered, finish, acquired) =>
           val guard = buildGuard(
             targetAuthorization = AuthorizationResult.Authorized.pure[IO],
-            openingResult = entered.complete(()).void >> finish.get.as(openingResult)
+            openings = Map(None -> (entered.complete(()).void >> finish.get.as(openingResult)))
           )
 
           for
@@ -261,18 +253,14 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
         given Mutex[IO] = mutex
         val written     = Ref.unsafe[IO, Int](0)
         Ref.of[IO, AuthorizationResult](AuthorizationResult.Authorized).flatMap: authorization =>
-          def authorizeShared(maybeExpectedGrant: Option[GrantId])(targets: Set[EditingTarget], maybeGrant: Option[GrantId]) =
-            if targets === Set(destination) && maybeGrant.map(_.value) === maybeExpectedGrant.map(_.value) then authorization.get
-            else unexpected[AuthorizationResult]
-
           def authorizeDirect(requested: EditingTarget) =
             if requested === destination then authorization.get else unexpected[AuthorizationResult]
 
           val grantGuard = buildGuard(
-            maybeAuthorizeTargetFor = authorizeDirect.some,
-            maybeAuthorizeAffectedFor = authorizeShared(grant.some).some
+            targetAuthorization = authorizeDirect,
+            affectedAuthorizations = Map(Affected(Set(destination), grant.some) -> authorization.get)
           )
-          val unlockedGuard = buildGuard(maybeAuthorizeAffectedFor = authorizeShared(none[GrantId]).some)
+          val unlockedGuard = buildGuard(affectedAuthorizations = Map(Affected(Set(destination), maybeGrant = None) -> authorization.get))
           val mutation      = written.update(_ + 1)
 
           for
@@ -300,11 +288,12 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
       given Mutex[IO] = mutex
       val written     = Ref.unsafe[IO, Int](0)
       Ref.of[IO, ConnectionAuthorizationResult](ConnectionAuthorizationResult.Authorized).flatMap: connected =>
-        val guard =
-          buildGuard(connectionAuthorization = connected.get, affectedAuthorization = AuthorizationResult.Authorized.pure[IO])
-        val cause   = new IllegalStateException("Persistence failed")
-        val spreads = Protection.ChangeSpreads(Set(target))
-        val write   = written.update(_ + 1)
+        val affected = Affected(Set(target), maybeGrant = None)
+        val allowed  = AuthorizationResult.Authorized.pure[IO]
+        val guard    = buildGuard(connectionAuthorization = connected.get, affectedAuthorizations = Map(affected -> allowed))
+        val cause    = new IllegalStateException("Persistence failed")
+        val spreads  = Protection.ChangeSpreads(Set(target))
+        val write    = written.update(_ + 1)
 
         for
           failedWriteResult        <- guard.runAuthorized(connection, spreads, maybeGrant = None)(cause.raiseError[IO, Unit]).attempt
@@ -329,21 +318,20 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
     saved.complete(()).flatMap: firstSave =>
       if firstSave then value.pure[IO] else new AssertionError("Admitted write executed twice").raiseError[IO, String]
 
+  final private case class Affected(targets: Set[EditingTarget], maybeGrant: Option[GrantId])
+
   private def buildGuard(
       connectionAuthorization: IO[ConnectionAuthorizationResult] = ConnectionAuthorizationResult.Authorized.pure[IO],
-      targetAuthorization: IO[AuthorizationResult] = unexpected,
-      openingResult: IO[OpeningResult] = unexpected,
+      targetAuthorization: IO[AuthorizationResult] | (EditingTarget => IO[AuthorizationResult]) = unexpected[AuthorizationResult],
+      openings: Map[Option[ChapterId], IO[OpeningResult]] = Map.empty,
       photoTarget: IO[TargetResult] = unexpected,
-      maybeExpectedOpeningChapter: Option[Option[ChapterId]] = None,
-      maybeAuthorizeTargetFor: Option[EditingTarget => IO[AuthorizationResult]] = None,
-      affectedAuthorization: IO[AuthorizationResult] = unexpected,
-      maybeAuthorizeAffectedFor: Option[(Set[EditingTarget], Option[GrantId]) => IO[AuthorizationResult]] = None
+      affectedAuthorizations: Map[Affected, IO[AuthorizationResult]] = Map.empty
   )(using Mutex[IO]) =
     val membership = new AlbumCompositionRepository.MembershipReader[IO]:
       override def readComposition(album: AlbumId): IO[CompositionResult] =
         new AssertionError("Unexpected whole-album membership acquisition").raiseError[IO, CompositionResult]
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
-        if id.value === album.value && maybeExpectedOpeningChapter.forall(_.map(_.value) === maybeChapter.map(_.value)) then openingResult
+        if id.value === album.value then openings.getOrElse(maybeChapter, unexpected[OpeningResult])
         else unexpected
     val targets = new PhotoPlacementRepository.TargetReader[IO]:
       override def findTarget(owner: ChapterId, id: PhotoId): IO[TargetResult] =
@@ -352,11 +340,14 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
       override def authorizeConnection(editor: EditorConnection): IO[ConnectionAuthorizationResult] =
         if matchesConnection(editor) then connectionAuthorization else unexpected
       override def authorizeTarget(editor: EditorConnection, target: EditingTarget, requested: GrantId): IO[AuthorizationResult] =
-        if matchesConnection(editor) && requested.value === grant.value then maybeAuthorizeTargetFor.fold(targetAuthorization)(_(target))
+        if matchesConnection(editor) && requested.value === grant.value then
+          targetAuthorization match
+            case result: IO[AuthorizationResult]                     => result
+            case respond: (EditingTarget => IO[AuthorizationResult]) => respond(target)
         else unexpected
       override def authorizeAffected(editor: EditorConnection, targets: Set[EditingTarget], maybeGrant: Option[GrantId]): IO[AuthorizationResult] =
         if matchesConnection(editor) && maybeGrant.forall(_.value === grant.value) then
-          maybeAuthorizeAffectedFor.fold(affectedAuthorization)(respond => respond(targets, maybeGrant))
+          affectedAuthorizations.getOrElse(Affected(targets, maybeGrant), unexpected[AuthorizationResult])
         else unexpected
       override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] = unexpected
       override def bind(session: SessionId, tab: TabId): IO[BindResult]                                               = unexpected

@@ -20,7 +20,7 @@ Use the [service specs](specs/) for product intent and the [Dagger specs](ci/spe
 
 ## Validation
 
-Run the smallest owning component gate while developing; [Dagger operations](ci/specs/operational.md#select-and-check) lists direct commands. Extend the [owning test suite](specs/testing.md#nomenclature) for changed guarantees.
+[Dagger operations](ci/specs/operational.md#select-and-check) lists the direct component checks.
 
 Before publishing, commit the candidate, fetch the target branch and run the shared entrypoint:
 

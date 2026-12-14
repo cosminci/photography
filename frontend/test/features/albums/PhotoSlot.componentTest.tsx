@@ -231,7 +231,7 @@ describe("on-slot photo editing", () => {
       const pending = new Promise<void>((resolve) => {
         acknowledge = resolve;
       });
-      const save = vi.fn(() => pending);
+      const save = vi.fn().mockReturnValue(pending);
       const captions = createRoot(() => createCaptionEditing({ save, read: vi.fn().mockResolvedValue(""), onBlock: vi.fn() }));
       const caption = { photoId: photo.id, save: captions.getPhotoSave(photo.id) };
       const returnFocus = vi.fn();
@@ -529,7 +529,7 @@ describe("on-slot photo editing", () => {
       });
       const transform = { x: 0, y: 0, zoom: 2.2, mirrored: true };
       const saved = { ...initial, placements: initial.placements.map((row) => ({ ...row, transform })) };
-      const edits = vi.fn().mockImplementation(() => (slow ? acknowledgement : Promise.resolve(saved)));
+      const edits = vi.fn().mockReturnValue(slow ? acknowledgement : Promise.resolve(saved));
       const session = createRoot(() =>
         createPlacementSession({ readPlacements: vi.fn().mockResolvedValue(initial), editPlacements: edits }, vi.fn()),
       );

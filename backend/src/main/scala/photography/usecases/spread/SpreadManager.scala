@@ -73,7 +73,7 @@ object SpreadManager:
               val mutation =
                 for
                   _        <- composition.hasAlbum(album).map(Either.cond(_, right = (), AddResult.AlbumNotFound: AddResult)).eitherT
-                  order    <- composition.findChapterOrder(album, chapter).orFail(ifEmpty = AddResult.ChapterNotFound: AddResult)
+                  order    <- requireChapterOrder(album, chapter, ifEmpty = AddResult.ChapterNotFound: AddResult)
                   target   <- findSpread(album, after).orFail(ifEmpty = AddResult.SpreadNotFound: AddResult)
                   _        <- (!isAlbumOpening(target)).ensure[Db, AddResult](ifFalse = AddResult.Rejected(Conflict.AddTarget))
                   inserted <- insertAfter(order = order, after, fresh.id).orFail[Db, AddResult](ifEmpty = AddResult.SpreadNotFound)
@@ -125,7 +125,7 @@ object SpreadManager:
         for
           _     <- composition.hasAlbum(album).map(Either.cond(_, right = (), DeleteResult.AlbumNotFound: DeleteResult)).eitherT
           photo <- readDeletablePhoto
-          order <- composition.findChapterOrder(album, photo.chapter).orFail(ifEmpty = DeleteResult.SpreadNotFound: DeleteResult)
+          order <- requireChapterOrder(album, photo.chapter, ifEmpty = DeleteResult.SpreadNotFound: DeleteResult)
           _     <- (spreads.remove(spread) >> spreads.reorder(photo.chapter, order = removeFromOrder(order = order, spread))).lift[DeleteResult]
         yield DeleteResult.Deleted: DeleteResult
       recoverAsFailed[DeleteResult](DeleteResult.Failed):
@@ -182,12 +182,15 @@ object SpreadManager:
         case AlbumCompositionRepository.SpreadResult.Found(value) => value.some
         case AlbumCompositionRepository.SpreadResult.NotFound     => none[Located]
 
+    private def requireChapterOrder[E](album: AlbumId, chapter: ChapterId, ifEmpty: E) =
+      composition.findChapterOrder(album, chapter).map(NonEmptyList.fromList).orFail(ifEmpty = ifEmpty)
+
     private def replaceCurrent(album: AlbumId, chapter: ChapterId, expected: NonEmptyList[SpreadId], order: NonEmptyList[SpreadId]) =
       Transaction[Db, F].resolve(composition.findChapterOrder(album, chapter)).attempt.flatMap:
         case Left(error) => Logger[F].error(error)("Chapter composition read failed").as(ReplacementResult.Failed)
-        case Right(None) => ReplacementResult.NotFound.pure[F]
-        case Right(Some(current)) if current.toList.map(_.value) =!= expected.toList.map(_.value) => ReplacementResult.Stale.pure[F]
-        case Right(Some(_))                                                                       =>
+        case Right(Nil)  => ReplacementResult.NotFound.pure[F]
+        case Right(current) if current.map(_.value) =!= expected.toList.map(_.value) => ReplacementResult.Stale.pure[F]
+        case Right(_)                                                                =>
           Transaction[Db, F].run(spreads.reorder(chapter, order)).as(ReplacementResult.Saved)
             .handleErrorWith(error => Logger[F].error(error)("Composition write acknowledgement failed").as(ReplacementResult.Uncertain))
 
