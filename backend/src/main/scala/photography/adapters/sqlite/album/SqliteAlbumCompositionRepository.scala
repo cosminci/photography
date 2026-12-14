@@ -63,10 +63,10 @@ object SqliteAlbumCompositionRepository:
 
     private def loadChapterMembers(album: AlbumId, chapter: ChapterId) =
       loadChapterOrder(album, chapter).flatMap:
-        case Some(order) => order.toList.toVector.map(id => Member(id, maybeChapter = chapter.some)).pure[ConnectionIO]
         // $COVERAGE-OFF$
-        case None => new IllegalArgumentException("Missing chapter composition").raiseError[ConnectionIO, Vector[Member]]
+        case Nil => new IllegalArgumentException("Missing chapter composition").raiseError[ConnectionIO, Vector[Member]]
         // $COVERAGE-ON$
+        case order => order.toVector.map(id => Member(id, maybeChapter = chapter.some)).pure[ConnectionIO]
 
     override def hasAlbum(album: AlbumId): F[Boolean] = resolve(hasSavedAlbum(album))
 
@@ -81,7 +81,7 @@ object SqliteAlbumCompositionRepository:
         sql"s.id = ${spread.value} AND (s.album_id = ${album.value} OR s.chapter_id IN (SELECT id FROM chapter WHERE album_id = ${album.value}))"
       resolve(loadRows(scope).flatMap(_.traverse(locateSpread)).map(_.headOption.fold[SpreadResult](SpreadResult.NotFound)(SpreadResult.Found(_))))
 
-    override def findChapterOrder(album: AlbumId, chapter: ChapterId): F[Option[NonEmptyList[SpreadId]]] =
+    override def findChapterOrder(album: AlbumId, chapter: ChapterId): F[List[SpreadId]] =
       resolve(loadChapterOrder(album, chapter))
 
     private def loadChapterOrder(album: AlbumId, chapter: ChapterId) =
@@ -90,13 +90,13 @@ object SqliteAlbumCompositionRepository:
       select.query[(Option[UUID], Option[String], Option[Int])].to[List].flatMap(rows => decodeOrder(rows = rows).liftTo[ConnectionIO])
 
     private def decodeOrder(rows: List[(Option[UUID], Option[String], Option[Int])]) = rows match
-      case Nil                                                       => none[NonEmptyList[SpreadId]].asRight[IllegalArgumentException]
+      case Nil                                                       => List.empty[SpreadId].asRight[IllegalArgumentException]
       case (Some(opening), Some("chapter_start"), Some(0)) :: photos =>
         photos.zipWithIndex.traverse:
           case ((Some(id), Some("photos_only"), Some(position)), index) if position === index + 1 => SpreadId(id).asRight[IllegalArgumentException]
           case _ => new IllegalArgumentException("Invalid chapter order").asLeft[SpreadId]
-        .map(ids => NonEmptyList(SpreadId(opening), tail = ids).some)
-      case _ => new IllegalArgumentException("Chapter must begin with its opening").asLeft[Option[NonEmptyList[SpreadId]]]
+        .map(ids => SpreadId(opening) :: ids)
+      case _ => new IllegalArgumentException("Chapter must begin with its opening").asLeft[List[SpreadId]]
 
     private def locateSpread(row: SpreadRow) =
       val missingChapter = new IllegalArgumentException("Missing chapter")

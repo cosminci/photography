@@ -82,7 +82,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
           inspectedPhotos.tryTake.flatMap:
             case Some(expected) if requested.value === expected.value => availablePhoto.pure[IO]
             case _                                                    => rejectInspection(requested)
-        val manager = buildManager(refs, coverRead = coverRead, inspection = inspect)
+        val manager = buildManager(refs, coverRead = coverRead, inspections = Map(photo -> inspect(photo), otherPhoto -> inspect(otherPhoto)))
 
         for
           _            <- savedCovers.traverse_(covers.offer)
@@ -162,10 +162,8 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = true)   -> Failure.PhotoAlreadyUsed
     )
     responses.traverse_ { case (response, failure) =>
-      val refs                                    = Refs()
-      def inspectForeignPhoto(requested: PhotoId) =
-        if requested.value === foreign.value then response.pure[IO] else rejectInspection(requested)
-      val manager = buildManager(refs, inspection = inspectForeignPhoto)
+      val refs    = Refs()
+      val manager = buildManager(refs, inspections = Map(foreign -> response.pure[IO]))
 
       for
         result       <- manager.edit(cover.album, Edit.Place(cover.front.id, foreign))
@@ -183,10 +181,8 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     )
 
     Queue.unbounded[IO, PhotoPlacementRepository.InspectResult].flatMap: inspections =>
-      def inspect(requested: PhotoId) =
-        if requested.value === photo.value then inspections.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged photo inspection")))
-        else rejectInspection(requested)
-      val manager = buildManager(refs, inspection = inspect)
+      val inspection = inspections.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged photo inspection")))
+      val manager    = buildManager(refs, inspections = Map(photo -> inspection))
 
       for
         _            <- inspectionOutcomes.traverse_(inspections.offer)
@@ -222,7 +218,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       absentEdit       <- missingCover.edit(absent, Edit.Place(cover.front.id, photo))
       failedRead       <- failingReads.read(cover.album)
       failedEdit       <- failingReads.edit(cover.album, Edit.Place(cover.front.id, photo))
-      failedInspection <- buildManager(refs, maybeInspectionResult = inspectionFailure.some).edit(cover.album, placePhoto)
+      failedInspection <- buildManager(refs, inspections = Map(photo -> inspectionFailure)).edit(cover.album, placePhoto)
       failedWrite      <- failingWrites.edit(cover.album, Edit.Place(cover.front.id, photo))
       vanishedWrite    <- missingOnWrite.edit(cover.album, Edit.Place(cover.front.id, photo))
       absentOwner      <- missingCover.setSpineOwner(absent, SpineOwner.Front)
@@ -251,16 +247,12 @@ class CoverManagerComponentTest extends CatsEffectSuite:
   private def rejectInspection(photo: PhotoId) =
     new AssertionError(s"Unexpected inspection for ${photo.value}").raiseError[IO, PhotoPlacementRepository.InspectResult]
 
-  private def inspectAvailablePhoto(requested: PhotoId) =
-    if requested.value === photo.value then availablePhoto.pure[IO] else rejectInspection(requested)
-
   private def buildManager(
       refs: Refs,
       coverRead: IO[CoverRepository.ReadResult] = CoverRepository.ReadResult.Found(storedCover).pure[IO],
-      inspection: PhotoId => IO[PhotoPlacementRepository.InspectResult] = inspectAvailablePhoto,
+      inspections: Map[PhotoId, IO[PhotoPlacementRepository.InspectResult]] = Map(photo -> availablePhoto.pure[IO]),
       replaced: IO[CoverRepository.ReplaceResult] = CoverRepository.ReplaceResult.Replaced.pure[IO],
-      ownerWrite: IO[CoverRepository.SetSpineOwnerResult] = CoverRepository.SetSpineOwnerResult.Updated.pure[IO],
-      maybeInspectionResult: Option[IO[PhotoPlacementRepository.InspectResult]] = None
+      ownerWrite: IO[CoverRepository.SetSpineOwnerResult] = CoverRepository.SetSpineOwnerResult.Updated.pure[IO]
   ) =
     val repository = new CoverRepository[IO]:
       override def setSpineOwner(album: AlbumId, owner: SpineOwner): IO[CoverRepository.SetSpineOwnerResult] =
@@ -273,7 +265,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       override def findPlacedPhotos(chapter: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         new AssertionError("Unexpected chapter inventory").raiseError[IO, PhotoPlacementRepository.FindResult]
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], requested: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
-        if album.value === cover.album.value && maybeChapter.isEmpty then maybeInspectionResult.getOrElse(inspection(requested))
+        if album.value === cover.album.value && maybeChapter.isEmpty then inspections.getOrElse(requested, rejectInspection(requested))
         else rejectInspection(requested)
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = fresh.value.pure[IO]

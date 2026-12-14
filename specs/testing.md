@@ -20,20 +20,12 @@ flowchart LR
   Architecture["Architecture checks"] --> Direction["Enforced package and dependency direction"]
 ```
 
-## Backend evidence requirements
+## Risks that need different test boundaries
 
 - Component tests prove coordination: admission, fencing, lease races, scheduling and publication order.
 - Seams prove what substitutes cannot: credential translation, stream finalization, SQLite commit and rollback, durable file writes.
-- The architecture suite guards dependency direction and keeps adapter families independent. It leaves library choices and package internals to their owners.
-- Arrange failed, missing, rejected and uncertain outcomes separately. An acknowledged write followed by a failed read is a different scenario from a write whose commit outcome is unknown.
-- Use a read reply that distinguishes the requested identity when forwarding is part of the contract. The outward result then proves which identity reached the dependency without a read-call log.
-
-## Nomenclature
-
-The [shared engineering workflow](../.agents/skills/agentic-engineering/SKILL.md) owns suite scope and case names. Photography uses `*ComponentTest` and `*SeamIntegrationTest` in Scala, and `.componentTest` and `.seamIntegrationTest` in TypeScript.
+- Test failed readback and uncertain commit separately. [Presentation recovery](design.md#presentation-at-the-backend-boundary) depends on the distinction.
 
 ## Consumer checks and validation
 
-Browser component tests use rendered accessible controls and real events, with collaborators substituted. Real-browser checks establish native selection/focus, profile/tab isolation, socket cancellation and draft/history recovery; [InDesign handoff](operational.md#print-handoff) checks actual originals, page geometry and final composition.
-
-The [backend build](../backend/build.sbt) and [frontend test configuration](../frontend/vitest.config.ts) own coverage thresholds and exclusions.
+Real-browser checks establish native selection and focus, profile and tab isolation, socket cancellation, and draft and history recovery. The [InDesign handoff](operational.md#print-handoff) checks actual originals, page geometry, and final composition.

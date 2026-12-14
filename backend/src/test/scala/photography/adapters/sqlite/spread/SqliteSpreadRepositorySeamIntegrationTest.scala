@@ -161,11 +161,11 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
 
       for
         opening              <- seedChapter(xa)
-        maybeForeign         <- composition.findChapterOrder(foreignAlbum, chapterId).transact(xa)
+        foreignOrder         <- composition.findChapterOrder(foreignAlbum, chapterId).transact(xa)
         _                    <- sql"DELETE FROM spread WHERE id = ${opening.id.value}".update.run.transact(xa)
         malformedOrderResult <- composition.findChapterOrder(albumId, chapterId).transact(xa).attempt
       yield
-        assertEquals(maybeForeign, none[NonEmptyList[SpreadId]])
+        assertEquals(foreignOrder, List.empty[SpreadId])
         assert(malformedOrderResult.isLeft)
 
   private def attemptBrokenReplacement(xa: Transactor[IO], photo: Spread.PhotosOnly) =
@@ -178,12 +178,12 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
 
   private def readSpreads(xa: Transactor[IO]) =
     composition.findChapterOrder(albumId, chapterId).flatMap:
-      case Some(order) => order.tail.traverse { id =>
+      case Nil         => fail("Missing chapter order")
+      case _ :: photos => photos.traverse { id =>
           composition.findSpread(albumId, id).map:
             case SpreadResult.Found(Located.Photo(_, value)) => value
             case other                                       => fail(s"Expected saved photo spread, got $other")
         }.map(_.toVector)
-      case None => fail("Missing chapter order")
     .transact(xa)
 
   private def seedChapter(xa: Transactor[IO]) =

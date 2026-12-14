@@ -8,7 +8,7 @@ trait AlbumCompositionRepository[Db[_]]:
   def findSpread(album: AlbumId, spread: SpreadId): Db[AlbumCompositionRepository.SpreadResult]
   def hasAlbum(album: AlbumId): Db[Boolean]
   def countInteriorSpreads(album: AlbumId): Db[Int]
-  def findChapterOrder(album: AlbumId, chapter: ChapterId): Db[Option[NonEmptyList[SpreadId]]]
+  def findChapterOrder(album: AlbumId, chapter: ChapterId): Db[List[SpreadId]]
 
 object AlbumCompositionRepository:
   trait MembershipReader[Db[_]]:

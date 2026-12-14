@@ -54,7 +54,7 @@ describe("remembered browser identity", () => {
   it.each([null, {}, 1, "", "invalid"])("should reject invalid retained identity %s without replacing it", async (saved) => {
     const factory = new IDBFactory();
     await seed(factory, saved);
-    const generate = vi.fn(() => identity);
+    const generate = vi.fn().mockReturnValue(identity);
 
     await expect(readBrowserIdentity(factory, generate)).rejects.toThrow("Browser identification could not be retained.");
     await expect(readBrowserIdentity(factory, generate)).rejects.toThrow("Browser identification could not be retained.");

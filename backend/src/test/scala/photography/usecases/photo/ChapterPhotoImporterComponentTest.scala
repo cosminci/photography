@@ -32,13 +32,12 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
     val suspendedChapter          = ChapterId(new UUID(0L, 3L))
     val secondSource: PhotoSource = "/photos/b"
     val firstResult               = PhotoManager.RefreshResult(unsupportedCount = 0, Vector(PhotoManager.Issue.Discovery))
-    (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap { case (mutex, entered, release, observe) =>
-      val pending = entered.complete(()).void >> release.get.as(firstResult)
-      val refresh = (_: Transaction[Db, IO], id: ChapterId) =>
-        if id.value === chapter.value then pending
-        else if id.value === secondChapter.value then finished.pure[IO]
-        else new AssertionError("Unarranged reconciliation").raiseError[IO, PhotoManager.RefreshResult]
-      val importPhotos = buildImporter(refs, maybeRefreshFor = refresh.some)(using mutex).use { importer =>
+    Mutex[IO].flatMap { mutex =>
+      val entered      = Deferred.unsafe[IO, Unit]
+      val release      = Deferred.unsafe[IO, Unit]
+      val observe      = Deferred.unsafe[IO, Unit]
+      val pending      = entered.complete(()).void >> release.get.as(firstResult)
+      val importPhotos = buildImporter(refs, Map(chapter -> pending, secondChapter -> finished.pure[IO]))(using mutex).use { importer =>
         for
           first     <- importer.prepare(album, chapter, source)
           _         <- importer.launch(first)
@@ -77,9 +76,11 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
 
   test("should coalesce active requests, ignore duplicate launches and allow a fresh pass after completion"):
     val refs = Refs()
-    (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap { case (mutex, entered, release) =>
+    Mutex[IO].flatMap { mutex =>
+      val entered = Deferred.unsafe[IO, Unit]
+      val release = Deferred.unsafe[IO, Unit]
       val refresh = entered.complete(()).void >> release.get.as(finished)
-      buildImporter(refs, refresh)(using mutex).use { importer =>
+      buildImporter(refs, Map(chapter -> refresh))(using mutex).use { importer =>
         for
           initial   <- importer.prepare(album, chapter, source)
           queued    <- importer.readOutcome(chapter)
@@ -109,14 +110,16 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
     val refs                     = Refs()
     val publishedSources         = Ref.unsafe[IO, Vector[PhotoSource]](Vector.empty)
     val replacement: PhotoSource = "/photos/replacement"
-    (Mutex[IO], Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap {
-      case (mutex, entered, release) =>
+    Mutex[IO].flatMap {
+      mutex =>
+        val entered                               = Deferred.unsafe[IO, Unit]
+        val release                               = Deferred.unsafe[IO, Unit]
         def refresh(guarded: Transaction[Db, IO]) =
           val write = guarded.run(Kleisli.liftF[IO, Unit, Unit](publishedSources.update(_ :+ source))).attempt >>
             guarded.resolve(Kleisli.liftF[IO, Unit, Unit](IO.unit)).as(finished)
           IO.uncancelable(_ => entered.complete(()).void >> release.get >> write)
         val importPhotos =
-          buildImporter(refs, maybeRefreshFor = ((transaction: Transaction[Db, IO], _: ChapterId) => refresh(transaction)).some)(using mutex).use {
+          buildImporter(refs, Map(chapter -> refresh))(using mutex).use {
             importer =>
               for
                 old           <- importer.prepare(album, chapter, source)
@@ -149,7 +152,7 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
     Mutex[IO].flatMap { mutex =>
       val refs    = Refs()
       val refresh = finished.pure[IO]
-      buildImporter(refs, refresh)(using mutex).use { importer =>
+      buildImporter(refs, Map(chapter -> refresh))(using mutex).use { importer =>
         for
           idle       <- importer.readOutcome(chapter)
           request    <- importer.prepare(album, chapter, source)
@@ -172,7 +175,7 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
         val error            = new IllegalStateException(scenario)
         val refresh          = finished.pure[IO]
         val notification     = error.raiseError[IO, Unit]
-        val importerResource = buildImporter(refs, refresh, notification = notification)(using mutex)
+        val importerResource = buildImporter(refs, Map(chapter -> refresh), notification = notification)(using mutex)
         val acquireClosed    = importerResource.allocated.flatMap { case (importer, close) => close.as(importer) }
         importerResource.use { live =>
           for
@@ -200,7 +203,7 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
       Mutex[IO].flatMap { mutex =>
         val refs    = Refs()
         val refresh = finished.pure[IO]
-        buildImporter(refs, refresh, reconcileResult)(using mutex).use { importer =>
+        buildImporter(refs, Map(chapter -> refresh), reconcileResult)(using mutex).use { importer =>
           val awaitRetirementIssues = reconcileResult match
             case PhotoWriteReconciler.ReconcileResult.Reconciled => IO.unit
             case PhotoWriteReconciler.ReconcileResult.Failed(_)  =>
@@ -238,17 +241,22 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
     val retirements   = Ref.unsafe[IO, Vector[PhotoWriteIntent]](Vector.empty)
     val invalidations = Ref.unsafe[IO, Vector[(album: AlbumId, chapter: ChapterId)]](Vector.empty)
 
+  private type Refresh = IO[PhotoManager.RefreshResult] | (Transaction[Db, IO] => IO[PhotoManager.RefreshResult])
+
   private def buildImporter(
       refs: Refs,
-      refreshResult: IO[PhotoManager.RefreshResult] = finished.pure[IO],
+      refreshes: Map[ChapterId, Refresh],
       reconciliation: PhotoWriteReconciler.ReconcileResult = PhotoWriteReconciler.ReconcileResult.Reconciled,
-      notification: IO[Unit] = IO.unit,
-      maybeRefreshFor: Option[(Transaction[Db, IO], ChapterId) => IO[PhotoManager.RefreshResult]] = None
+      notification: IO[Unit] = IO.unit
   )(using Mutex[IO]) =
     def buildManager(transaction: Transaction[Db, IO]) = new PhotoManager[IO]:
       override def refresh(chapter: ChapterId, source: PhotoSource): IO[PhotoManager.RefreshResult] =
         val request = (chapter = chapter, source = source)
-        refs.refreshes.update(_ :+ request) >> maybeRefreshFor.fold(refreshResult)(respond => respond(transaction, chapter))
+        val result  = refreshes.get(chapter) match
+          case Some(reply: IO[PhotoManager.RefreshResult])                            => reply
+          case Some(respond: (Transaction[Db, IO] => IO[PhotoManager.RefreshResult])) => respond(transaction)
+          case None => new AssertionError("Unarranged reconciliation").raiseError[IO, PhotoManager.RefreshResult]
+        refs.refreshes.update(_ :+ request) >> result
       override def read(photo: PhotoId): IO[PhotoManager.ReadResult] = fail("Scheduler only reconciles")
       override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[PhotoManager.SaveCaptionResult] =
         fail("Scheduler only reconciles")
