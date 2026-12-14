@@ -29,18 +29,18 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
   ).foreach { case (metadata, expected) =>
     test(s"should return $expected for $metadata before allocating a subscription"):
       for
-        eventPublisher <- buildAlbumPhotoEventPublisher(metadata.pure[IO])
+        eventPublisher <- buildPublisher(metadata.pure[IO])
         subscribed     <- eventPublisher.subscribe(album)
       yield assertEquals(subscribed, expected)
   }
 
   test("should expose unexpected metadata acquisition failure before allocating a subscription"):
-    buildAlbumPhotoEventPublisher(new IllegalStateException("lookup").raiseError[IO, MetadataResult]).flatMap(_.subscribe(album))
+    buildPublisher(new IllegalStateException("lookup").raiseError[IO, MetadataResult]).flatMap(_.subscribe(album))
       .map(result => assertEquals(result, SubscribeResult.Failed[IO]()))
 
   test("should register before acknowledgement, coalesce chapter changes, isolate albums and release canceled subscribers"):
     for
-      eventPublisher  <- buildAlbumPhotoEventPublisher(MetadataResult.Found(saved).pure[IO])
+      eventPublisher  <- buildPublisher(MetadataResult.Found(saved).pure[IO])
       stream          <- eventPublisher.subscribe(album)
       received        <- Queue.unbounded[IO, Event]
       acknowledged    <- Deferred[IO, Unit]
@@ -69,7 +69,7 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
 
       for
         _               <- ids.traverse_(subscriptionIds.offer)
-        eventPublisher  <- buildAlbumPhotoEventPublisher(MetadataResult.Found(saved).pure[IO], generatedId = generatedId)
+        eventPublisher  <- buildPublisher(MetadataResult.Found(saved).pure[IO], generatedId = generatedId)
         slow            <- eventPublisher.subscribe(album)
         fast            <- eventPublisher.subscribe(album)
         blocked         <- Deferred[IO, Unit]
@@ -99,7 +99,7 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
     case Event.Subscribed => acknowledged.complete(()).void >> release.get
     case _                => IO.unit
 
-  private def buildAlbumPhotoEventPublisher(
+  private def buildPublisher(
       metadata: IO[MetadataResult],
       generatedId: IO[UUID] = new UUID(0L, 100L).pure[IO]
   ) =

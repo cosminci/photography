@@ -47,7 +47,7 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     )
 
     cases.traverse_ { case (response, expected) =>
-      val manager = buildPhotoManager(Refs(), photoRead = response)
+      val manager = buildManager(Refs(), photoRead = response)
 
       manager.read(existing.id).map(result => assertEquals(result, expected))
     }
@@ -62,7 +62,7 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
 
     cases.traverse_ { case (response, expected) =>
       val refs    = Refs()
-      val manager = buildPhotoManager(refs, caption = response.pure[IO])
+      val manager = buildManager(refs, caption = response.pure[IO])
       val texts   = Vector("日本\nVacanță", "", " ")
 
       for
@@ -75,14 +75,14 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
 
   test("should expose uncertain caption acknowledgement without reading or retrying"):
     val refs    = Refs()
-    val manager = buildPhotoManager(refs, caption = error.raiseError[IO, PhotoRepository.SaveCaptionResult])
+    val manager = buildManager(refs, caption = error.raiseError[IO, PhotoRepository.SaveCaptionResult])
 
     for
-      result <- manager.saveCaption(chapter, existing.id, text = "Saved?")
-      writes <- refs.captions.get
+      result   <- manager.saveCaption(chapter, existing.id, text = "Saved?")
+      captions <- refs.captions.get
     yield
       assertEquals(result, SaveCaptionResult.Uncertain)
-      assertEquals(writes, Vector((chapter = chapter, photo = existing.id, text = "Saved?")))
+      assertEquals(captions, Vector((chapter = chapter, photo = existing.id, text = "Saved?")))
 
   test("should finish the caption transaction handoff before honoring cancellation"):
     TestControl.executeEmbed:
@@ -92,7 +92,7 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       signals.flatMap { case (entered, release, committed, cancelStarted) =>
         val caption =
           entered.complete(()).void >> release.get >> committed.complete(()).as(PhotoRepository.SaveCaptionResult.Saved)
-        val manager = buildPhotoManager(refs, caption = caption)
+        val manager = buildManager(refs, caption = caption)
 
         for
           worker       <- manager.saveCaption(chapter, existing.id, text = "Caption").start
@@ -125,9 +125,9 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       val previousMetadata = ThumbnailMetadata.from(thumbnail.dimensions, previousQuality, bytes = thumbnail.bytes)
         .fold(message => fail(message), identity)
       val previous = existing.copy(thumbnail = thumbnail.copy(metadata = previousMetadata))
-      val manager  = buildPhotoManager(
+      val manager  = buildManager(
         refs,
-        originalRead = _ => PhotoStorage.ReadResult.Read(content, changed).pure[IO],
+        originalRead = PhotoStorage.ReadResult.Read(content, changed).pure[IO],
         listed = PhotoRepository.ListResult.Listed(Vector(previous)).pure[IO],
         storage = storing,
         finalization = finalizing
@@ -154,37 +154,37 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     val unchangedRefs  = Refs()
     val expectedPhoto  = Photo(PhotoId(new UUID(0L, 9L)), chapter, original, metadata, stored, maybeCaption = None)
     val emptyInventory = PhotoRepository.ListResult.Listed(Vector.empty[Photo]).pure[IO]
-    val freshManager   = buildPhotoManager(freshRefs, listed = emptyInventory)
+
     for
-      fresh       <- freshManager.refresh(chapter, original.source)
-      unchanged   <- buildPhotoManager(unchangedRefs).refresh(chapter, original.source)
-      published   <- freshRefs.publications.get
-      regenerated <- unchangedRefs.thumbnailOriginals.get
-      replaced    <- unchangedRefs.publications.get
+      firstRefresh          <- buildManager(freshRefs, listed = emptyInventory).refresh(chapter, original.source)
+      unchangedRefresh      <- buildManager(unchangedRefs).refresh(chapter, original.source)
+      publications          <- freshRefs.publications.get
+      unchangedOriginals    <- unchangedRefs.thumbnailOriginals.get
+      unchangedPublications <- unchangedRefs.publications.get
     yield
-      assertEquals(fresh.issues, Vector.empty[Issue])
-      assertEquals(unchanged.issues, Vector.empty[Issue])
-      assertEquals(published, Vector(expectedPhoto))
-      assertEquals(regenerated, Vector.empty)
-      assertEquals(replaced, Vector.empty)
+      assertEquals(firstRefresh.issues, Vector.empty[Issue])
+      assertEquals(unchangedRefresh.issues, Vector.empty[Issue])
+      assertEquals(publications, Vector(expectedPhoto))
+      assertEquals(unchangedOriginals, Vector.empty)
+      assertEquals(unchangedPublications, Vector.empty)
 
   test("should attempt absence retirement only after completed enumeration and hand its evidence to recovery"):
     Vector(
       (PhotoRepository.WriteResult.Applied, Vector.empty[Issue]),
       (PhotoRepository.WriteResult.Failed, Vector(Issue.Persistence))
-    ).traverse_ { case (result, issues) =>
+    ).traverse_ { case (removalResult, expectedIssues) =>
       val refs           = Refs()
       val expectedIntent = PhotoWriteIntent.Retirement(PhotoWriteIntentId(new UUID(0L, 9L)), chapter, existing.id, thumbnail.location)
-      val manager        = buildPhotoManager(refs, discovery = absent.pure[IO], removalResult = result.pure[IO])
+      val manager        = buildManager(refs, discovery = absent.pure[IO], removalResult = removalResult.pure[IO])
 
       for
-        actual          <- manager.refresh(chapter, original.source)
-        removed         <- refs.removals.get
+        result          <- manager.refresh(chapter, original.source)
+        removals        <- refs.removals.get
         journalEntries  <- refs.journalEntries.get
         reconciliations <- refs.reconciliations.get
       yield
-        assertEquals(actual.issues, issues)
-        assertEquals(removed, Vector(existing.id))
+        assertEquals(result.issues, expectedIssues)
+        assertEquals(removals, Vector(existing.id))
         assertEquals(journalEntries, Vector(expectedIntent))
         assertEquals(reconciliations, Vector(expectedIntent))
     }
@@ -196,17 +196,16 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       (complete.pure[IO], PhotoRepository.ListResult.Failed.pure[IO], Issue.Persistence),
       (complete.pure[IO], error.raiseError[IO, PhotoRepository.ListResult], Issue.Persistence)
     ).traverse_ { case (discovery, listed, issue) =>
-      val refs    = Refs()
-      val manager = buildPhotoManager(refs, discovery = discovery, listed = listed)
+      val refs = Refs()
 
       for
-        actual    <- manager.refresh(chapter, original.source)
-        removed   <- refs.removals.get
-        published <- refs.publications.get
+        result       <- buildManager(refs, discovery = discovery, listed = listed).refresh(chapter, original.source)
+        removals     <- refs.removals.get
+        publications <- refs.publications.get
       yield
-        assertEquals(actual.issues, Vector(issue))
-        assertEquals(removed, Vector.empty)
-        assertEquals(published, Vector.empty)
+        assertEquals(result.issues, Vector(issue))
+        assertEquals(removals, Vector.empty)
+        assertEquals(publications, Vector.empty)
     }
 
   test("should retain previous photos and continue after individual read or generation failures"):
@@ -243,11 +242,13 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       val (secondRead, secondIssue) = issue match
         case Issue.Undecodable(_) => (PhotoStorage.ReadResult.Unstable, Issue.Unstable(second.filename))
         case _                    => (PhotoStorage.ReadResult.Undecodable, Issue.Undecodable(second.filename))
-      def readOriginal(requested: OriginalPhotoLocation) =
-        if requested === original then reading
-        else if requested === second then secondRead.pure[IO]
-        else rejectOriginal(requested)
-      val manager = buildPhotoManager(refs, discovery = discovery.pure[IO], originalRead = readOriginal, generation = generation)
+      val manager = buildManager(
+        refs,
+        discovery = discovery.pure[IO],
+        originalRead = reading,
+        additionalOriginals = Map(second -> secondRead.pure[IO]),
+        generation = generation
+      )
 
       for
         actual       <- manager.refresh(chapter, original.source)
@@ -281,7 +282,7 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
         val refs    = Refs()
         val outcome = if issues.isEmpty then PhotoWriteReconciler.ReconcileResult.Reconciled else PhotoWriteReconciler.ReconcileResult.Failed(issues)
         val manager =
-          buildPhotoManager(
+          buildManager(
             refs,
             listed = PhotoRepository.ListResult.Listed(Vector.empty[Photo]).pure[IO],
             storage = storage,
@@ -313,13 +314,13 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
           val reading   = PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
           val discovery = if retiring then absent else complete
           val manager   =
-            buildPhotoManager(
+            buildManager(
               refs,
               discovery = discovery.pure[IO],
               publicationResult = save,
               removalResult = remove,
               finalization = finalization,
-              originalRead = _ => reading
+              originalRead = reading
             )
           val program =
             for
@@ -351,30 +352,30 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
 
   test("should preserve absent photos when a retirement identity cannot be allocated"):
     val refs    = Refs()
-    val manager = buildPhotoManager(refs, discovery = absent.pure[IO], nextId = error.raiseError[IO, UUID])
+    val manager = buildManager(refs, discovery = absent.pure[IO], nextId = error.raiseError[IO, UUID])
 
     for
       result          <- manager.refresh(chapter, original.source)
-      removed         <- refs.removals.get
+      removals        <- refs.removals.get
       journalEntries  <- refs.journalEntries.get
       reconciliations <- refs.reconciliations.get
     yield
       assertEquals(result.issues, Vector(Issue.Persistence))
-      assertEquals(removed, Vector.empty)
+      assertEquals(removals, Vector.empty)
       assertEquals(journalEntries, Vector.empty)
       assertEquals(reconciliations, Vector.empty)
 
   test("should reject publication before storing media when its durable evidence cannot be recorded"):
     Vector(PhotoRepository.RecordWriteResult.Failed.pure[IO], error.raiseError[IO, PhotoRepository.RecordWriteResult]).traverse_ { recording =>
-      val refs       = Refs()
-      val noEvidence = buildPhotoManager(refs, listed = PhotoRepository.ListResult.Listed(Vector.empty[Photo]).pure[IO], recording = recording)
+      val refs           = Refs()
+      val emptyInventory = PhotoRepository.ListResult.Listed(Vector.empty[Photo]).pure[IO]
 
       for
-        rejected <- noEvidence.refresh(chapter, original.source)
-        stored   <- refs.thumbnails.get
+        result     <- buildManager(refs, listed = emptyInventory, recording = recording).refresh(chapter, original.source)
+        thumbnails <- refs.thumbnails.get
       yield
-        assertEquals(rejected.issues, Vector(Issue.Persistence))
-        assertEquals(stored, Vector.empty)
+        assertEquals(result.issues, Vector(Issue.Persistence))
+        assertEquals(thumbnails, Vector.empty)
     }
 
   final private case class Refs():
@@ -389,13 +390,10 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
   private def rejectOriginal(location: OriginalPhotoLocation) =
     new AssertionError(s"Unexpected original lookup for $location").raiseError[IO, PhotoStorage.ReadResult]
 
-  private def readStoredOriginal(location: OriginalPhotoLocation) =
-    if location === original then storedOriginal.pure[IO] else rejectOriginal(location)
-
-  private def buildPhotoManager(
+  private def buildManager(
       refs: Refs,
       discovery: IO[PhotoStorage.DiscoveryResult] = complete.pure[IO],
-      originalRead: OriginalPhotoLocation => IO[PhotoStorage.ReadResult] = readStoredOriginal,
+      originalRead: IO[PhotoStorage.ReadResult] = storedOriginal.pure[IO],
       generation: IO[PhotoThumbnailGenerator.GenerationResult] = PhotoThumbnailGenerator.GenerationResult.Generated(image).pure[IO],
       storage: IO[ThumbnailStorage.StoreResult] = ThumbnailStorage.StoreResult.Stored(stored).pure[IO],
       listed: IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(Vector(existing)).pure[IO],
@@ -406,7 +404,8 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       nextId: IO[UUID] = new UUID(0L, 9L).pure[IO],
       photoRead: IO[PhotoRepository.FindResult] = PhotoRepository.FindResult.Found(existing).pure[IO],
       caption: IO[PhotoRepository.SaveCaptionResult] =
-        new AssertionError("Unexpected caption mutation").raiseError[IO, PhotoRepository.SaveCaptionResult]
+        new AssertionError("Unexpected caption mutation").raiseError[IO, PhotoRepository.SaveCaptionResult],
+      additionalOriginals: Map[OriginalPhotoLocation, IO[PhotoStorage.ReadResult]] = Map.empty
   ) =
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = nextId
@@ -418,7 +417,7 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
         if (source: String) === (original.source: String) then discovery
         else new AssertionError(s"Unexpected discovery source: $source").raiseError[IO, PhotoStorage.DiscoveryResult]
       override def readOriginal(location: OriginalPhotoLocation): IO[PhotoStorage.ReadResult] =
-        originalRead(location)
+        if location === original then originalRead else additionalOriginals.getOrElse(location, rejectOriginal(location))
     val thumbnails = new ThumbnailStorage[IO]:
       override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
         new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]

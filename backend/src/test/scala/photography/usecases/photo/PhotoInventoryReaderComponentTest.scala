@@ -36,7 +36,7 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
       snapshotOpened.complete(()).flatMap: firstSnapshot =>
         if firstSnapshot then query
         else new AssertionError("Inventory opened another snapshot").raiseError[IO, A]
-    val reader = buildPhotoInventoryReader(listed, placed, transact = [A] => (query: IO[A]) => readSnapshot(query))
+    val reader = buildReader(listed, placed, transact = [A] => (query: IO[A]) => readSnapshot(query))
 
     reader.read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Listed(inventory)))
 
@@ -45,13 +45,12 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
       (photos = PhotoRepository.ListResult.Failed, placements = emptyPlacements),
       (photos = emptyPhotos, placements = PhotoPlacementRepository.FindResult.Failed)
     ).traverse_ { case (photos, placements) =>
-      val reader = buildPhotoInventoryReader(photos, placements)
-      reader.read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Failed))
+      buildReader(photos, placements).read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Failed))
     }
 
   test("should report a failed transaction as inventory failure"):
     val failure = new RuntimeException("transaction failed")
-    val reader  = buildPhotoInventoryReader(emptyPhotos, emptyPlacements, transact = [A] => (_: IO[A]) => failure.raiseError[IO, A])
+    val reader  = buildReader(emptyPhotos, emptyPlacements, transact = [A] => (_: IO[A]) => failure.raiseError[IO, A])
 
     reader.read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Failed))
 
@@ -62,9 +61,7 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
       ChapterRepository.SourceResult.Failed          -> PhotoInventoryReader.ListResult.Failed,
       savedSource                                    -> PhotoInventoryReader.ListResult.Listed(inventory)
     ).traverse_ { case (source, expected) =>
-      val reader = buildPhotoInventoryReader(emptyPhotos, emptyPlacements, source = source)
-
-      reader.read(chapter).map(result => assertEquals(result, expected))
+      buildReader(emptyPhotos, emptyPlacements, source = source).read(chapter).map(result => assertEquals(result, expected))
     }
 
   private def emptyPhotos       = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo])
@@ -72,7 +69,7 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
   private def savedSource       = ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos")
   private def failUnexpected[A] = new AssertionError("Unexpected inventory dependency operation").raiseError[IO, A]
 
-  private def buildPhotoInventoryReader(
+  private def buildReader(
       listed: PhotoRepository.ListResult,
       placed: PhotoPlacementRepository.FindResult,
       transact: [A] => IO[A] => IO[A] = [A] => (query: IO[A]) => query,

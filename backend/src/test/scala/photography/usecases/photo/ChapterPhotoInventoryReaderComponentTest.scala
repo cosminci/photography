@@ -27,13 +27,13 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
       (status = failed, state = ChapterPhotoInventoryReader.ProcessingState.Failed, unsupported = 3, skipped = 2)
     )
     cases.traverse_ { case (status, state, unsupported, skippedCount) =>
-      val processing = execution.copy(status = status)
-      val unresolved = processing.copy(retirementIssues = Vector(PhotoWriteReconciler.Issue.Listing))
-      val response   = PhotoInventoryReader.ListResult.Listed(inventory)
+      val outcome               = execution.copy(status = status)
+      val unresolvedRetirements = outcome.copy(retirementIssues = Vector(PhotoWriteReconciler.Issue.Listing))
+      val inventoryResult       = PhotoInventoryReader.ListResult.Listed(inventory)
 
       for
-        result <- buildChapterPhotoInventoryReader(response, processing).read(chapter)
-        failed <- buildChapterPhotoInventoryReader(response, unresolved).read(chapter)
+        result           <- buildReader(inventoryResult, outcome.pure[IO]).read(chapter)
+        unresolvedResult <- buildReader(inventoryResult, unresolvedRetirements.pure[IO]).read(chapter)
       yield
         result match
           case ChapterPhotoInventoryReader.Result.Found(snapshot) =>
@@ -41,34 +41,38 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
             assertEquals(snapshot.unsupportedCount, unsupported)
             assertEquals(snapshot.skippedCount, skippedCount)
           case other => fail(s"Expected chapter inventory, got $other")
-        failed match
+        unresolvedResult match
           case ChapterPhotoInventoryReader.Result.Found(snapshot) =>
             assertEquals(snapshot.processingState, ChapterPhotoInventoryReader.ProcessingState.Failed)
           case other => fail(s"Expected unresolved chapter inventory, got $other")
     }
 
-  test("should return the inventory with its processing outcome or preserve chapter absence or failure"):
-    val found = ChapterPhotoInventoryReader.Result.Found(ChapterPhotoInventoryReader.Snapshot(inventory, execution))
-    val cases = Vector(
-      PhotoInventoryReader.ListResult.Listed(inventory) -> found,
-      PhotoInventoryReader.ListResult.ChapterNotFound   -> ChapterPhotoInventoryReader.Result.ChapterNotFound,
-      PhotoInventoryReader.ListResult.Failed            -> ChapterPhotoInventoryReader.Result.Failed
+  test("should join processing only after a successful inventory read"):
+    val found             = ChapterPhotoInventoryReader.Result.Found(ChapterPhotoInventoryReader.Snapshot(inventory, execution))
+    val unexpectedOutcome = new AssertionError("Read processing without an inventory").raiseError[IO, ExecutionOutcome]
+    val chapterNotFound   = ChapterPhotoInventoryReader.Result.ChapterNotFound
+    val cases             = Vector(
+      (inventory = PhotoInventoryReader.ListResult.Listed(inventory), outcome = execution.pure[IO], expected = found),
+      (inventory = PhotoInventoryReader.ListResult.ChapterNotFound, outcome = unexpectedOutcome, expected = chapterNotFound),
+      (inventory = PhotoInventoryReader.ListResult.Failed, outcome = unexpectedOutcome, expected = ChapterPhotoInventoryReader.Result.Failed)
     )
-    cases.traverse_ { case (read, expected) =>
-      buildChapterPhotoInventoryReader(read, execution).read(chapter).map(result => assertEquals(result, expected))
+    cases.traverse_ { case (inventoryResult, outcome, expected) =>
+      buildReader(inventoryResult, outcome).read(chapter).map(result => assertEquals(result, expected))
     }
 
-  private def buildChapterPhotoInventoryReader(listed: PhotoInventoryReader.ListResult, processing: ExecutionOutcome) =
-    val inventory = new PhotoInventoryReader[IO]:
+  private def buildReader(inventoryResult: PhotoInventoryReader.ListResult, outcome: IO[ExecutionOutcome]) =
+    val reader = new PhotoInventoryReader[IO]:
       override def read(id: ChapterId): IO[PhotoInventoryReader.ListResult] =
-        listed.pure[IO]
+        if id.value === chapter.value then inventoryResult.pure[IO]
+        else new AssertionError(s"Unexpected inventory chapter $id").raiseError[IO, PhotoInventoryReader.ListResult]
     val importer = new ChapterPhotoImporter[IO]:
       override def readOutcome(id: ChapterId): IO[ExecutionOutcome] =
-        processing.pure[IO]
+        if id.value === chapter.value then outcome
+        else new AssertionError(s"Unexpected processing chapter $id").raiseError[IO, ExecutionOutcome]
       override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): IO[Request] =
         new AssertionError("Unexpected preparation").raiseError[IO, Request]
       override def launch(request: Request): IO[Scheduling] = new AssertionError("Unexpected scheduling").raiseError[IO, Scheduling]
       override def retirePhotos(album: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): IO[Unit] =
         new AssertionError("Unexpected retirement").raiseError[IO, Unit]
       override def suspend(chapter: ChapterId): IO[Unit] = new AssertionError("Unexpected suspension").raiseError[IO, Unit]
-    ChapterPhotoInventoryReader.make(inventory, importer)
+    ChapterPhotoInventoryReader.make(reader, importer)
