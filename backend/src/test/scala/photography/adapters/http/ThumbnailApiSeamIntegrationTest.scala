@@ -19,8 +19,7 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
   private val uri                           = Uri.unsafeFromString(s"/thumbnails/${location.value}/$version.jpg")
 
   test("should translate versioned delivery into immutable JPEG responses and honor conditional GET and HEAD"):
-    val routes           = buildThumbnailApi(ThumbnailStorage.ReadResult.Read(bytes).pure[IO])
-    val app              = PublicRoutes(routes).orNotFound
+    val app              = PublicRoutes(buildApi(ThumbnailStorage.ReadResult.Read(bytes).pure[IO])).orNotFound
     val conditions       = Vector("*" -> Status.NotModified, s"""W/"$version"""" -> Status.NotModified, """"different"""" -> Status.Ok)
     val conditionalReads = conditions.traverse { case (condition, expected) =>
       app.run(Request[IO](Method.GET, uri).putHeaders("If-None-Match" -> condition)).flatMap: response =>
@@ -48,7 +47,7 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject traversal and malformed paths without invoking delivery and translate missing and failed reads"):
     val unexpectedRead = new AssertionError("Malformed path reached thumbnail storage").raiseError[IO, ThumbnailStorage.ReadResult]
-    val invalidApp     = PublicRoutes(buildThumbnailApi(unexpectedRead)).orNotFound
+    val invalidApp     = PublicRoutes(buildApi(unexpectedRead)).orNotFound
     val paths          = Vector(
       "/thumbnails/../original.jpg",
       s"/thumbnails/${location.value}/../original.jpg",
@@ -66,7 +65,7 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(response.status, Status.NotFound)
     }
     val failedReads = failures.traverse { result =>
-      val app = PublicRoutes(buildThumbnailApi(result.pure[IO])).orNotFound
+      val app = PublicRoutes(buildApi(result.pure[IO])).orNotFound
       app.run(Request[IO](uri = uri)).map(_.status)
     }
     for
@@ -74,7 +73,7 @@ final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:
       statuses <- failedReads
     yield assertEquals(statuses, Vector(Status.NotFound, Status.InternalServerError))
 
-  private def buildThumbnailApi(thumbnailRead: IO[ThumbnailStorage.ReadResult]) =
+  private def buildApi(thumbnailRead: IO[ThumbnailStorage.ReadResult]) =
     val thumbnails = new ThumbnailStorage[IO]:
       override def read(id: ThumbnailLocation, requestedVersion: String :| Not[Blank]) =
         if id.value === location.value && (requestedVersion: String) === (version: String) then thumbnailRead

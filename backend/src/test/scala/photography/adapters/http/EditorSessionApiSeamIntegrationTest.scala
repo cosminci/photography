@@ -1,5 +1,6 @@
 package photography.adapters.http
 
+import cats.Eq
 import cats.effect.{IO, Ref}
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
@@ -36,7 +37,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should encode registration contention and binding rejection from the session port"):
     val refs   = Refs()
-    val routes = buildEditorSessionApi(refs, registration = RegisterResult.CredentialRequired, binding = BindResult.StaleSession)
+    val routes = buildApi(refs, registration = RegisterResult.CredentialRequired, binding = BindResult.StaleSession)
     val app    = PublicRoutes(routes).orNotFound
 
     val expectedEvents = Vector(ServerSentEvent(data = """{"code":"stale_session"}""".some, eventType = "session_lost".some))
@@ -48,8 +49,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   test("should encode a blocked binding without exposing credentials or acquiring a stream"):
     val blocked = BindResult.Blocked(registeredSession.owner, registeredSession.alias)
     val refs    = Refs()
-    val routes  = buildEditorSessionApi(refs, binding = blocked)
-    val app     = PublicRoutes(routes).orNotFound
+    val app     = PublicRoutes(buildApi(refs, binding = blocked)).orNotFound
 
     for
       events     <- readTypedBindingEvents(app)
@@ -84,8 +84,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     )
     val missingSession = Request[IO](uri = Uri.unsafeFromString(s"$base/events"))
     val refs           = Refs()
-    val routes         = buildEditorSessionApi(refs)
-    val app            = PublicRoutes(routes).orNotFound
+    val app            = PublicRoutes(buildApi(refs)).orNotFound
 
     for
       _             <- assertErrorResponses(app, invalidRegistrations :+ malformedJsonRequest, Status.BadRequest, code = "invalid_registration")
@@ -105,7 +104,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case (failure, code) =>
     test(s"should preserve $failure across session and target requests and stream loss"):
       TestControl.executeEmbed {
-        val routes = buildEditorSessionApi(
+        val routes = buildApi(
           Refs(),
           sessionRead = ReadResult.Rejected(failure),
           heartbeat = HeartbeatResult.Rejected(failure),
@@ -142,7 +141,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       val refs           = Refs()
       val renameResult   = RenameResult.Renamed(registeredSession.copy(alias = "Mara")).pure[IO]
-      val app            = PublicRoutes(buildEditorSessionApi(refs, renameResult = renameResult)).orNotFound
+      val app            = PublicRoutes(buildApi(refs, renameResult = renameResult)).orNotFound
       val registration   = buildRegistrationRequest("Cosmin").putHeaders("X-Editor-Session" -> registeredSession.id.value.toString)
       val invalidAliases = Vector(
         buildRenameRequest(" "),
@@ -218,7 +217,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
 
       TestControl.executeEmbed {
         val refs   = Refs()
-        val routes = buildEditorSessionApi(
+        val routes = buildApi(
           refs,
           selection = SelectResult.Owned(lock, revision).pure[IO],
           targetRead = ReadTargetResult.Current(revision, lock.some).pure[IO],
@@ -257,7 +256,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     val revision = TargetRevision.initial.next
     TestControl.executeEmbed {
       val refs   = Refs()
-      val routes = buildEditorSessionApi(
+      val routes = buildApi(
         refs,
         selection = SelectResult.Blocked(blockingOwner, alias = "Other browser", 12.seconds, revision).pure[IO],
         targetRead = ReadTargetResult.Current(revision, maybeLock = None).pure[IO]
@@ -308,9 +307,8 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       buildTargetRequest(Method.POST).putHeaders("X-Editor-Grant"     -> "invalid")
     )
 
-    val refs   = Refs()
-    val routes = buildEditorSessionApi(refs)
-    val app    = PublicRoutes(routes).orNotFound
+    val refs = Refs()
+    val app  = PublicRoutes(buildApi(refs)).orNotFound
 
     for
       _          <- assertErrorResponses(app, invalidTargets, Status.BadRequest, code = "invalid_target_request")
@@ -332,8 +330,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       val refs = Refs()
       TargetRevision.from(BigInt(decimal)).liftTo[IO](new AssertionError("Expected valid revision")).flatMap { revision =>
-        val routes = buildEditorSessionApi(refs, selection = SelectResult.Owned(lock, revision.next).pure[IO])
-        val app    = PublicRoutes(routes).orNotFound
+        val app = PublicRoutes(buildApi(refs, selection = SelectResult.Owned(lock, revision.next).pure[IO])).orNotFound
 
         for
           _                 <- IO.sleep(2.seconds)
@@ -427,7 +424,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def rejectUnexpectedSessionOperation[A] = new AssertionError("Unexpected session operation").raiseError[IO, A]
 
-  private def buildEditorSessionApi(
+  private given Eq[EditorConnection] = Eq.fromUniversalEquals
+
+  private def buildApi(
       refs: Refs,
       registration: RegisterResult = RegisterResult.Ready(registeredSession),
       binding: BindResult = BindResult.Active(activeConnection),
@@ -455,9 +454,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] =
         refs.heartbeats.update(_ :+ connection).as(heartbeat)
       override def read(connection: EditorConnection): IO[ReadResult] =
-        sessionRead.pure[IO]
+        if connection === activeConnection then sessionRead.pure[IO] else rejectUnexpectedSessionOperation
       override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
-        ownershipChanges
+        if connection === activeConnection then ownershipChanges else Stream.eval(rejectUnexpectedSessionOperation[OwnershipChangeResult])
       override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
         refs.selections.update(_ :+ Selection(connection, revision, target)) >> selection
       override def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): IO[ReleaseResult] =
@@ -465,7 +464,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       override def renewTarget(connection: EditorConnection, grant: GrantId): IO[RenewTargetResult] =
         refs.renewals.update(_ :+ Renewal(connection, grant)) >> renewal
       override def readTarget(connection: EditorConnection): IO[ReadTargetResult] =
-        targetRead
+        if connection === activeConnection then targetRead else rejectUnexpectedSessionOperation
       override def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): IO[AuthorizationResult] =
         new AssertionError("Unexpected target admission").raiseError[IO, AuthorizationResult]
       override def authorizeAffected(
