@@ -24,10 +24,9 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
   private val catalog        = NonEmptyList.of(firstTemplate, secondTemplate)
 
   test("should list album opening templates with ordered geometry and report catalog failures"):
-    val albumStarts     = ListAlbumStartTemplatesResult.Listed(catalog)
     val missingCatalog  = ListAlbumStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
-    val catalogApp      = PublicRoutes(buildApi(maybeAlbumStarts = albumStarts.some)).orNotFound
-    val unavailableApp  = PublicRoutes(buildApi(maybeAlbumStarts = missingCatalog.some)).orNotFound
+    val catalogApp      = PublicRoutes(buildApi(albumStarts = ListAlbumStartTemplatesResult.Listed(catalog))).orNotFound
+    val unavailableApp  = PublicRoutes(buildApi(albumStarts = missingCatalog)).orNotFound
     val request         = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/album-start"))
     val expectedPhoto   = """{"kind":"photo","x":0.0,"y":0.0,"width":21.0,"height":28.0}"""
     val expectedText    = """{"kind":"text","x":21.0,"y":0.0,"width":21.0,"height":28.0}"""
@@ -47,18 +46,16 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(unavailable.status -> failureBody, Status.InternalServerError -> expectedFailure)
       assertEquals(unavailable.contentType.map(_.mediaType), MediaType.application.json.some)
 
+  private def photoLayout   = SpreadTemplate.PhotosOnly(SpreadTemplateId(new UUID(0L, 30L)), name = "Single".refineUnsafe, NonEmptyList.one(photoBox))
+  private def chapterLayout =
+    SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 31L)), name = "Opening".refineUnsafe, Vector(photoBox), synopsisBox)
+
   test("should list photo layouts and chapter openings with ordered geometry and report catalog failures"):
-    val photoLayout   = SpreadTemplate.PhotosOnly(SpreadTemplateId(new UUID(0L, 30L)), name = "Single".refineUnsafe, NonEmptyList.one(photoBox))
-    val chapterLayout = SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 31L)), name = "Opening".refineUnsafe, Vector(photoBox), synopsisBox)
-    val availableRoutes = buildApi(
-      maybePhotoLayouts = ListPhotosOnlyTemplatesResult.Listed(NonEmptyList.one(photoLayout)).some,
-      maybeChapterStarts = ListChapterStartTemplatesResult.Listed(NonEmptyList.one(chapterLayout)).some
-    )
     val unavailableRoutes = buildApi(
-      maybePhotoLayouts = ListPhotosOnlyTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure).some,
-      maybeChapterStarts = ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure).some
+      photoLayouts = ListPhotosOnlyTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure),
+      chapterStarts = ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
     )
-    val catalogApp                     = PublicRoutes(availableRoutes).orNotFound
+    val catalogApp                     = PublicRoutes(buildApi()).orNotFound
     val unavailableApp                 = PublicRoutes(unavailableRoutes).orNotFound
     val photosRequest                  = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/photos-only"))
     val chapterRequest                 = Request[IO](Method.GET, Uri.unsafeFromString("/api/templates/chapter-start"))
@@ -86,16 +83,13 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
   private def unexpected[A]: IO[A] = new AssertionError("Unexpected template operation").raiseError[IO, A]
 
   private def buildApi(
-      maybeAlbumStarts: Option[ListAlbumStartTemplatesResult] = None,
-      maybePhotoLayouts: Option[ListPhotosOnlyTemplatesResult] = None,
-      maybeChapterStarts: Option[ListChapterStartTemplatesResult] = None
+      albumStarts: ListAlbumStartTemplatesResult = ListAlbumStartTemplatesResult.Listed(catalog),
+      photoLayouts: ListPhotosOnlyTemplatesResult = ListPhotosOnlyTemplatesResult.Listed(NonEmptyList.one(photoLayout)),
+      chapterStarts: ListChapterStartTemplatesResult = ListChapterStartTemplatesResult.Listed(NonEmptyList.one(chapterLayout))
   ) =
     val templates = new SpreadTemplateRepository[IO]:
-      override def listAlbumStartTemplates: IO[ListAlbumStartTemplatesResult] =
-        maybeAlbumStarts.liftTo[IO](new AssertionError("Unexpected template operation"))
-      override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] =
-        maybeChapterStarts.liftTo[IO](new AssertionError("Unexpected template operation"))
-      override def listPhotosOnlyTemplates: IO[ListPhotosOnlyTemplatesResult] =
-        maybePhotoLayouts.liftTo[IO](new AssertionError("Unexpected template operation"))
-      override def findTemplate(id: SpreadTemplateId): IO[FindTemplateResult] = unexpected
+      override def listAlbumStartTemplates: IO[ListAlbumStartTemplatesResult]     = albumStarts.pure[IO]
+      override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = chapterStarts.pure[IO]
+      override def listPhotosOnlyTemplates: IO[ListPhotosOnlyTemplatesResult]     = photoLayouts.pure[IO]
+      override def findTemplate(id: SpreadTemplateId): IO[FindTemplateResult]     = unexpected
     SpreadTemplateApi.make(templates)

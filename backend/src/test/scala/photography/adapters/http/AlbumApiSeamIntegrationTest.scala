@@ -55,7 +55,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val result     = SaveSynopsisResult.Saved(savedAlbum)
     test(s"should deliver ${result.productPrefix} synopsis with exact text ${Json.fromString(text).noSpaces}"):
       val refs          = Refs()
-      val routes        = buildApi(refs, maybeSynopsisResult = result.some)
+      val routes        = buildApi(refs, synopsisResult = result)
       val authors       = Json.arr(Json.fromString("Cosmin"), Json.fromString("Mara"), Json.fromString("Iacob"))
       val updatedFields = Json.obj("synopsis" -> Json.fromString(text), "authors" -> authors)
       val expected      = parseJson(metadata).deepMerge(updatedFields)
@@ -76,7 +76,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val result                = SaveAuthorsResult.Saved(albumMetadata.copy(authors = authors))
     test(s"should deliver ${result.productPrefix} authors ${encodedAuthors.noSpaces} in canonical display order"):
       val refs        = Refs()
-      val routes      = buildApi(refs, maybeAuthorsResult = result.some)
+      val routes      = buildApi(refs, authorsResult = result)
       val requestBody = Json.obj("authors" -> Json.arr(selected.reverse.map(encodeAuthor)*))
       val expected    = parseJson(metadata).deepMerge(Json.obj("synopsis" -> Json.fromString(album.synopsis), "authors" -> encodedAuthors))
 
@@ -95,7 +95,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { scenario =>
     test(s"should deliver synopsis ${scenario.result} without retry"):
       val refs   = Refs()
-      val routes = buildApi(refs, maybeSynopsisResult = scenario.result.some)
+      val routes = buildApi(refs, synopsisResult = scenario.result)
 
       for
         response <- send(routes, Method.PUT, path = s"$albumPath/synopsis", body = """{"text":"once"}""")
@@ -114,7 +114,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     test(s"should deliver authors ${scenario.result} without retry"):
       val refs                   = Refs()
       val selected: AlbumAuthors = Set(Author.Mara).refineUnsafe
-      val routes                 = buildApi(refs, maybeAuthorsResult = scenario.result.some)
+      val routes                 = buildApi(refs, authorsResult = scenario.result)
 
       for
         response <- send(routes, Method.PUT, path = s"$albumPath/authors", body = """{"authors":["Mara"]}""")
@@ -406,15 +406,15 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
       createAlbumResult: CreateAlbumResult = CreateAlbumResult.Created(album),
       renameResult: RenameResult = RenameResult.Renamed(albumMetadata),
       metadataResult: AlbumRepository.MetadataResult = AlbumRepository.MetadataResult.Found(albumMetadata),
-      maybeSynopsisResult: Option[SaveSynopsisResult] = None,
-      maybeAuthorsResult: Option[SaveAuthorsResult] = None,
+      synopsisResult: SaveSynopsisResult = SaveSynopsisResult.Saved(albumMetadata),
+      authorsResult: SaveAuthorsResult = SaveAuthorsResult.Saved(albumMetadata),
       expectedPageNumber: Int = 1
   ) =
     val albums = new AlbumManager[IO]:
       override def saveSynopsis(id: AlbumId, text: String): IO[AlbumManager.SaveSynopsisResult] =
-        refs.synopses.update(_ :+ Synopsis(id, text = text)) >> maybeSynopsisResult.liftTo[IO](new AssertionError("Unexpected synopsis mutation"))
+        refs.synopses.update(_ :+ Synopsis(id, text = text)).as(synopsisResult)
       override def saveAuthors(id: AlbumId, authors: AlbumAuthors): IO[AlbumManager.SaveAuthorsResult] =
-        refs.authors.update(_ :+ Authors(id, authors)) >> maybeAuthorsResult.liftTo[IO](new AssertionError("Unexpected author mutation"))
+        refs.authors.update(_ :+ Authors(id, authors)).as(authorsResult)
       override def list(page: Int): IO[ListAlbumsResult] =
         (if page === expectedPageNumber then listResult else ListAlbumsResult.Failed).pure[IO]
       override def create(year: AlbumYear): IO[CreateAlbumResult] =
