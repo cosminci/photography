@@ -29,7 +29,6 @@ object PhotoWriteReconciler:
           intents.traverse(reconcileWrite).map: results =>
             val issues = results.flatten
             if issues.isEmpty then ReconcileResult.Reconciled else ReconcileResult.Failed(issues = issues)
-      .handleErrorWith(error => Logger[F].error(error)("Photo write listing failed").as(ReconcileResult.Failed(issues = Vector(Issue.Listing))))
 
     override def reconcile(intent: PhotoWriteIntent): F[ReconcileResult] =
       reconcileWrite(intent).map: issues =>
@@ -48,7 +47,7 @@ object PhotoWriteReconciler:
       .handleErrorWith(error => Logger[F].error(error)("Photo write reference read failed").as(Vector(Issue.References(intent.id))))
 
     private def cleanup(id: PhotoWriteIntentId, location: ThumbnailLocation) =
-      thumbnails.remove(location).handleError(ThumbnailStorage.RemoveResult.Failed(_)).flatMap:
+      thumbnails.remove(location).flatMap:
         case ThumbnailStorage.RemoveResult.Removed       => Vector.empty[Issue].pure[F]
         case ThumbnailStorage.RemoveResult.Failed(cause) =>
           Logger[F].error(cause)(s"Photo write cleanup failed for ${id.value}, thumbnail ${location.value}").as(Vector(Issue.Cleanup(id, location)))

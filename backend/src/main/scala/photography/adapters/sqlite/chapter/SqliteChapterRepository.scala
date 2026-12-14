@@ -14,6 +14,7 @@ import photography.domain.gear.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.chapter.ChapterRepository.*
 
+import java.sql.SQLException
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -55,9 +56,11 @@ object SqliteChapterRepository:
     override def findSource(chapter: ChapterId): ConnectionIO[SourceResult] =
       sql"SELECT album_id, source_folder FROM chapter WHERE id = ${chapter.value}".query[(UUID, String)].option.flatMap:
         case Some((album, source)) =>
-          source.refineEither[PhotoSourceConstraint].leftMap(new IllegalArgumentException(_)).liftTo[ConnectionIO]
-            .map(SourceResult.Found(AlbumId(album), _))
+          source.refineEither[PhotoSourceConstraint] match
+            case Right(folder) => SourceResult.Found(AlbumId(album), folder).pure[ConnectionIO]
+            case Left(message) => Logger[ConnectionIO].error(s"Invalid saved chapter source: $message").as(SourceResult.Failed)
         case None => SourceResult.ChapterNotFound.pure[ConnectionIO]
+      .recoverWith { case error: SQLException => Logger[ConnectionIO].error(error)("Chapter source read failed").as(SourceResult.Failed) }
 
     override def create(album: AlbumId, chapter: NewChapter, order: NonEmptyList[ChapterId]): ConnectionIO[CreateResult] =
       val opening            = chapter.opening

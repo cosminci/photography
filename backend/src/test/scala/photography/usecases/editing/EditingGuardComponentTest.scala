@@ -78,8 +78,8 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
       given Mutex[IO] = mutex
 
       val guard = buildGuard(
-        affectedAuthorizations = Map(Affected(Set.empty, maybeGrant = None) -> AuthorizationResult.Authorized),
-        photoTarget = TargetResult.Found(maybeTarget = None)
+        affectedAuthorizations = Map(Affected(Set.empty, maybeGrant = None) -> AuthorizationResult.Authorized.pure[IO]),
+        photoTarget = TargetResult.Found(maybeTarget = None).pure[IO]
       )
 
       guard.runAuthorized(connection, Protection.OwnPhotoSpread(chapter, photo), maybeGrant = None)(saveOnce("Caption")).map: result =>
@@ -227,7 +227,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           Deferred[IO, Int]
         ).flatMapN { (entered, finish, acquired) =>
           val guard = buildGuard(
-            targetAuthorization = AuthorizationResult.Authorized,
+            targetAuthorization = AuthorizationResult.Authorized.pure[IO],
             openings = Map(None -> (entered.complete(()).void >> finish.get.as(openingResult)))
           )
 
@@ -289,7 +289,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
       val written     = Ref.unsafe[IO, Int](0)
       Ref.of[IO, ConnectionAuthorizationResult](ConnectionAuthorizationResult.Authorized).flatMap: connected =>
         val affected = Affected(Set(target), maybeGrant = None)
-        val allowed  = AuthorizationResult.Authorized
+        val allowed  = AuthorizationResult.Authorized.pure[IO]
         val guard    = buildGuard(connectionAuthorization = connected.get, affectedAuthorizations = Map(affected -> allowed))
         val cause    = new IllegalStateException("Persistence failed")
         val spreads  = Protection.ChangeSpreads(Set(target))
@@ -321,48 +321,33 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
   final private case class Affected(targets: Set[EditingTarget], maybeGrant: Option[GrantId])
 
   private def buildGuard(
-      connectionAuthorization: ConnectionAuthorizationResult | IO[ConnectionAuthorizationResult] = ConnectionAuthorizationResult.Authorized,
-      targetAuthorization: AuthorizationResult | IO[AuthorizationResult] | (EditingTarget => IO[AuthorizationResult]) =
-        unexpected[AuthorizationResult],
-      openings: Map[Option[ChapterId], OpeningResult | IO[OpeningResult]] = Map.empty,
-      photoTarget: TargetResult | IO[TargetResult] = unexpected,
-      affectedAuthorizations: Map[Affected, AuthorizationResult | IO[AuthorizationResult]] = Map.empty
+      connectionAuthorization: IO[ConnectionAuthorizationResult] = ConnectionAuthorizationResult.Authorized.pure[IO],
+      targetAuthorization: IO[AuthorizationResult] | (EditingTarget => IO[AuthorizationResult]) = unexpected[AuthorizationResult],
+      openings: Map[Option[ChapterId], IO[OpeningResult]] = Map.empty,
+      photoTarget: IO[TargetResult] = unexpected,
+      affectedAuthorizations: Map[Affected, IO[AuthorizationResult]] = Map.empty
   )(using Mutex[IO]) =
     val membership = new AlbumCompositionRepository.MembershipReader[IO]:
       override def readComposition(album: AlbumId): IO[CompositionResult] =
         new AssertionError("Unexpected whole-album membership acquisition").raiseError[IO, CompositionResult]
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[OpeningResult] =
-        if id.value === album.value then
-          openings.getOrElse(maybeChapter, unexpected[OpeningResult]) match
-            case value: OpeningResult      => value.pure[IO]
-            case effect: IO[OpeningResult] => effect
+        if id.value === album.value then openings.getOrElse(maybeChapter, unexpected[OpeningResult])
         else unexpected
     val targets = new PhotoPlacementRepository.TargetReader[IO]:
       override def findTarget(owner: ChapterId, id: PhotoId): IO[TargetResult] =
-        if owner.value === chapter.value && id.value === photo.value then
-          photoTarget match
-            case value: TargetResult      => value.pure[IO]
-            case effect: IO[TargetResult] => effect
-        else unexpected
+        if owner.value === chapter.value && id.value === photo.value then photoTarget else unexpected
     val sessions = new EditorSessionManager[IO]:
       override def authorizeConnection(editor: EditorConnection): IO[ConnectionAuthorizationResult] =
-        if matchesConnection(editor) then
-          connectionAuthorization match
-            case value: ConnectionAuthorizationResult      => value.pure[IO]
-            case effect: IO[ConnectionAuthorizationResult] => effect
-        else unexpected
+        if matchesConnection(editor) then connectionAuthorization else unexpected
       override def authorizeTarget(editor: EditorConnection, target: EditingTarget, requested: GrantId): IO[AuthorizationResult] =
         if matchesConnection(editor) && requested.value === grant.value then
           targetAuthorization match
-            case result: AuthorizationResult                         => result.pure[IO]
             case result: IO[AuthorizationResult]                     => result
             case respond: (EditingTarget => IO[AuthorizationResult]) => respond(target)
         else unexpected
       override def authorizeAffected(editor: EditorConnection, targets: Set[EditingTarget], maybeGrant: Option[GrantId]): IO[AuthorizationResult] =
         if matchesConnection(editor) && maybeGrant.forall(_.value === grant.value) then
-          affectedAuthorizations.getOrElse(Affected(targets, maybeGrant), unexpected[AuthorizationResult]) match
-            case value: AuthorizationResult      => value.pure[IO]
-            case effect: IO[AuthorizationResult] => effect
+          affectedAuthorizations.getOrElse(Affected(targets, maybeGrant), unexpected[AuthorizationResult])
         else unexpected
       override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] = unexpected
       override def bind(session: SessionId, tab: TabId): IO[BindResult]                                               = unexpected

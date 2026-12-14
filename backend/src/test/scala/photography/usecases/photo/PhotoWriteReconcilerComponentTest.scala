@@ -75,67 +75,38 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
     }
 
   test("should fail startup explicitly when evidence cannot be listed"):
-    Vector[PhotoRepository.ListUnfinishedWritesResult | IO[PhotoRepository.ListUnfinishedWritesResult]](
-      PhotoRepository.ListUnfinishedWritesResult.Failed,
-      error.raiseError[IO, PhotoRepository.ListUnfinishedWritesResult]
-    )
-      .traverse_ { pending =>
-        val refs = Refs()
+    val refs = Refs()
 
-        for
-          result      <- buildReconciler(refs, pending = pending).reconcileUnfinished
-          removals    <- refs.thumbnailRemovals.get
-          completions <- refs.journalCompletions.get
-        yield
-          assertEquals(result, ReconcileResult.Failed(issues = Vector(Issue.Listing)))
-          assertEquals(removals, Vector.empty[ThumbnailLocation])
-          assertEquals(completions, Vector.empty)
-      }
+    for
+      result      <- buildReconciler(refs, pending = PhotoRepository.ListUnfinishedWritesResult.Failed).reconcileUnfinished
+      removals    <- refs.thumbnailRemovals.get
+      completions <- refs.journalCompletions.get
+    yield
+      assertEquals(result, ReconcileResult.Failed(issues = Vector(Issue.Listing)))
+      assertEquals(removals, Vector.empty[ThumbnailLocation])
+      assertEquals(completions, Vector.empty)
 
   test("should retain evidence and avoid deletion when current references cannot be read"):
-    Vector[PhotoRepository.ListResult | IO[PhotoRepository.ListResult]](
-      PhotoRepository.ListResult.Failed,
-      error.raiseError[IO, PhotoRepository.ListResult]
-    ).traverse_ { listed =>
-      val refs = Refs()
+    val refs = Refs()
 
-      for
-        result      <- buildReconciler(refs, listed = listed).reconcile(publication)
-        removals    <- refs.thumbnailRemovals.get
-        completions <- refs.journalCompletions.get
-      yield
-        assertEquals(result, ReconcileResult.Failed(issues = Vector(Issue.References(writeId))))
-        assertEquals(removals, Vector.empty[ThumbnailLocation])
-        assertEquals(completions, Vector.empty)
-    }
+    for
+      result      <- buildReconciler(refs, listed = PhotoRepository.ListResult.Failed).reconcile(publication)
+      removals    <- refs.thumbnailRemovals.get
+      completions <- refs.journalCompletions.get
+    yield
+      assertEquals(result, ReconcileResult.Failed(issues = Vector(Issue.References(writeId))))
+      assertEquals(removals, Vector.empty[ThumbnailLocation])
+      assertEquals(completions, Vector.empty)
 
-  test("should report cleanup or completion failure and retry supplied unfinished evidence"):
-    Vector(false, true).traverse_ { completionFails =>
-      Vector(false, true).traverse_ { throwsError =>
-        val refs    = Refs()
-        val pending = PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector(publication))
-        val cleaning: ThumbnailStorage.RemoveResult | IO[ThumbnailStorage.RemoveResult] =
-          if completionFails then ThumbnailStorage.RemoveResult.Removed
-          else if throwsError then error.raiseError[IO, ThumbnailStorage.RemoveResult]
-          else ThumbnailStorage.RemoveResult.Failed(error)
-        val completing: PhotoRepository.CompleteWriteResult | IO[PhotoRepository.CompleteWriteResult] =
-          if !completionFails then PhotoRepository.CompleteWriteResult.Completed
-          else if throwsError then error.raiseError[IO, PhotoRepository.CompleteWriteResult]
-          else PhotoRepository.CompleteWriteResult.Failed
-        val issue = if completionFails then Issue.Completion(writeId) else Issue.Cleanup(writeId, old)
+  test("should report failure to complete write evidence"):
+    val refs = Refs()
 
-        for
-          result      <- buildReconciler(refs, pending = pending, cleaning = cleaning, completing = completing).reconcileUnfinished
-          attempted   <- refs.journalCompletions.get
-          retryResult <- buildReconciler(refs, pending = pending).reconcileUnfinished
-          completions <- refs.journalCompletions.get
-        yield
-          assertEquals(result, ReconcileResult.Failed(issues = Vector(issue)))
-          assertEquals(attempted, if completionFails then Vector(writeId) else Vector.empty[PhotoWriteIntentId])
-          assertEquals(retryResult, ReconcileResult.Reconciled)
-          assertEquals(completions, attempted :+ writeId)
-      }
-    }
+    for
+      result      <- buildReconciler(refs, completing = PhotoRepository.CompleteWriteResult.Failed).reconcile(publication)
+      completions <- refs.journalCompletions.get
+    yield
+      assertEquals(result, ReconcileResult.Failed(issues = Vector(Issue.Completion(writeId))))
+      assertEquals(completions, Vector(writeId))
 
   test("should retain partially cleaned evidence while resolving other writes and safely retry known locations"):
     val otherId         = PhotoWriteIntentId(new UUID(0L, 7L))
@@ -200,11 +171,11 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
 
   private def buildReconciler(
       refs: Refs,
-      listed: PhotoRepository.ListResult | IO[PhotoRepository.ListResult] = PhotoRepository.ListResult.Listed(photos = Vector(photo)),
-      pending: PhotoRepository.ListUnfinishedWritesResult | IO[PhotoRepository.ListUnfinishedWritesResult] =
+      listed: PhotoRepository.ListResult = PhotoRepository.ListResult.Listed(photos = Vector(photo)),
+      pending: PhotoRepository.ListUnfinishedWritesResult =
         PhotoRepository.ListUnfinishedWritesResult.Listed(intents = Vector.empty[PhotoWriteIntent]),
-      cleaning: ThumbnailStorage.RemoveResult | IO[ThumbnailStorage.RemoveResult] = ThumbnailStorage.RemoveResult.Removed,
-      completing: PhotoRepository.CompleteWriteResult | IO[PhotoRepository.CompleteWriteResult] = PhotoRepository.CompleteWriteResult.Completed
+      cleaning: IO[ThumbnailStorage.RemoveResult] = ThumbnailStorage.RemoveResult.Removed.pure[IO],
+      completing: PhotoRepository.CompleteWriteResult = PhotoRepository.CompleteWriteResult.Completed
   )(using Transaction[IO, IO]) =
     val photos = new PhotoRepository[IO]:
       override def find(photo: PhotoId): IO[PhotoRepository.FindResult] =
@@ -212,10 +183,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): IO[PhotoRepository.SaveCaptionResult] =
         new AssertionError("Unexpected caption mutation").raiseError[IO, PhotoRepository.SaveCaptionResult]
       override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] =
-        if id.value === chapter.value then
-          listed match
-            case value: PhotoRepository.ListResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.ListResult] => effect
+        if id.value === chapter.value then listed.pure[IO]
         else new AssertionError(s"Unexpected reconciliation chapter $id").raiseError[IO, PhotoRepository.ListResult]
       override def save(value: Photo): IO[PhotoRepository.WriteResult] =
         new AssertionError("Unexpected publication").raiseError[IO, PhotoRepository.WriteResult]
@@ -224,24 +192,14 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult] =
         new AssertionError("Unexpected evidence creation").raiseError[IO, PhotoRepository.RecordWriteResult]
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] =
-        refs.journalCompletions.update(_ :+ id) >> {
-          completing match
-            case value: PhotoRepository.CompleteWriteResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.CompleteWriteResult] => effect
-        }
+        refs.journalCompletions.update(_ :+ id).as(completing)
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult] =
-        pending match
-          case value: PhotoRepository.ListUnfinishedWritesResult      => value.pure[IO]
-          case effect: IO[PhotoRepository.ListUnfinishedWritesResult] => effect
+        pending.pure[IO]
     val storage = new ThumbnailStorage[IO]:
       override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
         new AssertionError("Unexpected read").raiseError[IO, ThumbnailStorage.ReadResult]
       override def store(location: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
         new AssertionError("Unexpected thumbnail storage").raiseError[IO, ThumbnailStorage.StoreResult]
       override def remove(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
-        refs.thumbnailRemovals.update(_ :+ location) >> {
-          cleaning match
-            case value: ThumbnailStorage.RemoveResult      => value.pure[IO]
-            case effect: IO[ThumbnailStorage.RemoveResult] => effect
-        }
+        refs.thumbnailRemovals.update(_ :+ location) >> cleaning
     PhotoWriteReconciler.make(photos, storage)

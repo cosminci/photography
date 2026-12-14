@@ -40,7 +40,6 @@ object PhotoManager:
         case PhotoRepository.FindResult.Found(value)  => ReadResult.Found(value).pure[F]
         case PhotoRepository.FindResult.NotFound      => ReadResult.NotFound.pure[F]
         case PhotoRepository.FindResult.Failed(error) => Logger[F].error(error)("Photo read failed").as(ReadResult.Failed)
-      .handleErrorWith(error => Logger[F].error(error)("Photo read failed").as(ReadResult.Failed))
 
     override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): F[SaveCaptionResult] =
       Async[F].uncancelable: _ =>
@@ -74,7 +73,6 @@ object PhotoManager:
             val maybePrevious = existing.find(_.original === original)
             refreshPhoto(chapter, original, maybePrevious = maybePrevious)
           (updates, removed.traverse(retire)).mapN((updated, retired) => updated.flatten ++ retired.flatten)
-      .handleErrorWith(error => Logger[F].error(error)("Photo reconciliation failed").as(Vector(Issue.Persistence)))
 
     private def refreshPhoto(chapter: ChapterId, original: OriginalPhotoLocation, maybePrevious: Option[Photo]) =
       val refresh = originals.readOriginal(original).flatMap:

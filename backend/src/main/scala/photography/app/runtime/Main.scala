@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import fs2.io.net.Network
 import org.http4s.{HttpApp, HttpRoutes}
 import org.http4s.ember.server.EmberServerBuilder
-import org.typelevel.log4cats.StructuredLogger
+import org.typelevel.log4cats.{Logger, StructuredLogger}
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import org.typelevel.doobie.ConnectionIO
 import org.typelevel.doobie.implicits.*
@@ -29,6 +29,7 @@ import scala.concurrent.duration.*
 object Main extends IOApp.Simple:
 
   implicit val logger: StructuredLogger[IO] = Slf4jLogger.getLoggerFromName("[Photography]")
+  private given Logger[ConnectionIO]        = Slf4jLogger.getLoggerFromName("[Photography]")
   private given IdGenerator[IO]             = IdGenerator.make[IO]
   private given Clock[IO]                   = Clock.make[IO]
 

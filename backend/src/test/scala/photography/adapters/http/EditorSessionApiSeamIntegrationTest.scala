@@ -108,13 +108,13 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
           Refs(),
           sessionRead = ReadResult.Rejected(failure),
           heartbeat = HeartbeatResult.Rejected(failure),
-          renameResult = RenameResult.Rejected(failure),
+          maybeRenameResult = RenameResult.Rejected(failure).some,
           unbinding = UnbindResult.Rejected(failure),
           ownershipChanges = Stream.emit(OwnershipChangeResult.Rejected(failure)),
-          selection = SelectResult.Rejected(failure),
-          targetRead = ReadTargetResult.Rejected(failure),
-          renewal = RenewTargetResult.Rejected(failure),
-          releaseResult = ReleaseResult.Rejected(failure)
+          maybeSelection = SelectResult.Rejected(failure).some,
+          maybeTargetRead = ReadTargetResult.Rejected(failure).some,
+          maybeRenewal = RenewTargetResult.Rejected(failure).some,
+          maybeReleaseResult = ReleaseResult.Rejected(failure).some
         )
         val app      = PublicRoutes(routes).orNotFound
         val requests = Vector(
@@ -141,7 +141,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       val refs           = Refs()
       val renameResult   = RenameResult.Renamed(registeredSession.copy(alias = "Mara"))
-      val app            = PublicRoutes(buildApi(refs, renameResult = renameResult)).orNotFound
+      val app            = PublicRoutes(buildApi(refs, maybeRenameResult = renameResult.some)).orNotFound
       val registration   = buildRegistrationRequest("Cosmin").putHeaders("X-Editor-Session" -> registeredSession.id.value.toString)
       val invalidAliases = Vector(
         buildRenameRequest(" "),
@@ -219,10 +219,10 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         val refs   = Refs()
         val routes = buildApi(
           refs,
-          selection = SelectResult.Owned(lock, revision),
-          targetRead = ReadTargetResult.Current(revision, lock.some),
-          renewal = RenewTargetResult.Renewed(lock),
-          releaseResult = ReleaseResult.Released(revision.next)
+          maybeSelection = SelectResult.Owned(lock, revision).some,
+          maybeTargetRead = ReadTargetResult.Current(revision, lock.some).some,
+          maybeRenewal = RenewTargetResult.Renewed(lock).some,
+          maybeReleaseResult = ReleaseResult.Released(revision.next).some
         )
         val app = PublicRoutes(routes).orNotFound
 
@@ -258,8 +258,8 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       val refs   = Refs()
       val routes = buildApi(
         refs,
-        selection = SelectResult.Blocked(blockingOwner, alias = "Other browser", 12.seconds, revision),
-        targetRead = ReadTargetResult.Current(revision, maybeLock = None)
+        maybeSelection = SelectResult.Blocked(blockingOwner, alias = "Other browser", 12.seconds, revision).some,
+        maybeTargetRead = ReadTargetResult.Current(revision, maybeLock = None).some
       )
       val app = PublicRoutes(routes).orNotFound
 
@@ -330,7 +330,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       val refs = Refs()
       TargetRevision.from(BigInt(decimal)).liftTo[IO](new AssertionError("Expected valid revision")).flatMap { revision =>
-        val app = PublicRoutes(buildApi(refs, selection = SelectResult.Owned(lock, revision.next))).orNotFound
+        val app = PublicRoutes(buildApi(refs, maybeSelection = SelectResult.Owned(lock, revision.next).some)).orNotFound
 
         for
           _                 <- IO.sleep(2.seconds)
@@ -432,21 +432,17 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       binding: BindResult = BindResult.Active(activeConnection),
       sessionRead: ReadResult = ReadResult.Current(registeredSession),
       heartbeat: HeartbeatResult = HeartbeatResult.Alive(registeredSession),
-      renameResult: RenameResult | AssertionError = new AssertionError("Unexpected session operation"),
+      maybeRenameResult: Option[RenameResult] = None,
       unbinding: UnbindResult = UnbindResult.Released,
       ownershipChanges: Stream[IO, OwnershipChangeResult] = Stream.emit(OwnershipChangeResult.Changed) ++ Stream.never[IO],
-      selection: SelectResult | AssertionError = new AssertionError("Unexpected session operation"),
-      targetRead: ReadTargetResult | AssertionError = new AssertionError("Unexpected session operation"),
-      renewal: RenewTargetResult | AssertionError = new AssertionError("Unexpected session operation"),
-      releaseResult: ReleaseResult | AssertionError = new AssertionError("Unexpected session operation")
+      maybeSelection: Option[SelectResult] = None,
+      maybeTargetRead: Option[ReadTargetResult] = None,
+      maybeRenewal: Option[RenewTargetResult] = None,
+      maybeReleaseResult: Option[ReleaseResult] = None
   ) =
     val sessions = new EditorSessionManager[IO]:
       override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult] =
-        refs.renames.update(_ :+ Rename(connection, alias)) >> {
-          renameResult match
-            case value: RenameResult   => value.pure[IO]
-            case error: AssertionError => error.raiseError[IO, RenameResult]
-        }
+        refs.renames.update(_ :+ Rename(connection, alias)) >> maybeRenameResult.liftTo[IO](new AssertionError("Unexpected session operation"))
       override def authorizeConnection(connection: EditorConnection): IO[ConnectionAuthorizationResult] =
         new AssertionError("Unexpected connection admission").raiseError[IO, ConnectionAuthorizationResult]
       override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] =
@@ -462,28 +458,15 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
         if connection === activeConnection then ownershipChanges else Stream.eval(rejectUnexpectedSessionOperation[OwnershipChangeResult])
       override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
-        refs.selections.update(_ :+ Selection(connection, revision, target)) >> {
-          selection match
-            case value: SelectResult   => value.pure[IO]
-            case error: AssertionError => error.raiseError[IO, SelectResult]
-        }
+        refs.selections.update(_ :+ Selection(connection, revision, target)) >>
+          maybeSelection.liftTo[IO](new AssertionError("Unexpected session operation"))
       override def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): IO[ReleaseResult] =
-        refs.releases.update(_ :+ Release(connection, revision, grant)) >> {
-          releaseResult match
-            case value: ReleaseResult  => value.pure[IO]
-            case error: AssertionError => error.raiseError[IO, ReleaseResult]
-        }
+        refs.releases.update(_ :+ Release(connection, revision, grant)) >>
+          maybeReleaseResult.liftTo[IO](new AssertionError("Unexpected session operation"))
       override def renewTarget(connection: EditorConnection, grant: GrantId): IO[RenewTargetResult] =
-        refs.renewals.update(_ :+ Renewal(connection, grant)) >> {
-          renewal match
-            case value: RenewTargetResult => value.pure[IO]
-            case error: AssertionError    => error.raiseError[IO, RenewTargetResult]
-        }
+        refs.renewals.update(_ :+ Renewal(connection, grant)) >> maybeRenewal.liftTo[IO](new AssertionError("Unexpected session operation"))
       override def readTarget(connection: EditorConnection): IO[ReadTargetResult] =
-        if connection === activeConnection then
-          targetRead match
-            case value: ReadTargetResult => value.pure[IO]
-            case error: AssertionError   => error.raiseError[IO, ReadTargetResult]
+        if connection === activeConnection then maybeTargetRead.liftTo[IO](new AssertionError("Unexpected session operation"))
         else rejectUnexpectedSessionOperation
       override def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): IO[AuthorizationResult] =
         new AssertionError("Unexpected target admission").raiseError[IO, AuthorizationResult]
