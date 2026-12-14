@@ -33,49 +33,48 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
   private val thirteenAlbums          = Vector.tabulate(13)(buildMetadata).reverse
 
   test(s"should page albums newest-first with $pageSize per page and clamp requests to the last page"):
-    val lastPage          = AlbumPage(Vector(buildMetadata(index = 0)), page = 3, pageSize = 6, totalAlbums = 13, totalPages = 3)
-    val emptyPage         = AlbumPage(albums = Vector.empty[AlbumRepository.Metadata], page = 1, pageSize = 6, totalAlbums = 0, totalPages = 0)
+    val expectedLastPage  = ListAlbumsResult.Listed(AlbumPage(thirteenAlbums.drop(12), page = 3, pageSize = 6, totalAlbums = 13, totalPages = 3))
     val expectedFirstPage = ListAlbumsResult.Listed(AlbumPage(thirteenAlbums.take(6), page = 1, pageSize = 6, totalAlbums = 13, totalPages = 3))
     val firstSlice        = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.take(6)))
-    val lastSlice         = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = Vector(buildMetadata(index = 0))))
-    val listing           = Map(0 -> firstSlice, 12 -> lastSlice)
-    val manager           = buildAlbumManager(Refs(), pages = listing)
-    val emptyCatalog      = buildAlbumManager(Refs())
+    val lastSlice         = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.drop(12)))
+    val manager           = buildManager(Refs(), pagesByOffset = Map(0 -> firstSlice, 12 -> lastSlice))
 
     for
-      selected  <- manager.list(page = 99)
-      firstPage <- manager.list(page = 1)
-      empty     <- emptyCatalog.list(page = 1)
+      clampedResult   <- manager.list(page = 99)
+      firstPageResult <- manager.list(page = 1)
     yield
-      assertEquals(selected, ListAlbumsResult.Listed(lastPage))
-      assertEquals(firstPage, expectedFirstPage)
-      assertEquals(empty, ListAlbumsResult.Listed(emptyPage))
+      assertEquals(clampedResult, expectedLastPage)
+      assertEquals(firstPageResult, expectedFirstPage)
+
+  test("should list an empty catalog on the first page"):
+    val expectedPage = AlbumPage(albums = Vector.empty[AlbumRepository.Metadata], page = 1, pageSize = 6, totalAlbums = 0, totalPages = 0)
+
+    buildManager(Refs()).list(page = 1).map(result => assertEquals(result, ListAlbumsResult.Listed(expectedPage)))
 
   test("should report failure when either album page query fails"):
-    val failure       = AlbumRepository.ListResult.Failed(Failure.DatabaseFailure)
-    val firstSlice    = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.take(6)))
-    val unavailable   = buildAlbumManager(Refs(), pages = Map(0 -> failure))
-    val firstPageOnly = buildAlbumManager(Refs(), pages = Map(0 -> firstSlice, 12 -> failure))
+    val failure    = AlbumRepository.ListResult.Failed(Failure.DatabaseFailure)
+    val firstSlice = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.take(6)))
 
     for
-      first    <- unavailable.list(page = 1)
-      selected <- firstPageOnly.list(page = 99)
+      firstPageResult <- buildManager(Refs(), pagesByOffset = Map(0 -> failure)).list(page = 1)
+      lastPageResult  <- buildManager(Refs(), pagesByOffset = Map(0 -> firstSlice, 12 -> failure)).list(page = 99)
     yield
-      assertEquals(first, ListAlbumsResult.Failed)
-      assertEquals(selected, ListAlbumsResult.Failed)
+      assertEquals(firstPageResult, ListAlbumsResult.Failed)
+      assertEquals(lastPageResult, ListAlbumsResult.Failed)
 
   test("should create an Album from the first AlbumStart template the repository lists"):
     Vector[AlbumYear](2020, 2025, selectedYear).traverse_ { year =>
-      val refs         = Refs()
-      val suppliedTime = Instant.parse("2026-10-07T12:00:00.123456789Z")
-      val listed   = ListAlbumStartTemplatesResult.Listed(NonEmptyList.of(buildAlbumStartTemplate(index = 20), buildAlbumStartTemplate(index = 21)))
-      val albumId  = buildUuid(index = 10)
-      val spreadId = buildUuid(index = 11)
-      val photoId  = buildUuid(index = 12)
-      val textId   = buildUuid(index = 13)
-      val frontId  = buildUuid(index = 14)
-      val backId   = buildUuid(index = 15)
-      val ids      = Vector(albumId, spreadId, photoId, textId, frontId, backId)
+      val refs           = Refs()
+      val suppliedTime   = Instant.parse("2026-10-07T12:00:00.123456789Z")
+      val startTemplates =
+        ListAlbumStartTemplatesResult.Listed(NonEmptyList.of(buildAlbumStartTemplate(index = 20), buildAlbumStartTemplate(index = 21)))
+      val albumId                   = buildUuid(index = 10)
+      val spreadId                  = buildUuid(index = 11)
+      val photoId                   = buildUuid(index = 12)
+      val textId                    = buildUuid(index = 13)
+      val frontId                   = buildUuid(index = 14)
+      val backId                    = buildUuid(index = 15)
+      val ids                       = Vector(albumId, spreadId, photoId, textId, frontId, backId)
       val expectedAlbumId           = AlbumId(albumId)
       val templateId                = SpreadTemplateId(buildUuid(index = 20))
       val photoSlot                 = SpreadSlot.Photo(PhotoSpreadSlotId(photoId), photoBox, bleed = Set.empty[SpreadEdge])
@@ -90,40 +89,39 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val back          = CoverSlot(CoverSlotId(backId))
       val expectedCover = Cover(expectedAlbumId, SpineOwner.Front, front, back)
 
-      Queue.unbounded[IO, UUID].flatMap: issuedIds =>
-        val generatedId = issuedIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("No ID arranged for album creation")))
-        val manager     = buildAlbumManager(refs, startTemplates = listed, currentTime = suppliedTime, generatedId = generatedId)
+      Queue.unbounded[IO, UUID].flatMap: pendingIds =>
+        val generatedId = pendingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("No ID arranged for album creation")))
+        val manager     = buildManager(refs, startTemplates = startTemplates, currentTime = suppliedTime, generatedId = generatedId)
 
         for
-          _       <- ids.traverse_(issuedIds.offer)
-          result  <- manager.create(year)
-          created <- refs.creations.get
+          _         <- ids.traverse_(pendingIds.offer)
+          result    <- manager.create(year)
+          creations <- refs.creations.get
         yield
           assertEquals(result, CreateAlbumResult.Created(expectedAlbum))
-          assertEquals(created, Vector((album = expectedAlbum, cover = expectedCover)))
+          assertEquals(creations, Vector((album = expectedAlbum, cover = expectedCover)))
     }
 
   test("should report failure when the atomic creation write fails"):
-    buildAlbumManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.DatabaseFailure))
+    buildManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.DatabaseFailure))
       .create(year = selectedYear)
       .map(assertEquals(_, CreateAlbumResult.Failed))
 
   test("should reject creation without writing when the AlbumStart template listing fails"):
     val refs            = Refs()
     val failedTemplates = ListAlbumStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
-    val manager         = buildAlbumManager(refs, startTemplates = failedTemplates)
 
     for
-      result  <- manager.create(year = selectedYear)
-      created <- refs.creations.get
+      result    <- buildManager(refs, startTemplates = failedTemplates).create(year = selectedYear)
+      creations <- refs.creations.get
     yield
       assertEquals(result, CreateAlbumResult.Failed)
-      assertEquals(created, Vector.empty)
+      assertEquals(creations, Vector.empty)
 
   test("should report an occupied year as a creation conflict rather than a service failure"):
-    val manager = buildAlbumManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.YearAlreadyUsed))
-
-    manager.create(year = selectedYear).map(assertEquals(_, CreateAlbumResult.YearAlreadyUsed))
+    buildManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.YearAlreadyUsed))
+      .create(year = selectedYear)
+      .map(assertEquals(_, CreateAlbumResult.YearAlreadyUsed))
 
   test("should rename an album and preserve missing and failed write outcomes"):
     val album = buildMetadata(index = 1).copy(title = "Asian capitals")
@@ -135,27 +133,26 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     )
 
     cases.traverse_ { case (response, expected) =>
-      val refs    = Refs()
-      val manager = buildAlbumManager(refs, renameResult = response)
+      val refs = Refs()
 
       for
-        result  <- manager.rename(album.id, title = album.title)
-        renamed <- refs.renames.get
+        result  <- buildManager(refs, renameResult = response).rename(album.id, title = album.title)
+        renames <- refs.renames.get
       yield
         assertEquals(result, expected)
-        assertEquals(renamed, Vector((album = album.id, title = album.title)))
+        assertEquals(renames, Vector((album = album.id, title = album.title)))
     }
 
   test("should save synopsis and authors once and preserve every repository outcome"):
-    val album         = buildMetadata(index = 1)
-    val text          = "Șir 日本語\n🙂"
-    val updated       = album.copy(synopsis = text)
-    val error         = new IllegalStateException("Album persistence failed")
-    val synopsisCases = Vector(
-      AlbumRepository.SaveSynopsisResult.Saved(updated)   -> SaveSynopsisResult.Saved(updated),
-      AlbumRepository.SaveSynopsisResult.NotFound         -> SaveSynopsisResult.NotFound,
-      AlbumRepository.SaveSynopsisResult.Failed(error)    -> SaveSynopsisResult.Failed,
-      AlbumRepository.SaveSynopsisResult.Uncertain(error) -> SaveSynopsisResult.Uncertain
+    val album             = buildMetadata(index = 1)
+    val text              = "Șir 日本語\n🙂"
+    val albumWithSynopsis = album.copy(synopsis = text)
+    val error             = new IllegalStateException("Album persistence failed")
+    val synopsisCases     = Vector(
+      AlbumRepository.SaveSynopsisResult.Saved(albumWithSynopsis) -> SaveSynopsisResult.Saved(albumWithSynopsis),
+      AlbumRepository.SaveSynopsisResult.NotFound                 -> SaveSynopsisResult.NotFound,
+      AlbumRepository.SaveSynopsisResult.Failed(error)            -> SaveSynopsisResult.Failed,
+      AlbumRepository.SaveSynopsisResult.Uncertain(error)         -> SaveSynopsisResult.Uncertain
     )
     val authorsCases = Vector(
       AlbumRepository.SaveAuthorsResult.Saved(album)     -> SaveAuthorsResult.Saved(album),
@@ -164,30 +161,28 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       AlbumRepository.SaveAuthorsResult.Uncertain(error) -> SaveAuthorsResult.Uncertain
     )
 
-    val saveSynopses = synopsisCases.traverse_ { case (response, expected) =>
-      val refs    = Refs()
-      val manager = buildAlbumManager(refs, synopsisResult = response)
+    val checkSynopsisSaves = synopsisCases.traverse_ { case (response, expected) =>
+      val refs = Refs()
 
       for
-        result <- manager.saveSynopsis(album.id, text = text)
-        saved  <- refs.synopses.get
+        result   <- buildManager(refs, synopsisResult = response).saveSynopsis(album.id, text = text)
+        synopses <- refs.synopses.get
       yield
-        assertEquals(saved, Vector((album = album.id, text = text)))
+        assertEquals(synopses, Vector((album = album.id, text = text)))
         assertEquals(result, expected)
     }
-    val saveAuthors = authorsCases.traverse_ { case (response, expected) =>
-      val refs    = Refs()
-      val manager = buildAlbumManager(refs, authorsResult = response)
+    val checkAuthorSaves = authorsCases.traverse_ { case (response, expected) =>
+      val refs = Refs()
 
       for
-        result <- manager.saveAuthors(album.id, Author.all)
-        saved  <- refs.authors.get
+        result  <- buildManager(refs, authorsResult = response).saveAuthors(album.id, Author.all)
+        authors <- refs.authors.get
       yield
-        assertEquals(saved, Vector((album = album.id, authors = Author.all)))
+        assertEquals(authors, Vector((album = album.id, authors = Author.all)))
         assertEquals(result, expected)
     }
 
-    saveSynopses >> saveAuthors
+    checkSynopsisSaves >> checkAuthorSaves
 
   private def buildAlbumStartTemplate(index: Int) =
     val name = s"Template $index".refineUnsafe[Not[Empty]]
@@ -210,9 +205,9 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val creations: Ref[IO, Vector[(album: Album, cover: Cover)]]          = Ref.unsafe(Vector.empty)
     val renames: Ref[IO, Vector[(album: AlbumId, title: AlbumTitle)]]     = Ref.unsafe(Vector.empty)
 
-  private def buildAlbumManager(
+  private def buildManager(
       refs: Refs,
-      pages: Map[Int, AlbumRepository.ListResult] =
+      pagesByOffset: Map[Int, AlbumRepository.ListResult] =
         Map(0 -> AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 0, albums = Vector.empty[AlbumRepository.Metadata]))),
       createResult: AlbumRepository.CreateResult = AlbumRepository.CreateResult.Created,
       renameResult: AlbumRepository.RenameResult = AlbumRepository.RenameResult.NotFound,
@@ -242,7 +237,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       override def saveAuthors(album: AlbumId, authors: AlbumAuthors): IO[AlbumRepository.SaveAuthorsResult] =
         refs.authors.update(_.appended((album = album, authors = authors))).as(authorsResult)
       override def list(offset: Int, limit: Int): IO[AlbumRepository.ListResult] =
-        val maybeResponse = if limit === (pageSize: Int) then pages.get(offset) else None
+        val maybeResponse = if limit === (pageSize: Int) then pagesByOffset.get(offset) else None
         maybeResponse.liftTo[IO](new AssertionError("Unarranged album page"))
 
       override def create(album: Album, cover: Cover): IO[AlbumRepository.CreateResult] =
