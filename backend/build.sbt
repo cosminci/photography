@@ -66,7 +66,7 @@ lazy val root = (project in file("."))
       "com.github.pureconfig"   %% "pureconfig-ip4s"           % "0.17.12",
       "com.github.geirolz"      %% "fly4s"                     % "2.0.0",
       "org.flywaydb"             % "flyway-core"               % "13.14.0",
-      "org.xerial"               % "sqlite-jdbc"               % "3.53.4.0",
+      "org.xerial"               % "sqlite-jdbc"               % "3.55.0.0",
       "com.drewnoakes"           % "metadata-extractor"        % "2.22.0",
       "com.twelvemonkeys.common" % "common-image"              % "3.15.3",
       "com.networknt"            % "json-schema-validator"     % "3.0.9",
