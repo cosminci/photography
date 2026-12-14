@@ -181,7 +181,7 @@ final class SqliteSpreadTemplateRepositorySeamIntegrationTest extends CatsEffect
     for
       path <- Resource.make(acquireDatabase)(path => IO.blocking(Files.deleteIfExists(path)).void)
       _    <- FlywayMigrator.make[IO](path).evalMap(_.migrate)
-      xa   <- SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
+      xa   <- SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
     yield xa
 
   private def buildBox(x: Double, y: Double, width: Double, height: Double) =

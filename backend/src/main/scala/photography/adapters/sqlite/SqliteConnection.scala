@@ -14,21 +14,23 @@ trait SqliteConnection[F[_]]:
 
 object SqliteConnection:
 
-  def make[F[_]: Async](path: Path, connectionAcquisitionThreads: Int, maxSessions: Int): SqliteConnection[F] =
-    new LiveSqliteConnection(path, connectionAcquisitionThreads, maxSessions)
+  final case class Settings(path: Path, connectionAcquisitionThreads: Int, maxSessions: Int)
 
-  final private class LiveSqliteConnection[F[_]: Async](path: Path, connectionAcquisitionThreads: Int, maxSessions: Int) extends SqliteConnection[F]:
+  def make[F[_]: Async](settings: Settings): SqliteConnection[F] =
+    new LiveSqliteConnection(settings)
+
+  final private class LiveSqliteConnection[F[_]: Async](settings: Settings) extends SqliteConnection[F]:
     override def buildTransactor: Resource[F, Transactor[F]] =
       for
-        connectExecutionContext <- ExecutionContexts.fixedThreadPool[F](size = connectionAcquisitionThreads)
+        connectExecutionContext <- ExecutionContexts.fixedThreadPool[F](size = settings.connectionAcquisitionThreads)
         dataSource              <- Resource.make(Async[F].blocking(createDataSource()))(dataSource => Async[F].blocking(dataSource.close()))
       yield Transactor.fromDataSource[F](dataSource, connectExecutionContext)
 
     private def createDataSource() =
       val driverConfig     = new SQLiteConfig().tap(_.enforceForeignKeys(true))
-      val sqliteDataSource = new SQLiteDataSource(driverConfig).tap(_.setUrl(s"jdbc:sqlite:${path.toAbsolutePath.normalize()}"))
+      val sqliteDataSource = new SQLiteDataSource(driverConfig).tap(_.setUrl(s"jdbc:sqlite:${settings.path.toAbsolutePath.normalize()}"))
       new HikariConfig()
         .tap(_.setDataSource(sqliteDataSource))
-        .tap(_.setMaximumPoolSize(maxSessions))
+        .tap(_.setMaximumPoolSize(settings.maxSessions))
         .tap(_.setPoolName("photography-sqlite"))
         .pipe(new HikariDataSource(_))

@@ -429,7 +429,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
     case other                            => fail(s"Expected a known field rejection, got $other")
 
   private def buildConnection(path: Path) =
-    SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
+    SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
 
   private def buildTransactor =
     val acquire = Files.createTempFile(Path.of("target"), "album-", ".sqlite").blocking[IO]

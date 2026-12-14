@@ -343,4 +343,4 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       .evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void)
 
   private def buildConnection(path: Path) =
-    SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
+    SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor

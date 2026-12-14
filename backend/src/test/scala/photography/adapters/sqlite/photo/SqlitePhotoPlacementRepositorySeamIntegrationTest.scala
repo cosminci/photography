@@ -55,7 +55,7 @@ final class SqlitePhotoPlacementRepositorySeamIntegrationTest extends CatsEffect
       Files.deleteIfExists(path).blocking[IO].void
 
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor.use: xa =>
+      SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
         val repository = SqlitePhotoPlacementRepository.make
         val targetRead = SqlitePhotoPlacementRepository.makeTargetReader[IO](xa)
         val seed       =

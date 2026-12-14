@@ -395,7 +395,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
     for
       path <- Resource.make(acquire)(path => Files.deleteIfExists(path).blocking[IO].void)
       _    <- FlywayMigrator.make[IO](path).evalMap(_.migrate)
-      xa   <- SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
+      xa   <- SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
       _    <- Resource.eval(seedAlbum(xa))
     yield xa
 
