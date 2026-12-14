@@ -649,10 +649,11 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   ) =
     val chapters = new ChapterMetadataManager[IO]:
       override def saveDescription(album: AlbumId, chapter: ChapterId, text: String): IO[ChapterMetadataManager.SaveDescriptionResult] =
-        refs.descriptions.update(_ :+ DescriptionCall(album, chapter, text = text)) >>
-          (descriptionResult match
+        refs.descriptions.update(_ :+ DescriptionCall(album, chapter, text = text)) >> {
+          descriptionResult match
             case value: ChapterMetadataManager.SaveDescriptionResult => value.pure[IO]
-            case error: AssertionError                               => IO.raiseError[ChapterMetadataManager.SaveDescriptionResult](error))
+            case error: AssertionError                               => error.raiseError[IO, ChapterMetadataManager.SaveDescriptionResult]
+        }
       override def refresh(chapter: ChapterId): IO[ChapterMetadataManager.RefreshResult] =
         refs.refreshes.update(_ :+ chapter).as(refreshResult)
       override def create(id: AlbumId, name: DestinationName, countries: NonEmptyList[CountryId], period: Period, folder: PhotoSource) =
@@ -674,11 +675,12 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
         if owner.value === expectedGearAlbum.value && id.value === chapter.id.value then
           gearRead match
             case value: GearReadResult => value.pure[IO]
-            case error: AssertionError => IO.raiseError[GearReadResult](error)
+            case error: AssertionError => error.raiseError[IO, GearReadResult]
         else rejectUnexpectedGearRead
       override def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): IO[GearReplaceResult] =
-        refs.replacements.update(_ :+ ReplaceGear(album, chapter, selection = selection)) >>
-          (gearReplaceResult match
+        refs.replacements.update(_ :+ ReplaceGear(album, chapter, selection = selection)) >> {
+          gearReplaceResult match
             case value: GearReplaceResult => value.pure[IO]
-            case error: AssertionError    => IO.raiseError[GearReplaceResult](error))
+            case error: AssertionError    => error.raiseError[IO, GearReplaceResult]
+        }
     ChapterApi.make(chapters, metadata, gear)

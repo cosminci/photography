@@ -347,13 +347,14 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         if photo.value === expectedPhoto.value then
           photoRead match
             case value: PhotoManager.ReadResult => value.pure[IO]
-            case error: AssertionError          => IO.raiseError[PhotoManager.ReadResult](error)
+            case error: AssertionError          => error.raiseError[IO, PhotoManager.ReadResult]
         else unexpectedPhoto
       override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[SaveCaptionResult] =
-        refs.captions.update(_ :+ CaptionCall(chapter, photo, text = text)) >>
-          (captionResult match
+        refs.captions.update(_ :+ CaptionCall(chapter, photo, text = text)) >> {
+          captionResult match
             case value: SaveCaptionResult => value.pure[IO]
-            case error: AssertionError    => IO.raiseError[SaveCaptionResult](error))
+            case error: AssertionError    => error.raiseError[IO, SaveCaptionResult]
+        }
       override def refresh(chapter: ChapterId, source: PhotoSource): IO[PhotoManager.RefreshResult] =
         new AssertionError("Unexpected photo import").raiseError[IO, PhotoManager.RefreshResult]
     val inventories = new ChapterPhotoInventoryReader[IO]:
@@ -361,6 +362,6 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         if id.value === chapter.value then
           inventoryResult match
             case value: ChapterPhotoInventoryReader.Result => value.pure[IO]
-            case error: AssertionError                     => IO.raiseError[ChapterPhotoInventoryReader.Result](error)
+            case error: AssertionError                     => error.raiseError[IO, ChapterPhotoInventoryReader.Result]
         else new AssertionError(s"Unexpected inventory chapter $id").raiseError[IO, ChapterPhotoInventoryReader.Result]
     PhotosApi.make(inventories, photos)

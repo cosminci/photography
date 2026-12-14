@@ -224,10 +224,11 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult] =
         new AssertionError("Unexpected evidence creation").raiseError[IO, PhotoRepository.RecordWriteResult]
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] =
-        refs.journalCompletions.update(_ :+ id) >>
-          (completing match
+        refs.journalCompletions.update(_ :+ id) >> {
+          completing match
             case value: PhotoRepository.CompleteWriteResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.CompleteWriteResult] => effect)
+            case effect: IO[PhotoRepository.CompleteWriteResult] => effect
+        }
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult] =
         pending match
           case value: PhotoRepository.ListUnfinishedWritesResult      => value.pure[IO]
@@ -238,8 +239,9 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
       override def store(location: ThumbnailLocation, image: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
         new AssertionError("Unexpected thumbnail storage").raiseError[IO, ThumbnailStorage.StoreResult]
       override def remove(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
-        refs.thumbnailRemovals.update(_ :+ location) >>
-          (cleaning match
+        refs.thumbnailRemovals.update(_ :+ location) >> {
+          cleaning match
             case value: ThumbnailStorage.RemoveResult      => value.pure[IO]
-            case effect: IO[ThumbnailStorage.RemoveResult] => effect)
+            case effect: IO[ThumbnailStorage.RemoveResult] => effect
+        }
     PhotoWriteReconciler.make(photos, storage)

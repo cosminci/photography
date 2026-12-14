@@ -93,12 +93,12 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
     val templates = new SpreadTemplateRepository[IO]:
       override def listAlbumStartTemplates: IO[ListAlbumStartTemplatesResult] = albumStarts match
         case value: ListAlbumStartTemplatesResult => value.pure[IO]
-        case error: AssertionError                => IO.raiseError[ListAlbumStartTemplatesResult](error)
+        case error: AssertionError                => error.raiseError[IO, ListAlbumStartTemplatesResult]
       override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = chapterStarts match
         case value: ListChapterStartTemplatesResult => value.pure[IO]
-        case error: AssertionError                  => IO.raiseError[ListChapterStartTemplatesResult](error)
+        case error: AssertionError                  => error.raiseError[IO, ListChapterStartTemplatesResult]
       override def listPhotosOnlyTemplates: IO[ListPhotosOnlyTemplatesResult] = photoLayouts match
         case value: ListPhotosOnlyTemplatesResult => value.pure[IO]
-        case error: AssertionError                => IO.raiseError[ListPhotosOnlyTemplatesResult](error)
+        case error: AssertionError                => error.raiseError[IO, ListPhotosOnlyTemplatesResult]
       override def findTemplate(id: SpreadTemplateId): IO[FindTemplateResult] = unexpected
     SpreadTemplateApi.make(templates)

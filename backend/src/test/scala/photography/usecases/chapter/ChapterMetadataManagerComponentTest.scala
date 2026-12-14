@@ -701,10 +701,11 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           text: String
       ): IO[ChapterRepository.SaveDescriptionResult] =
         val command = (album = parent, chapter = id, text = text)
-        refs.descriptions.update(_ :+ command) >>
-          (descriptionWrite match
+        refs.descriptions.update(_ :+ command) >> {
+          descriptionWrite match
             case value: ChapterRepository.SaveDescriptionResult      => value.pure[IO]
-            case effect: IO[ChapterRepository.SaveDescriptionResult] => effect)
+            case effect: IO[ChapterRepository.SaveDescriptionResult] => effect
+        }
       override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult] =
         if id.value === chapter.id.value then
           sourceRead match
@@ -717,15 +718,17 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
           order: NonEmptyList[ChapterId]
       ): IO[ChapterRepository.CreateResult] =
         val command = (album = parent, chapter = chapter, order = order)
-        refs.creations.update(_ :+ command) >>
-          (creationWrite match
+        refs.creations.update(_ :+ command) >> {
+          creationWrite match
             case value: ChapterRepository.CreateResult      => value.pure[IO]
-            case effect: IO[ChapterRepository.CreateResult] => effect)
+            case effect: IO[ChapterRepository.CreateResult] => effect
+        }
       override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] =
-        refs.updates.update(_ :+ command) >>
-          (metadataWrite match
+        refs.updates.update(_ :+ command) >> {
+          metadataWrite match
             case value: ChapterRepository.UpdateResult      => value.pure[IO]
-            case effect: IO[ChapterRepository.UpdateResult] => effect)
+            case effect: IO[ChapterRepository.UpdateResult] => effect
+        }
     given Transaction[IO, IO] with
       override def run[A](program: IO[A]): IO[A]     = program
       override def resolve[A](program: IO[A]): IO[A] = program
@@ -734,10 +737,11 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
         val command = (album = parent, chapter = id, source = source)
         refs.preparations.update(_ :+ command) >> preparation.as(Request(parent, id, source, generation = BigInt(0)))
       override def launch(request: Request): IO[Scheduling] =
-        refs.launches.update(_ :+ request) >>
-          (scheduling match
+        refs.launches.update(_ :+ request) >> {
+          scheduling match
             case value: Scheduling      => value.pure[IO]
-            case effect: IO[Scheduling] => effect)
+            case effect: IO[Scheduling] => effect
+        }
       override def retirePhotos(parent: AlbumId, retirements: Vector[PhotoWriteIntent.Retirement]): IO[Unit] =
         val command = (album = parent, retirements = retirements)
         refs.retirements.update(_ :+ command) >> retirement
@@ -762,10 +766,11 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
       override def save(photo: Photo): IO[PhotoRepository.WriteResult] =
         new AssertionError("Unexpected photo save").raiseError[IO, PhotoRepository.WriteResult]
       override def remove(id: PhotoId): IO[PhotoRepository.WriteResult] =
-        refs.removals.update(_ :+ id) >>
-          (removal match
+        refs.removals.update(_ :+ id) >> {
+          removal match
             case value: PhotoRepository.WriteResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.WriteResult] => effect)
+            case effect: IO[PhotoRepository.WriteResult] => effect
+        }
       override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult] =
         refs.journalEntries.update(_ :+ intent).as(journalWrite)
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] =

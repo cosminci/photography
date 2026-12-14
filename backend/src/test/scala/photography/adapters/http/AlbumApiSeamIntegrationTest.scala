@@ -412,15 +412,17 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   ) =
     val albums = new AlbumManager[IO]:
       override def saveSynopsis(id: AlbumId, text: String): IO[AlbumManager.SaveSynopsisResult] =
-        refs.synopses.update(_ :+ Synopsis(id, text = text)) >>
-          (synopsisResult match
+        refs.synopses.update(_ :+ Synopsis(id, text = text)) >> {
+          synopsisResult match
             case value: SaveSynopsisResult => value.pure[IO]
-            case error: AssertionError     => IO.raiseError[SaveSynopsisResult](error))
+            case error: AssertionError     => error.raiseError[IO, SaveSynopsisResult]
+        }
       override def saveAuthors(id: AlbumId, authors: AlbumAuthors): IO[AlbumManager.SaveAuthorsResult] =
-        refs.authors.update(_ :+ Authors(id, authors)) >>
-          (authorsResult match
+        refs.authors.update(_ :+ Authors(id, authors)) >> {
+          authorsResult match
             case value: SaveAuthorsResult => value.pure[IO]
-            case error: AssertionError    => IO.raiseError[SaveAuthorsResult](error))
+            case error: AssertionError    => error.raiseError[IO, SaveAuthorsResult]
+        }
       override def list(page: Int): IO[ListAlbumsResult] =
         (if page === expectedPageNumber then listResult else ListAlbumsResult.Failed).pure[IO]
       override def create(year: AlbumYear): IO[CreateAlbumResult] =

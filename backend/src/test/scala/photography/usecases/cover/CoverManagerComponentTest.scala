@@ -256,19 +256,21 @@ class CoverManagerComponentTest extends CatsEffectSuite:
   ) =
     val repository = new CoverRepository[IO]:
       override def setSpineOwner(album: AlbumId, owner: SpineOwner): IO[CoverRepository.SetSpineOwnerResult] =
-        refs.owners.update(_.appended((album = album, owner = owner))) >>
-          (ownerWrite match
+        refs.owners.update(_.appended((album = album, owner = owner))) >> {
+          ownerWrite match
             case value: CoverRepository.SetSpineOwnerResult      => value.pure[IO]
-            case effect: IO[CoverRepository.SetSpineOwnerResult] => effect)
+            case effect: IO[CoverRepository.SetSpineOwnerResult] => effect
+        }
       override def read(album: AlbumId): IO[CoverRepository.ReadResult] =
         coverRead match
           case value: CoverRepository.ReadResult      => value.pure[IO]
           case effect: IO[CoverRepository.ReadResult] => effect
       override def replace(album: AlbumId, placements: Vector[CoverPlacement]): IO[CoverRepository.ReplaceResult] =
-        refs.replacements.update(_.appended((album = album, placements = placements))) >>
-          (replaced match
+        refs.replacements.update(_.appended((album = album, placements = placements))) >> {
+          replaced match
             case value: CoverRepository.ReplaceResult      => value.pure[IO]
-            case effect: IO[CoverRepository.ReplaceResult] => effect)
+            case effect: IO[CoverRepository.ReplaceResult] => effect
+        }
     val photos = new PhotoPlacementRepository[IO]:
       override def findPlacedPhotos(chapter: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         new AssertionError("Unexpected chapter inventory").raiseError[IO, PhotoPlacementRepository.FindResult]

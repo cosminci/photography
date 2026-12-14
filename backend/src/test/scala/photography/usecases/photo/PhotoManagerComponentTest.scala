@@ -438,10 +438,11 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
         new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]
       override def store(location: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
-        refs.thumbnails.update(_.appended((location = location, image = value))) >>
-          (storage match
+        refs.thumbnails.update(_.appended((location = location, image = value))) >> {
+          storage match
             case value: ThumbnailStorage.StoreResult      => value.pure[IO]
-            case effect: IO[ThumbnailStorage.StoreResult] => effect)
+            case effect: IO[ThumbnailStorage.StoreResult] => effect
+        }
       override def remove(location: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
         new AssertionError("Unexpected cleanup outside recovery").raiseError[IO, ThumbnailStorage.RemoveResult]
     val photos = new PhotoRepository[IO]:
@@ -452,10 +453,11 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
             case effect: IO[PhotoRepository.FindResult] => effect
         else new AssertionError(s"Unexpected photo lookup for ${photo.value}").raiseError[IO, PhotoRepository.FindResult]
       override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): IO[PhotoRepository.SaveCaptionResult] =
-        refs.captions.update(_.appended((chapter = chapter, photo = id, text = text))) >>
-          (caption match
+        refs.captions.update(_.appended((chapter = chapter, photo = id, text = text))) >> {
+          caption match
             case value: PhotoRepository.SaveCaptionResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.SaveCaptionResult] => effect)
+            case effect: IO[PhotoRepository.SaveCaptionResult] => effect
+        }
       override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult] =
         if id.value === chapter.value then
           listed match
@@ -463,20 +465,23 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
             case effect: IO[PhotoRepository.ListResult] => effect
         else new AssertionError(s"Unexpected inventory lookup for ${id.value}").raiseError[IO, PhotoRepository.ListResult]
       override def save(photo: Photo): IO[PhotoRepository.WriteResult] =
-        refs.publications.update(_ :+ photo) >>
-          (publicationResult match
+        refs.publications.update(_ :+ photo) >> {
+          publicationResult match
             case value: PhotoRepository.WriteResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.WriteResult] => effect)
+            case effect: IO[PhotoRepository.WriteResult] => effect
+        }
       override def remove(photo: PhotoId): IO[PhotoRepository.WriteResult] =
-        refs.removals.update(_ :+ photo) >>
-          (removalResult match
+        refs.removals.update(_ :+ photo) >> {
+          removalResult match
             case value: PhotoRepository.WriteResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.WriteResult] => effect)
+            case effect: IO[PhotoRepository.WriteResult] => effect
+        }
       override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult] =
-        refs.journalEntries.update(_ :+ intent) >>
-          (recording match
+        refs.journalEntries.update(_ :+ intent) >> {
+          recording match
             case value: PhotoRepository.RecordWriteResult      => value.pure[IO]
-            case effect: IO[PhotoRepository.RecordWriteResult] => effect)
+            case effect: IO[PhotoRepository.RecordWriteResult] => effect
+        }
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] =
         new AssertionError("Unexpected completion outside recovery").raiseError[IO, PhotoRepository.CompleteWriteResult]
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult] =
@@ -489,8 +494,9 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       override def reconcileUnfinished: IO[PhotoWriteReconciler.ReconcileResult] =
         new AssertionError("Unexpected startup recovery").raiseError[IO, PhotoWriteReconciler.ReconcileResult]
       override def reconcile(intent: PhotoWriteIntent): IO[PhotoWriteReconciler.ReconcileResult] =
-        refs.reconciliations.update(_ :+ intent) >>
-          (finalization match
+        refs.reconciliations.update(_ :+ intent) >> {
+          finalization match
             case value: PhotoWriteReconciler.ReconcileResult      => value.pure[IO]
-            case effect: IO[PhotoWriteReconciler.ReconcileResult] => effect)
+            case effect: IO[PhotoWriteReconciler.ReconcileResult] => effect
+        }
     PhotoManager.make[IO, IO](originals, thumbnails, photos, generator, reconciler)

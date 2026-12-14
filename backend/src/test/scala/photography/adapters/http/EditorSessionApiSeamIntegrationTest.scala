@@ -442,10 +442,11 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   ) =
     val sessions = new EditorSessionManager[IO]:
       override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult] =
-        refs.renames.update(_ :+ Rename(connection, alias)) >>
-          (renameResult match
+        refs.renames.update(_ :+ Rename(connection, alias)) >> {
+          renameResult match
             case value: RenameResult   => value.pure[IO]
-            case error: AssertionError => IO.raiseError[RenameResult](error))
+            case error: AssertionError => error.raiseError[IO, RenameResult]
+        }
       override def authorizeConnection(connection: EditorConnection): IO[ConnectionAuthorizationResult] =
         new AssertionError("Unexpected connection admission").raiseError[IO, ConnectionAuthorizationResult]
       override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] =
@@ -461,25 +462,28 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
         if connection === activeConnection then ownershipChanges else Stream.eval(rejectUnexpectedSessionOperation[OwnershipChangeResult])
       override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
-        refs.selections.update(_ :+ Selection(connection, revision, target)) >>
-          (selection match
+        refs.selections.update(_ :+ Selection(connection, revision, target)) >> {
+          selection match
             case value: SelectResult   => value.pure[IO]
-            case error: AssertionError => IO.raiseError[SelectResult](error))
+            case error: AssertionError => error.raiseError[IO, SelectResult]
+        }
       override def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): IO[ReleaseResult] =
-        refs.releases.update(_ :+ Release(connection, revision, grant)) >>
-          (releaseResult match
+        refs.releases.update(_ :+ Release(connection, revision, grant)) >> {
+          releaseResult match
             case value: ReleaseResult  => value.pure[IO]
-            case error: AssertionError => IO.raiseError[ReleaseResult](error))
+            case error: AssertionError => error.raiseError[IO, ReleaseResult]
+        }
       override def renewTarget(connection: EditorConnection, grant: GrantId): IO[RenewTargetResult] =
-        refs.renewals.update(_ :+ Renewal(connection, grant)) >>
-          (renewal match
+        refs.renewals.update(_ :+ Renewal(connection, grant)) >> {
+          renewal match
             case value: RenewTargetResult => value.pure[IO]
-            case error: AssertionError    => IO.raiseError[RenewTargetResult](error))
+            case error: AssertionError    => error.raiseError[IO, RenewTargetResult]
+        }
       override def readTarget(connection: EditorConnection): IO[ReadTargetResult] =
         if connection === activeConnection then
           targetRead match
             case value: ReadTargetResult => value.pure[IO]
-            case error: AssertionError   => IO.raiseError[ReadTargetResult](error)
+            case error: AssertionError   => error.raiseError[IO, ReadTargetResult]
         else rejectUnexpectedSessionOperation
       override def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): IO[AuthorizationResult] =
         new AssertionError("Unexpected target admission").raiseError[IO, AuthorizationResult]
