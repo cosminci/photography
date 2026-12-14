@@ -46,7 +46,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
 
     cases.traverse_ { count =>
       val saved                 = CoverRepository.ReadResult.Found(storedCover.copy(interiorSpreads = count, specifications = catalog))
-      val manager               = buildManager(Refs(), coverRead = saved.pure[IO])
+      val manager               = buildManager(Refs(), coverRead = saved)
       val expectedSpecification = if count <= 15 then specification else expanded
       val expected              = empty.copy(dimensions = CoverDimensions.forSpreads(count, NonEmptyVector.one(expectedSpecification)))
 
@@ -57,7 +57,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val occupied = empty.copy(placements = Vector(first, second))
     val saved    = CoverRepository.ReadResult.Found(storedCover.copy(placements = occupied.placements))
     val refs     = Refs()
-    val manager  = buildManager(refs, coverRead = saved.pure[IO])
+    val manager  = buildManager(refs, coverRead = saved)
 
     for
       front  <- manager.setSpineOwner(cover.album, SpineOwner.Front)
@@ -148,7 +148,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        result       <- buildManager(refs, coverRead = saved.pure[IO]).edit(cover.album, request)
+        result       <- buildManager(refs, coverRead = saved).edit(cover.album, request)
         replacements <- refs.replacements.get
       yield
         assertEquals(result, Result.Rejected(failure))
@@ -163,7 +163,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     )
     responses.traverse_ { case (response, failure) =>
       val refs    = Refs()
-      val manager = buildManager(refs, inspections = Map(foreign -> response.pure[IO]))
+      val manager = buildManager(refs, inspections = Map(foreign -> response))
 
       for
         result       <- manager.edit(cover.album, Edit.Place(cover.front.id, foreign))
@@ -200,7 +200,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     val writeFailure      = new IllegalStateException("write failed")
     val inspectionFailure = new IllegalStateException("inspection failed").raiseError[IO, PhotoPlacementRepository.InspectResult]
     val placePhoto        = Edit.Place(cover.front.id, photo)
-    val missingCover      = buildManager(refs, coverRead = CoverRepository.ReadResult.NotFound.pure[IO])
+    val missingCover      = buildManager(refs, coverRead = CoverRepository.ReadResult.NotFound)
     val failingReads      = buildManager(refs, coverRead = readFailure)
     val failingWrites     = buildManager(
       refs,
@@ -209,8 +209,8 @@ class CoverManagerComponentTest extends CatsEffectSuite:
     )
     val missingOnWrite = buildManager(
       refs,
-      replaced = CoverRepository.ReplaceResult.NotFound.pure[IO],
-      ownerWrite = CoverRepository.SetSpineOwnerResult.NotFound.pure[IO]
+      replaced = CoverRepository.ReplaceResult.NotFound,
+      ownerWrite = CoverRepository.SetSpineOwnerResult.NotFound
     )
 
     for
@@ -249,23 +249,34 @@ class CoverManagerComponentTest extends CatsEffectSuite:
 
   private def buildManager(
       refs: Refs,
-      coverRead: IO[CoverRepository.ReadResult] = CoverRepository.ReadResult.Found(storedCover).pure[IO],
-      inspections: Map[PhotoId, IO[PhotoPlacementRepository.InspectResult]] = Map(photo -> availablePhoto.pure[IO]),
-      replaced: IO[CoverRepository.ReplaceResult] = CoverRepository.ReplaceResult.Replaced.pure[IO],
-      ownerWrite: IO[CoverRepository.SetSpineOwnerResult] = CoverRepository.SetSpineOwnerResult.Updated.pure[IO]
+      coverRead: CoverRepository.ReadResult | IO[CoverRepository.ReadResult] = CoverRepository.ReadResult.Found(storedCover),
+      inspections: Map[PhotoId, PhotoPlacementRepository.InspectResult | IO[PhotoPlacementRepository.InspectResult]] = Map(photo -> availablePhoto),
+      replaced: CoverRepository.ReplaceResult | IO[CoverRepository.ReplaceResult] = CoverRepository.ReplaceResult.Replaced,
+      ownerWrite: CoverRepository.SetSpineOwnerResult | IO[CoverRepository.SetSpineOwnerResult] = CoverRepository.SetSpineOwnerResult.Updated
   ) =
     val repository = new CoverRepository[IO]:
       override def setSpineOwner(album: AlbumId, owner: SpineOwner): IO[CoverRepository.SetSpineOwnerResult] =
-        refs.owners.update(_.appended((album = album, owner = owner))) >> ownerWrite
+        refs.owners.update(_.appended((album = album, owner = owner))) >>
+          (ownerWrite match
+            case value: CoverRepository.SetSpineOwnerResult      => value.pure[IO]
+            case effect: IO[CoverRepository.SetSpineOwnerResult] => effect)
       override def read(album: AlbumId): IO[CoverRepository.ReadResult] =
-        coverRead
+        coverRead match
+          case value: CoverRepository.ReadResult      => value.pure[IO]
+          case effect: IO[CoverRepository.ReadResult] => effect
       override def replace(album: AlbumId, placements: Vector[CoverPlacement]): IO[CoverRepository.ReplaceResult] =
-        refs.replacements.update(_.appended((album = album, placements = placements))) >> replaced
+        refs.replacements.update(_.appended((album = album, placements = placements))) >>
+          (replaced match
+            case value: CoverRepository.ReplaceResult      => value.pure[IO]
+            case effect: IO[CoverRepository.ReplaceResult] => effect)
     val photos = new PhotoPlacementRepository[IO]:
       override def findPlacedPhotos(chapter: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         new AssertionError("Unexpected chapter inventory").raiseError[IO, PhotoPlacementRepository.FindResult]
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], requested: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
-        if album.value === cover.album.value && maybeChapter.isEmpty then inspections.getOrElse(requested, rejectInspection(requested))
+        if album.value === cover.album.value && maybeChapter.isEmpty then
+          inspections.getOrElse(requested, rejectInspection(requested)) match
+            case value: PhotoPlacementRepository.InspectResult      => value.pure[IO]
+            case effect: IO[PhotoPlacementRepository.InspectResult] => effect
         else rejectInspection(requested)
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = fresh.value.pure[IO]

@@ -31,9 +31,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     Header.Raw(CIString("X-Editor-Generation"), connection.generation.value.toString),
     Header.Raw(CIString("X-Editor-Grant"), grant.value.toString)
   )
-  private val unexpectedCaption   = new AssertionError("Unexpected caption write").raiseError[IO, SaveCaptionResult]
-  private val unexpectedInventory = new AssertionError("Unexpected inventory read").raiseError[IO, ChapterPhotoInventoryReader.Result]
-  private val unexpectedPhoto     = new AssertionError("Unexpected photo read").raiseError[IO, PhotoManager.ReadResult]
+  private val unexpectedPhoto = new AssertionError("Unexpected photo read").raiseError[IO, PhotoManager.ReadResult]
 
   test("should distinguish individual photo absence, failed acquisition and noncanonical identity without inventory work"):
     val cases = Vector(
@@ -43,7 +41,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     val failed = cases.traverse_ { case (result, status, code) =>
       val routes = buildApi(
         Refs(),
-        photoRead = result.pure[IO]
+        photoRead = result
       )
       sendJson(routes, Method.GET, s"/api/photos/${photo.value}").map { response =>
         assertEquals(response, ApiResponse(status, Json.obj("code" -> Json.fromString(code))))
@@ -58,7 +56,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     val result = SaveCaptionResult.Saved
     test(s"should deliver caption $result with exact text ${Json.fromString(text).noSpaces}"):
       val refs        = Refs()
-      val routes      = buildApi(refs, captionResult = result.pure[IO])
+      val routes      = buildApi(refs, captionResult = result)
       val requestBody = Json.obj("text" -> Json.fromString(text)).noSpaces
 
       for
@@ -76,7 +74,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { scenario =>
     test(s"should deliver caption ${scenario.result} without read import or retry"):
       val refs   = Refs()
-      val routes = buildApi(refs, captionResult = scenario.result.pure[IO])
+      val routes = buildApi(refs, captionResult = scenario.result)
 
       for
         response <- send(routes, path = path, body = """{"text":"once"}""")
@@ -142,7 +140,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       InventoryScenario(ChapterPhotoInventoryReader.Result.Failed, Status.InternalServerError)
     )
     scenarios.traverse_ { scenario =>
-      val routes = buildApi(Refs(), inventoryResult = scenario.result.pure[IO])
+      val routes = buildApi(Refs(), inventoryResult = scenario.result)
 
       for
         read    <- sendJson(routes, Method.GET, s"/api/chapters/${chapter.value}/photos")
@@ -175,7 +173,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       val execution         = ExecutionOutcome(status, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue])
       val snapshot          = ChapterPhotoInventoryReader.Snapshot(empty, execution)
       val found             = ChapterPhotoInventoryReader.Result.Found(snapshot)
-      val routes            = buildApi(Refs(), inventoryResult = found.pure[IO])
+      val routes            = buildApi(Refs(), inventoryResult = found)
       val expectedInventory = Json.obj(
         "photos"         -> Json.arr(),
         "placedPhotoIds" -> Json.arr(),
@@ -267,8 +265,8 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         val snapshot  = ChapterPhotoInventoryReader.Snapshot(inventory, execution)
         val routes    = buildApi(
           Refs(),
-          inventoryResult = ChapterPhotoInventoryReader.Result.Found(snapshot).pure[IO],
-          photoRead = PhotoManager.ReadResult.Found(photo).pure[IO],
+          inventoryResult = ChapterPhotoInventoryReader.Result.Found(snapshot),
+          photoRead = PhotoManager.ReadResult.Found(photo),
           expectedPhoto = photo.id
         )
         val expectedInventory = Json.obj(
@@ -339,20 +337,30 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildApi(
       refs: Refs,
-      captionResult: IO[SaveCaptionResult] = unexpectedCaption,
-      inventoryResult: IO[ChapterPhotoInventoryReader.Result] = unexpectedInventory,
-      photoRead: IO[PhotoManager.ReadResult] = unexpectedPhoto,
+      captionResult: SaveCaptionResult | AssertionError = new AssertionError("Unexpected caption write"),
+      inventoryResult: ChapterPhotoInventoryReader.Result | AssertionError = new AssertionError("Unexpected inventory read"),
+      photoRead: PhotoManager.ReadResult | AssertionError = new AssertionError("Unexpected photo read"),
       expectedPhoto: PhotoId = photo
   ) =
     val photos = new PhotoManager[IO]:
       override def read(photo: PhotoId): IO[PhotoManager.ReadResult] =
-        if photo.value === expectedPhoto.value then photoRead else unexpectedPhoto
+        if photo.value === expectedPhoto.value then
+          photoRead match
+            case value: PhotoManager.ReadResult => value.pure[IO]
+            case error: AssertionError          => IO.raiseError[PhotoManager.ReadResult](error)
+        else unexpectedPhoto
       override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[SaveCaptionResult] =
-        refs.captions.update(_ :+ CaptionCall(chapter, photo, text = text)) >> captionResult
+        refs.captions.update(_ :+ CaptionCall(chapter, photo, text = text)) >>
+          (captionResult match
+            case value: SaveCaptionResult => value.pure[IO]
+            case error: AssertionError    => IO.raiseError[SaveCaptionResult](error))
       override def refresh(chapter: ChapterId, source: PhotoSource): IO[PhotoManager.RefreshResult] =
         new AssertionError("Unexpected photo import").raiseError[IO, PhotoManager.RefreshResult]
     val inventories = new ChapterPhotoInventoryReader[IO]:
       override def read(id: ChapterId): IO[ChapterPhotoInventoryReader.Result] =
-        if id.value === chapter.value then inventoryResult
+        if id.value === chapter.value then
+          inventoryResult match
+            case value: ChapterPhotoInventoryReader.Result => value.pure[IO]
+            case error: AssertionError                     => IO.raiseError[ChapterPhotoInventoryReader.Result](error)
         else new AssertionError(s"Unexpected inventory chapter $id").raiseError[IO, ChapterPhotoInventoryReader.Result]
     PhotosApi.make(inventories, photos)
