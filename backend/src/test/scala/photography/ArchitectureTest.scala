@@ -12,11 +12,14 @@ final class ArchitectureTest extends FunSuite:
     val classes                    = ClassFileImporter().withImportOption(excludeTests).importPackages("photography")
 
     val forbidden = Vector(
-      "domain"       -> Vector("capabilities", "ports", "usecases", "adapters", "app"),
-      "capabilities" -> Vector("domain", "ports", "usecases", "adapters", "app"),
-      "ports"        -> Vector("capabilities", "usecases", "adapters", "app"),
-      "usecases"     -> Vector("adapters", "app"),
-      "adapters"     -> Vector("app")
+      "domain"              -> Vector("capabilities", "ports", "usecases", "adapters", "app"),
+      "capabilities"        -> Vector("domain", "ports", "usecases", "adapters", "app"),
+      "ports"               -> Vector("capabilities", "usecases", "adapters", "app"),
+      "usecases"            -> Vector("adapters", "app"),
+      "adapters"            -> Vector("app"),
+      "adapters.sqlite"     -> Vector("usecases"),
+      "adapters.filesystem" -> Vector("usecases"),
+      "adapters.imageio"    -> Vector("usecases")
     )
     forbidden.foreach: (layer, dependencies) =>
       noClasses()
