@@ -21,7 +21,7 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
   test("should download the validated artifact returned by export without regenerating it"):
     val artifact = Json.obj("retained" -> Json.fromString("Exact Ș Hội An"))
     val filename = "album-2025-indesign.json"
-    val app      = PublicRoutes(buildBookExportApi(Result.Ready(artifact, filename))).orNotFound
+    val app      = PublicRoutes(buildApi(Result.Ready(artifact, filename))).orNotFound
 
     for
       response <- app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
@@ -94,7 +94,7 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
       "code" -> Json.fromString("export_blocked"),
       issuesField
     )
-    val app = PublicRoutes(buildBookExportApi(Result.Blocked(issues.map(_.issue)))).orNotFound
+    val app = PublicRoutes(buildApi(Result.Blocked(issues.map(_.issue)))).orNotFound
 
     for
       response <- app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
@@ -112,7 +112,7 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     results.traverse_ { case (result, status, code) =>
-      val app = PublicRoutes(buildBookExportApi(result)).orNotFound
+      val app = PublicRoutes(buildApi(result)).orNotFound
 
       for
         response <- app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
@@ -126,7 +126,7 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject a noncanonical album identity"):
     val invalidAlbumRequest = Request[IO](Method.GET, Uri.unsafeFromString("/api/albums/1-1-1-1-1/indesign-export"))
-    val app                 = PublicRoutes(buildBookExportApi(Result.Failed)).orNotFound
+    val app                 = PublicRoutes(buildApi(Result.Failed)).orNotFound
 
     for
       response <- app.run(invalidAlbumRequest)
@@ -135,7 +135,7 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(response.status, Status.NotFound)
       assertEquals(body, Json.obj("code" -> Json.fromString("album_not_found")))
 
-  private def buildBookExportApi(exportResult: Result) =
+  private def buildApi(exportResult: Result) =
     val exporter = new BookExporter[IO]:
       override def exportBook(id: AlbumId): IO[Result] =
         (if id.value === album.value then exportResult else Result.Failed).pure[IO]

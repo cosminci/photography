@@ -22,7 +22,7 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
       Ref.of[IO, Boolean](false).flatMap { released =>
         val events = Stream.resource(Resource.make(IO.unit)(_ => released.set(true))) >>
           (Stream.emits(Vector(Event.Subscribed, Event.InventoryChanged(chapter))) ++ Stream.never[IO])
-        val app = PublicRoutes(buildAlbumPhotoEventsApi(SubscribeResult.Opened(events))).orNotFound
+        val app = PublicRoutes(buildApi(SubscribeResult.Opened(events))).orNotFound
 
         for
           response             <- app.run(Request[IO](uri = uri))
@@ -45,7 +45,7 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
       SubscribeResult.AlbumNotFound[IO]() -> Status.NotFound,
       SubscribeResult.Failed[IO]()        -> Status.InternalServerError
     ).traverse_ { case (result, expectedStatus) =>
-      val app = PublicRoutes(buildAlbumPhotoEventsApi(result)).orNotFound
+      val app = PublicRoutes(buildApi(result)).orNotFound
 
       for
         response  <- app.run(Request[IO](uri = uri))
@@ -58,7 +58,7 @@ final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(malformed.status, Status.NotFound)
     }
 
-  private def buildAlbumPhotoEventsApi(subscriptionResult: SubscribeResult[IO]) =
+  private def buildApi(subscriptionResult: SubscribeResult[IO]) =
     val publisher = new AlbumPhotoEventPublisher[IO]:
       override def subscribe(id: AlbumId): IO[SubscribeResult[IO]] =
         (if id.value === album.value then subscriptionResult else SubscribeResult.AlbumNotFound[IO]()).pure[IO]

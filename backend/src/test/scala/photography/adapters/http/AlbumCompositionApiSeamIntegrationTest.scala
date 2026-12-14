@@ -28,7 +28,7 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       Json.obj("id" -> Json.fromString(chapterOpening.id.value.toString), "chapter" -> Json.fromString(chapter.value.toString))
     )
     val expectedComposition = Json.obj(spreadsField)
-    val app                 = PublicRoutes(buildAlbumCompositionApi(CompositionResult.Found(members))).orNotFound
+    val app                 = PublicRoutes(buildApi(CompositionResult.Found(members))).orNotFound
 
     for
       response <- app.run(request)
@@ -47,7 +47,7 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       (input = request, membership = unavailable, status = Status.InternalServerError, code = "service_failure")
     )
     cases.traverse_ { case (input, membership, status, code) =>
-      val app = PublicRoutes(buildAlbumCompositionApi(membership)).orNotFound
+      val app = PublicRoutes(buildApi(membership)).orNotFound
 
       for
         response <- app.run(input)
@@ -57,7 +57,7 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(body, Json.obj("code" -> Json.fromString(code)))
     }
 
-  private def buildAlbumCompositionApi(compositionResult: CompositionResult) =
+  private def buildApi(compositionResult: CompositionResult) =
     val membership = new AlbumCompositionRepository.MembershipReader[IO]:
       override def readComposition(id: AlbumId): IO[CompositionResult] =
         if id.value === album.value then compositionResult.pure[IO]
