@@ -49,9 +49,13 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       spreads = Vector(photos)
     )
   private val album =
-    val emptyPhotos     = Vector.empty[SpreadSlot.Photo]
-    val emptyPlacements = Vector.empty[SpreadPlacement]
-    val opening         = Spread.AlbumStart(SpreadId(new UUID(0L, 11L)), template, photoSlots = emptyPhotos, text, placements = emptyPlacements)
+    val opening = Spread.AlbumStart(
+      SpreadId(new UUID(0L, 11L)),
+      template,
+      photoSlots = Vector.empty[SpreadSlot.Photo],
+      text,
+      placements = Vector.empty[SpreadPlacement]
+    )
     Album(
       AlbumId(new UUID(0L, 1L)),
       year = 2024,
@@ -91,7 +95,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val result = ChapterMetadataManager.SaveDescriptionResult.Saved
     test(s"should deliver description $result with exact text ${Json.fromString(text).noSpaces}"):
       val refs        = Refs()
-      val routes      = buildChapterApi(refs, descriptionResult = result.pure[IO])
+      val routes      = buildApi(refs, descriptionResult = result.pure[IO])
       val requestBody = Json.obj("text" -> Json.fromString(text)).noSpaces
 
       for
@@ -111,7 +115,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     test(s"should deliver description ${scenario.result} with exact independently scoped inputs"):
       val refs       = Refs()
       val otherAlbum = AlbumId(value = new UUID(0L, 99L))
-      val routes     = buildChapterApi(refs, descriptionResult = scenario.result.pure[IO])
+      val routes     = buildApi(refs, descriptionResult = scenario.result.pure[IO])
       val path       = s"/api/albums/${otherAlbum.value}/chapters/${chapter.id.value}/description"
 
       for
@@ -126,7 +130,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject malformed description payloads and identities without metadata import or gear work"):
     val refs          = Refs()
-    val routes        = buildChapterApi(refs)
+    val routes        = buildApi(refs)
     val malformed     = Vector("{", "[]", "null", "{}", """{"text":null}""", """{"text":1}""", """{"text":[]}""")
     val checkPayloads = malformed.traverse_ { body =>
       val expected = (Status.BadRequest, """{"message":"Supply a text string"}""", MediaType.application.json.some, "no-store".some)
@@ -161,7 +165,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   test("should read ordered chapter metadata with its exact inclusive period and source"):
     val description        = "Ș 日本語\nSecond line"
     val savedMetadata      = AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, description)
-    val routes             = buildChapterApi(Refs(), metadataResult = AlbumRepository.ChaptersResult.Found(Vector(savedMetadata)))
+    val routes             = buildApi(Refs(), metadataResult = AlbumRepository.ChaptersResult.Found(Vector(savedMetadata)))
     val encodedDescription = Json.fromString(value = description).noSpaces
     val expected           = parseJson(
       s"""{"chapters":[{"id":"${chapter.id.value}","kind":"vacation","name":"Coast","countries":["${country.id.value}"],
@@ -171,21 +175,23 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     send(routes, Method.GET, s"$albumPath/chapters").map(response => assertEquals(response, ApiResponse(Status.Ok, expected)))
 
   test("should distinguish missing chapter collections from failed acquisition"):
-    val missing = buildChapterApi(Refs(), metadataResult = AlbumRepository.ChaptersResult.AlbumNotFound)
-    val failed  = buildChapterApi(Refs(), metadataResult = AlbumRepository.ChaptersResult.Failed(AlbumRepository.Failure.DatabaseFailure))
+    val failure      = AlbumRepository.ChaptersResult.Failed(AlbumRepository.Failure.DatabaseFailure)
+    val routes       = buildApi(Refs(), metadataResult = failure)
+    val chaptersPath = s"$albumPath/chapters"
+    val missingAlbum = AlbumRepository.ChaptersResult.AlbumNotFound
 
     for
-      absent  <- send(missing, Method.GET, s"$albumPath/chapters")
-      failure <- send(failed, Method.GET, s"$albumPath/chapters")
-      invalid <- send(failed, Method.GET, "/api/albums/bad/chapters")
+      missingResponse <- send(buildApi(Refs(), metadataResult = missingAlbum), Method.GET, chaptersPath)
+      failureResponse <- send(routes, Method.GET, chaptersPath)
+      invalidResponse <- send(routes, Method.GET, "/api/albums/bad/chapters")
     yield
-      assertEquals(absent, ApiResponse(Status.NotFound, parseJson("""{"code":"album_not_found"}""")))
-      assertEquals(invalid, absent)
-      assertEquals(failure, ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}""")))
+      assertEquals(missingResponse, ApiResponse(Status.NotFound, parseJson("""{"code":"album_not_found"}""")))
+      assertEquals(invalidResponse, missingResponse)
+      assertEquals(failureResponse, ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}""")))
 
   test("should decode vacation and Home creation and type-specific updates into minimal manager inputs"):
     val refs             = Refs()
-    val routes           = buildChapterApi(refs)
+    val routes           = buildApi(refs)
     val createdId        = parseJson(s"""{"id":"${chapter.id.value}","scheduling":"queued"}""")
     val updatedId        = parseJson(s"""{"id":"${chapter.id.value}","scheduling":"not-requested"}""")
     val expectedVacation = CreateCall(album.id, name = "Coast", NonEmptyList.one(country.id), Period.Dates(chapter.period), folder = "/photos/coast")
@@ -216,11 +222,11 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       val expected = CreateCall(album.id, name = "Coast", NonEmptyList.one(country.id), Period.Dates(period), folder = "/photos/coast")
 
       for
-        response <- send(buildChapterApi(refs), Method.POST, s"$albumPath/chapters", body)
-        calls    <- refs.creations.get
+        response  <- send(buildApi(refs), Method.POST, s"$albumPath/chapters", body)
+        creations <- refs.creations.get
       yield
         assertEquals(response.status, Status.Created)
-        assertEquals(calls, Vector(expected))
+        assertEquals(creations, Vector(expected))
     }
 
   test("should reject malformed chapter fields and dates with readable JSON before mutation"):
@@ -246,7 +252,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       home.replace("\"countries\"", "\"missingCountries\"")
     )
     val refs   = Refs()
-    val routes = buildChapterApi(refs)
+    val routes = buildApi(refs)
 
     for
       responses     <- invalidBodies.traverse(body => send(routes, Method.POST, s"$albumPath/chapters", body))
@@ -259,25 +265,23 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(updates, Vector.empty)
 
   test("should map missing and malformed ownership targets to the exact resource errors"):
-    val refs           = Refs()
-    val missingAlbum   = buildChapterApi(refs, updateResult = UpdateResult.AlbumNotFound)
-    val foreignChapter = buildChapterApi(refs, updateResult = UpdateResult.ChapterNotFound)
-    val normal         = buildChapterApi(refs)
-    val albumError     = parseJson("""{"code":"album_not_found"}""")
-    val chapterError   = parseJson("""{"code":"chapter_not_found"}""")
+    val refs         = Refs()
+    val routes       = buildApi(refs)
+    val albumError   = parseJson("""{"code":"album_not_found"}""")
+    val chapterError = parseJson("""{"code":"chapter_not_found"}""")
 
     for
-      missingUpdate    <- send(missingAlbum, Method.PUT, chapterPath, vacation)
-      foreign          <- send(foreignChapter, Method.PUT, chapterPath, vacation)
-      malformedCreate  <- send(normal, Method.POST, "/api/albums/bad/chapters", vacation)
-      malformedUpdate  <- send(normal, Method.PUT, "/api/albums/bad/chapters/bad", vacation)
-      malformedChapter <- send(normal, Method.PUT, s"$albumPath/chapters/bad", vacation)
-      creations        <- refs.creations.get
-      updates          <- refs.updates.get
+      missingAlbumResponse   <- send(buildApi(refs, updateResult = UpdateResult.AlbumNotFound), Method.PUT, chapterPath, vacation)
+      foreignChapterResponse <- send(buildApi(refs, updateResult = UpdateResult.ChapterNotFound), Method.PUT, chapterPath, vacation)
+      malformedCreate        <- send(routes, Method.POST, "/api/albums/bad/chapters", vacation)
+      malformedUpdate        <- send(routes, Method.PUT, "/api/albums/bad/chapters/bad", vacation)
+      malformedChapter       <- send(routes, Method.PUT, s"$albumPath/chapters/bad", vacation)
+      creations              <- refs.creations.get
+      updates                <- refs.updates.get
     yield
-      val albumResponses = Vector(missingUpdate, malformedCreate, malformedUpdate)
+      val albumResponses = Vector(missingAlbumResponse, malformedCreate, malformedUpdate)
       assertEquals(albumResponses, Vector.fill(3)(ApiResponse(Status.NotFound, albumError)))
-      assertEquals(Vector(foreign, malformedChapter), Vector.fill(2)(ApiResponse(Status.NotFound, chapterError)))
+      assertEquals(Vector(foreignChapterResponse, malformedChapter), Vector.fill(2)(ApiResponse(Status.NotFound, chapterError)))
       val expected = UpdateCall(
         chapter.id,
         CreateCall(album.id, name = "Coast", NonEmptyList.one(country.id), Period.Dates(chapter.period), folder = "/photos/coast")
@@ -290,7 +294,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     val refs      = Refs()
 
     conflicts.traverse_ { conflict =>
-      val routes = buildChapterApi(refs, createResult = CreateResult.Rejected(conflict), updateResult = UpdateResult.Rejected(conflict))
+      val routes = buildApi(refs, createResult = CreateResult.Rejected(conflict), updateResult = UpdateResult.Rejected(conflict))
 
       for
         created <- send(routes, Method.POST, s"$albumPath/chapters", vacation)
@@ -302,7 +306,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       (CreateResult.AlbumNotFound, UpdateResult.AlbumNotFound, Status.NotFound, "album_not_found"),
       (CreateResult.Failed, UpdateResult.Failed, Status.InternalServerError, "service_failure")
     ).traverse_ { case (createResult, updateResult, status, code) =>
-      val routes   = buildChapterApi(refs, createResult = createResult, updateResult = updateResult)
+      val routes   = buildApi(refs, createResult = createResult, updateResult = updateResult)
       val expected = ApiResponse(status, Json.obj("code" -> Json.fromString(code)))
 
       for
@@ -315,8 +319,8 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should preserve chapter disappearance and pre-update service failures"):
     val refs         = Refs()
-    val routes       = buildChapterApi(refs, updateResult = UpdateResult.Failed)
-    val disappeared  = buildChapterApi(refs, updateResult = UpdateResult.ChapterNotFound)
+    val routes       = buildApi(refs, updateResult = UpdateResult.Failed)
+    val disappeared  = buildApi(refs, updateResult = UpdateResult.ChapterNotFound)
     val serviceError = ApiResponse(Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
 
     for
@@ -338,22 +342,22 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
 
     scenarios.traverse_ { case (refresh, postStatus) =>
       val refs   = Refs()
-      val routes = buildChapterApi(refs, refreshResult = refresh)
+      val routes = buildApi(refs, refreshResult = refresh)
 
       for
         scheduled <- send(routes, Method.PUT, s"/api/chapters/${chapter.id.value}/photo-import")
         malformed <- send(routes, Method.PUT, "/api/chapters/bad/photo-import")
-        requested <- refs.refreshes.get
+        refreshes <- refs.refreshes.get
       yield
         assertEquals(scheduled.status, postStatus)
         assertEquals(malformed, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
-        assertEquals(requested, Vector(chapter.id))
+        assertEquals(refreshes, Vector(chapter.id))
     }
 
   test("should preserve saved scheduling outcomes"):
     Scheduling.values.toVector.traverse_ { scheduling =>
       val routes =
-        buildChapterApi(Refs(), createResult = CreateResult.Created(chapter.id, scheduling), updateResult = UpdateResult.Updated(scheduling))
+        buildApi(Refs(), createResult = CreateResult.Created(chapter.id, scheduling), updateResult = UpdateResult.Updated(scheduling))
       val expected = scheduling match
         case Scheduling.Queued       => "queued"
         case Scheduling.Coalesced    => "coalesced"
@@ -378,20 +382,20 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     savedSelections.traverse_ { case SavedSelection(values, json) =>
       val refs   = Refs()
       val routes =
-        buildChapterApi(
+        buildApi(
           refs,
-          gearReadResult = GearReadResult.Found(selection = values).pure[IO],
+          gearRead = GearReadResult.Found(selection = values).pure[IO],
           gearReplaceResult = GearReplaceResult.Saved.pure[IO]
         )
 
       for
-        read  <- sendRaw(routes, Method.GET, path = gearPath, body = "")
-        saved <- sendRaw(routes, Method.PUT, path = gearPath, body = json)
-        calls <- refs.replacements.get
+        read         <- sendRaw(routes, Method.GET, path = gearPath, body = "")
+        saved        <- sendRaw(routes, Method.PUT, path = gearPath, body = json)
+        replacements <- refs.replacements.get
       yield
         assertEquals(read, (Status.Ok, json, MediaType.application.json.some, "no-store".some))
         assertEquals(saved, (Status.NoContent, "", None, "no-store".some))
-        assertEquals(calls, expected = Vector(ReplaceGear(album.id, chapter.id, selection = values)))
+        assertEquals(replacements, expected = Vector(ReplaceGear(album.id, chapter.id, selection = values)))
     }
 
   Vector(
@@ -399,7 +403,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     ReadScenario(result = GearReadResult.Failed, status = Status.InternalServerError, code = "service_failure")
   ).foreach { case ReadScenario(result, status, code) =>
     test(s"should translate chapter gear read $result"):
-      val routes = buildChapterApi(Refs(), gearReadResult = result.pure[IO])
+      val routes = buildApi(Refs(), gearRead = result.pure[IO])
 
       sendRaw(routes, Method.GET, path = gearPath, body = "").map(response => assertEquals(response, encodeErrorResponse(status, code = code)))
   }
@@ -411,29 +415,29 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case ReplacementScenario(result, status, code) =>
     test(s"should translate chapter gear replacement $result"):
       val refs     = Refs()
-      val routes   = buildChapterApi(refs, gearReplaceResult = result.pure[IO])
+      val routes   = buildApi(refs, gearReplaceResult = result.pure[IO])
       val expected = if status === Status.NoContent then (status, "", None, "no-store".some) else encodeErrorResponse(status, code = code)
 
       for
-        response <- sendRaw(routes, Method.PUT, path = gearPath, body = selectedJson)
-        calls    <- refs.replacements.get
+        response     <- sendRaw(routes, Method.PUT, path = gearPath, body = selectedJson)
+        replacements <- refs.replacements.get
       yield
         assertEquals(response, expected)
-        assertEquals(calls, expected = Vector(ReplaceGear(album.id, chapter.id, selection = selection)))
+        assertEquals(replacements, expected = Vector(ReplaceGear(album.id, chapter.id, selection = selection)))
   }
   GearCatalog.Failure.values.foreach { reason =>
     test(s"should translate chapter gear rejection $reason"):
       val refs         = Refs()
-      val routes       = buildChapterApi(refs, gearReplaceResult = GearReplaceResult.Rejected(reason).pure[IO])
-      val expectedBody = Json.obj("message" -> Json.fromString(value = explain(reason))).noSpaces
+      val routes       = buildApi(refs, gearReplaceResult = GearReplaceResult.Rejected(reason).pure[IO])
+      val expectedBody = Json.obj("message" -> Json.fromString(value = gearRejectionMessage(reason))).noSpaces
       val expected     = (Status.BadRequest, expectedBody, MediaType.application.json.some, "no-store".some)
 
       for
-        response <- sendRaw(routes, Method.PUT, path = gearPath, body = selectedJson)
-        calls    <- refs.replacements.get
+        response     <- sendRaw(routes, Method.PUT, path = gearPath, body = selectedJson)
+        replacements <- refs.replacements.get
       yield
         assertEquals(response, expected)
-        assertEquals(calls, expected = Vector(ReplaceGear(album.id, chapter.id, selection = selection)))
+        assertEquals(replacements, expected = Vector(ReplaceGear(album.id, chapter.id, selection = selection)))
   }
 
   test("should reject malformed selection fields or identities before application calls while leaving duplicates to the application"):
@@ -493,7 +497,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       malformedLensId
     )
     val refs          = Refs()
-    val routes        = buildChapterApi(refs, gearReplaceResult = GearReplaceResult.Saved.pure[IO])
+    val routes        = buildApi(refs, gearReplaceResult = GearReplaceResult.Saved.pure[IO])
     val duplicate     = Vector.fill(n = 2)(CameraSelection(body, CameraUse.Interchangeable(lenses = NonEmptyVector.of(lens, lens))))
     val duplicateJson =
       s"""{"cameras":[{"cameraId":"${body.value}","lensIds":["${lens.value}","${lens.value}"]},""" +
@@ -518,9 +522,15 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should forward independent album and chapter scopes and reject malformed route identities"):
     val refs       = Refs()
-    val routes     = buildChapterApi(refs, gearReadResult = GearReadResult.NotFound.pure[IO], gearReplaceResult = GearReplaceResult.NotFound.pure[IO])
     val otherAlbum = AlbumId(value = new UUID(0L, 9L))
-    val otherPath  = s"/api/albums/${otherAlbum.value}/chapters/${chapter.id.value}/gear"
+
+    val routes = buildApi(
+      refs,
+      gearRead = GearReadResult.NotFound.pure[IO],
+      gearReplaceResult = GearReplaceResult.NotFound.pure[IO],
+      expectedGearAlbum = otherAlbum
+    )
+    val otherPath    = s"/api/albums/${otherAlbum.value}/chapters/${chapter.id.value}/gear"
     val malformedIds = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A")
 
     val checkOtherScope = Vector(Method.GET, Method.PUT).traverse_ { method =>
@@ -543,13 +553,13 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
     }
 
     for
-      _     <- checkOtherScope
-      _     <- checkMalformedScopes
-      calls <- refs.replacements.get
-    yield assertEquals(calls, Vector(ReplaceGear(otherAlbum, chapter.id, selection = selection)))
+      _            <- checkOtherScope
+      _            <- checkMalformedScopes
+      replacements <- refs.replacements.get
+    yield assertEquals(replacements, Vector(ReplaceGear(otherAlbum, chapter.id, selection = selection)))
 
   test("should bind description writes to their chapter opening and retain public metadata and gear routes"):
-    val routes                 = buildChapterApi(Refs())
+    val routes                 = buildApi(Refs())
     val maybeDescriptionAccess = routes.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(s"$chapterPath/description"))).map(_.access)
 
     assertEquals(maybeDescriptionAccess, Routes.Access.Editor(EditingGuard.Protection.OwnChapterOpening(album.id, chapter.id)).some)
@@ -594,7 +604,7 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   private def encodeErrorResponse(status: Status, code: String) =
     (status, Json.obj("code" -> Json.fromString(value = code)).noSpaces, MediaType.application.json.some, "no-store".some)
 
-  private def explain(reason: GearCatalog.Failure) = reason match
+  private def gearRejectionMessage(reason: GearCatalog.Failure) = reason match
     case GearCatalog.Failure.DuplicateCamera    => "Select each camera only once"
     case GearCatalog.Failure.UnknownCamera      => "Select a camera from the current catalog"
     case GearCatalog.Failure.CameraKindMismatch => "Select lenses only for interchangeable cameras"
@@ -624,16 +634,19 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
   private def chapterMetadata =
     AlbumRepository.ChapterMetadata(chapter.id, chapter.destination, chapter.period, chapter.sourceFolder, chapter.description)
 
-  private def buildChapterApi(
+  private def rejectUnexpectedGearRead = new AssertionError("Unexpected gear read").raiseError[IO, GearReadResult]
+
+  private def buildApi(
       refs: Refs,
       createResult: CreateResult = CreateResult.Created(chapter.id, Scheduling.Queued),
       updateResult: UpdateResult = UpdateResult.Updated(Scheduling.NotRequested),
       refreshResult: ChapterMetadataManager.RefreshResult = ChapterMetadataManager.RefreshResult.Failed,
       metadataResult: AlbumRepository.ChaptersResult = AlbumRepository.ChaptersResult.Found(Vector(chapterMetadata)),
-      gearReadResult: IO[GearReadResult] = new AssertionError("Unexpected gear read").raiseError[IO, GearReadResult],
+      gearRead: IO[GearReadResult] = rejectUnexpectedGearRead,
       gearReplaceResult: IO[GearReplaceResult] = new AssertionError("Unexpected gear replacement").raiseError[IO, GearReplaceResult],
       descriptionResult: IO[ChapterMetadataManager.SaveDescriptionResult] =
-        new AssertionError("Unexpected description mutation").raiseError[IO, ChapterMetadataManager.SaveDescriptionResult]
+        new AssertionError("Unexpected description mutation").raiseError[IO, ChapterMetadataManager.SaveDescriptionResult],
+      expectedGearAlbum: AlbumId = album.id
   ) =
     val chapters = new ChapterMetadataManager[IO]:
       override def saveDescription(album: AlbumId, chapter: ChapterId, text: String): IO[ChapterMetadataManager.SaveDescriptionResult] =
@@ -655,8 +668,8 @@ final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:
       override def readChapters(id: AlbumId): IO[AlbumRepository.ChaptersResult] =
         (if id.value === album.id.value then metadataResult else AlbumRepository.ChaptersResult.AlbumNotFound).pure[IO]
     val gear = new ChapterGearManager[IO]:
-      override def readGear(album: AlbumId, chapter: ChapterId): IO[GearReadResult] =
-        gearReadResult
+      override def readGear(owner: AlbumId, id: ChapterId): IO[GearReadResult] =
+        if owner.value === expectedGearAlbum.value && id.value === chapter.id.value then gearRead else rejectUnexpectedGearRead
       override def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): IO[GearReplaceResult] =
         refs.replacements.update(_ :+ ReplaceGear(album, chapter, selection = selection)) >> gearReplaceResult
     ChapterApi.make(chapters, metadata, gear)

@@ -39,14 +39,14 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should create a spread after the target and answer with the inserted identity"):
     val refs   = Refs()
-    val routes = buildAlbumSpreadApi(refs, additionResult = AddResult.Added(SpreadId(spread)))
+    val routes = buildApi(refs, additionResult = AddResult.Added(SpreadId(spread)))
 
     for
-      result <- send(routes, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))))
-      seen   <- refs.additions.get
+      result    <- send(routes, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString))))
+      additions <- refs.additions.get
     yield
       assertEquals(result, Status.Created -> parseJson(s"""{"id":"$spread"}""").some)
-      assertEquals(seen, Vector(Addition(AlbumId(album), ChapterId(chapter), after = SpreadId(spread))))
+      assertEquals(additions, Vector(Addition(AlbumId(album), ChapterId(chapter), after = SpreadId(spread))))
 
   test("should explain rejected or unavailable additions and malformed targets"):
     val invalidAddTarget = (
@@ -62,7 +62,7 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       (AddResult.SpreadNotFound, Status.NotFound, parseJson("""{"code":"spread_not_found"}""")),
       (AddResult.Failed, Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
     ).traverse_ { case (outcome, status, expected) =>
-      val routes = buildAlbumSpreadApi(Refs(), additionResult = outcome)
+      val routes = buildApi(Refs(), additionResult = outcome)
 
       send(routes, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString(spread.toString)))).map: result =>
         assertEquals(result, status -> expected.some)
@@ -71,16 +71,16 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
         .withHeaders(credentials).withBodyStream(buildRawJson).putHeaders(`Content-Type`(MediaType.application.json))
 
       val refs   = Refs()
-      val routes = buildAlbumSpreadApi(refs)
+      val routes = buildApi(refs)
 
       for
-        invalid <- send(routes, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString("not-a-uuid"))))
-        notJson <- send(routes, malformed)
-        seen    <- refs.additions.get
+        invalid   <- send(routes, buildPost(s"$albumUrl/chapters/$chapter/spreads", Json.obj("afterSpreadId" -> Json.fromString("not-a-uuid"))))
+        notJson   <- send(routes, malformed)
+        additions <- refs.additions.get
       yield
         assertEquals(invalid, Status.BadRequest -> parseJson("""{"message":"Spread IDs must be canonical UUIDs"}""").some)
         assertEquals(notJson, Status.BadRequest -> parseJson("""{"message":"Supply a valid JSON spread request"}""").some)
-        assertEquals(seen, Vector.empty)
+        assertEquals(additions, Vector.empty)
     }
 
   test("should change templates with explicit confirmation and report occupied and invalid targets"):
@@ -88,21 +88,21 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     val declined = buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=false", body)
 
     val refs     = Refs()
-    val routes   = buildAlbumSpreadApi(refs, templateChangeResult = ChangeTemplateResult.Changed(SpreadId(spread), SpreadTemplateId(layout)))
-    val occupied = buildAlbumSpreadApi(refs, templateChangeResult = ChangeTemplateResult.Occupied(2))
+    val routes   = buildApi(refs, templateChangeResult = ChangeTemplateResult.Changed(SpreadId(spread), SpreadTemplateId(layout)))
+    val occupied = buildApi(refs, templateChangeResult = ChangeTemplateResult.Occupied(2))
 
     for
-      changed  <- send(routes, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=true", body))
-      warned   <- send(occupied, buildPut(s"$albumUrl/spreads/$spread/template", body))
-      rejected <- send(occupied, declined)
-      seen     <- refs.templateChanges.get
+      changed         <- send(routes, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=true", body))
+      warned          <- send(occupied, buildPut(s"$albumUrl/spreads/$spread/template", body))
+      rejected        <- send(occupied, declined)
+      templateChanges <- refs.templateChanges.get
     yield
       val confirmed        = TemplateChange(AlbumId(album), SpreadId(spread), SpreadTemplateId(layout), confirmPlacements = true)
       val unconfirmed      = confirmed.copy(confirmPlacements = false)
       assertEquals(changed, Status.Ok      -> parseJson(s"""{"id":"$spread","templateId":"$layout"}""").some)
       assertEquals(warned, Status.Conflict -> parseJson("""{"code":"spread_occupied","placements":2}""").some)
       assertEquals(rejected, warned)
-      assertEquals(seen, Vector(confirmed, unconfirmed, unconfirmed))
+      assertEquals(templateChanges, Vector(confirmed, unconfirmed, unconfirmed))
 
   test("should explain rejected template changes, unknown identities and invalid template requests"):
     val body = Json.obj("templateId" -> Json.fromString(layout.toString))
@@ -119,10 +119,10 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
       (ChangeTemplateResult.AlbumNotFound, Status.NotFound, parseJson("""{"code":"album_not_found"}""")),
       (ChangeTemplateResult.Failed, Status.InternalServerError, parseJson("""{"code":"service_failure"}"""))
     ).traverse_ { case (outcome, status, expected) =>
-      send(buildAlbumSpreadApi(Refs(), templateChangeResult = outcome), buildPut(s"$albumUrl/spreads/$spread/template", body))
+      send(buildApi(Refs(), templateChangeResult = outcome), buildPut(s"$albumUrl/spreads/$spread/template", body))
         .map(result => assertEquals(result, status -> expected.some))
     } >> send(
-      buildAlbumSpreadApi(Refs()),
+      buildApi(Refs()),
       buildPut(s"$albumUrl/spreads/$spread/template", Json.obj("templateId" -> Json.fromString("layout")))
     )
       .map(result => assertEquals(result, Status.BadRequest -> parseJson("""{"message":"Template IDs must be canonical UUIDs"}""").some))
@@ -132,16 +132,14 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     val confirmedDelete   = buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=true")
     val unconfirmedDelete = buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=false")
     val defaultDelete     = buildDelete(s"$albumUrl/spreads/$spread")
-    val occupiedApi       = buildAlbumSpreadApi(refs, deletionResult = DeleteResult.Occupied(3))
-    val openingApi        = buildAlbumSpreadApi(refs, deletionResult = DeleteResult.Rejected(Conflict.OpeningDelete))
 
     for
-      deleted   <- send(buildAlbumSpreadApi(refs, deletionResult = DeleteResult.Deleted), confirmedDelete)
-      occupied  <- send(occupiedApi, unconfirmedDelete)
-      opening   <- send(openingApi, defaultDelete)
-      missing   <- send(buildAlbumSpreadApi(refs, deletionResult = DeleteResult.SpreadNotFound), defaultDelete)
-      unknown   <- send(buildAlbumSpreadApi(refs, deletionResult = DeleteResult.AlbumNotFound), defaultDelete)
-      failed    <- send(buildAlbumSpreadApi(refs, deletionResult = DeleteResult.Failed), defaultDelete)
+      deleted   <- send(buildApi(refs, deletionResult = DeleteResult.Deleted), confirmedDelete)
+      occupied  <- send(buildApi(refs, deletionResult = DeleteResult.Occupied(3)), unconfirmedDelete)
+      opening   <- send(buildApi(refs, deletionResult = DeleteResult.Rejected(Conflict.OpeningDelete)), defaultDelete)
+      missing   <- send(buildApi(refs, deletionResult = DeleteResult.SpreadNotFound), defaultDelete)
+      unknown   <- send(buildApi(refs, deletionResult = DeleteResult.AlbumNotFound), defaultDelete)
+      failed    <- send(buildApi(refs, deletionResult = DeleteResult.Failed), defaultDelete)
       deletions <- refs.deletions.get
     yield
       assertEquals(deleted, Status.NoContent -> None)
@@ -158,22 +156,22 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     val body = Json.obj("templateId" -> Json.fromString(layout.toString))
 
     val refs   = Refs()
-    val routes = buildAlbumSpreadApi(refs)
+    val routes = buildApi(refs)
 
     for
-      changed <- send(routes, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=yes", body))
-      deleted <- send(routes, buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=yes"))
-      changes <- refs.templateChanges.get
-      deletes <- refs.deletions.get
+      changed         <- send(routes, buildPut(s"$albumUrl/spreads/$spread/template?confirmPlacements=yes", body))
+      deleted         <- send(routes, buildDelete(s"$albumUrl/spreads/$spread?confirmPlacements=yes"))
+      templateChanges <- refs.templateChanges.get
+      deletions       <- refs.deletions.get
     yield
       val expected = Status.BadRequest -> parseJson("""{"message":"confirmPlacements must be true or false"}""").some
       assertEquals(changed, expected)
       assertEquals(deleted, expected)
-      assertEquals(changes, Vector.empty)
-      assertEquals(deletes, Vector.empty)
+      assertEquals(templateChanges, Vector.empty)
+      assertEquals(deletions, Vector.empty)
 
   test("should declare the editing target for every structural spread write"):
-    val routes       = buildAlbumSpreadApi(Refs())
+    val routes       = buildApi(Refs())
     val spreadTarget = EditingTarget.Spread(SpreadId(spread))
     val protections  = Vector(
       Request[IO](Method.POST, Uri.unsafeFromString(s"$albumUrl/chapters/$chapter/spreads")) -> EditingGuard.Protection.ActiveTab,
@@ -220,7 +218,7 @@ final class AlbumSpreadApiSeamIntegrationTest extends CatsEffectSuite:
     val templateChanges: Ref[IO, Vector[TemplateChange]] = Ref.unsafe(Vector.empty)
     val deletions: Ref[IO, Vector[Deletion]]             = Ref.unsafe(Vector.empty)
 
-  private def buildAlbumSpreadApi(
+  private def buildApi(
       refs: Refs,
       additionResult: AddResult = AddResult.Failed,
       templateChangeResult: ChangeTemplateResult = ChangeTemplateResult.Failed,

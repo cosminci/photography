@@ -77,22 +77,22 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   scenarios.foreach { scenario =>
     test(s"should ${scenario.name}"):
       val refs        = Refs()
-      val routes      = buildChapterCompositionApi(refs, scenario.result)
+      val routes      = buildApi(refs, scenario.result)
       val replacement = Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials).withEntity(body)
       for
         response <- mount(routes).run(replacement)
         text     <- response.bodyText.compile.string
-        calls    <- refs.orders.get
+        orders   <- refs.orders.get
       yield
         assertEquals(routes.routes.lift(replacement).map(_.access), Routes.Access.Editor(EditingGuard.Protection.ActiveTab).some)
         assertEquals(response.status, scenario.status)
         assertEquals(parse(text).toOption, scenario.maybeBody)
-        assertEquals(calls, Vector(OrderCall(album, chapter, NonEmptyList.one(opening), NonEmptyList.one(opening))))
+        assertEquals(orders, Vector(OrderCall(album, chapter, NonEmptyList.one(opening), NonEmptyList.one(opening))))
   }
 
   test("should reject malformed JSON, empty orders and noncanonical member IDs before mutation"):
     val refs    = Refs()
-    val app     = PublicRoutes(buildChapterCompositionApi(refs, ReplacementResult.Failed)).orNotFound
+    val app     = PublicRoutes(buildApi(refs, ReplacementResult.Failed)).orNotFound
     val invalid = Vector(
       "{}",
       "{",
@@ -119,9 +119,9 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
     *> app.run(Request[IO](Method.PUT, Uri.unsafeFromString("/api/albums/1-1-1-1-1/chapters/bad/composition")))
       .map(response => assertEquals(response.status, Status.NotFound))
     for
-      _     <- malformed
-      calls <- refs.orders.get
-    yield assertEquals(calls, Vector.empty[OrderCall])
+      _      <- malformed
+      orders <- refs.orders.get
+    yield assertEquals(orders, Vector.empty[OrderCall])
 
   final private case class Scenario(name: String, result: ReplacementResult, status: Status, maybeBody: Option[Json])
   final private case class OrderCall(album: AlbumId, chapter: ChapterId, expected: NonEmptyList[SpreadId], order: NonEmptyList[SpreadId])
@@ -138,7 +138,7 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
         write.map(EditingGuard.Result.Completed(_))
     Routes.make(guard)(routes).orNotFound
 
-  private def buildChapterCompositionApi(refs: Refs, result: ReplacementResult) =
+  private def buildApi(refs: Refs, replacementResult: ReplacementResult) =
     val manager = new SpreadManager[IO]:
       override def setBleed(album: AlbumId, spread: SpreadId, enabled: Boolean): IO[SpreadManager.SetBleedResult] =
         new AssertionError("Unexpected bleed change").raiseError[IO, SpreadManager.SetBleedResult]
@@ -148,7 +148,7 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
           previous: NonEmptyList[SpreadId],
           order: NonEmptyList[SpreadId]
       ): IO[ReplacementResult] =
-        refs.orders.update(_ :+ OrderCall(id, target, previous, order)).as(result)
+        refs.orders.update(_ :+ OrderCall(id, target, previous, order)).as(replacementResult)
       override def add(album: AlbumId, chapter: ChapterId, after: SpreadId): IO[AddResult] =
         new AssertionError("Unexpected add").raiseError[IO, AddResult]
       override def changeTemplate(
