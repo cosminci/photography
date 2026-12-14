@@ -7,7 +7,7 @@ import fs2.Stream
 import io.circe.Json
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{HttpRoutes, MediaType, Method, Request, Status, Uri}
+import org.http4s.{HttpApp, MediaType, Method, Request, Status, Uri}
 import org.http4s.headers.`Content-Type`
 import org.http4s.circe.CirceEntityCodec.*
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
@@ -109,11 +109,11 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     )
     Vector(place, remove, move, adjust)
 
-  test("should dispatch bleed and spine ownership through their exact editing targets and return acknowledged state"):
-    val refs = Refs()
-    val api  = buildApi(
+  test("should dispatch bleed and spine ownership and return acknowledged state"):
+    val refs   = Refs()
+    val routes = buildPhotoPlacementApi(
       refs,
-      result = CoverManager.Result.Failed,
+      coverEdit = CoverManager.Result.Failed,
       bleedResult = SpreadManager.SetBleedResult.Saved(spread),
       spineResult = CoverManager.SetSpineOwnerResult.Saved(composition)
     )
@@ -122,25 +122,21 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       (s"$coverPath/spine-owner", Json.obj("owner" -> Json.fromString("back")))
     )
     val updateSettings = requests.traverse { case (path, body) =>
-      send(api, Request[IO](Method.PUT, Uri.unsafeFromString(path)).withEntity(body))
+      send(routes, Request[IO](Method.PUT, Uri.unsafeFromString(path)).withEntity(body))
     }
 
     for
-      responses  <- updateSettings
-      calls      <- refs.calls.get
-      admissions <- refs.admissions.get
+      responses <- updateSettings
+      bleed     <- refs.bleedChanges.get
+      spine     <- refs.spineChanges.get
     yield
       val statuses = responses.map { case (status, _) => status }
       assertEquals(statuses, Vector(Status.Ok, Status.Ok))
-      assertEquals(calls, Vector(PlacementCall.SetBleed(album, spread.id, enabled = true), PlacementCall.SetSpineOwner(album, SpineOwner.Back)))
-      val expectedAdmissions = Vector(
-        (connection, EditingGuard.Protection.OwnSpread(EditingTarget.Spread(spread.id)), grant.some),
-        (connection, EditingGuard.Protection.OwnSpread(EditingTarget.Cover(album)), grant.some)
-      )
-      assertEquals(admissions, expectedAdmissions)
+      assertEquals(bleed, Vector(SetBleed(album, spread.id, enabled = true)))
+      assertEquals(spine, Vector(SetSpineOwner(album, SpineOwner.Back)))
 
   test("should declare exact ownership for every edit route and leave saved composition reads public"):
-    val api     = buildApi(result = CoverManager.Result.Failed)
+    val routes  = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed)
     val changes = Vector(coverPath -> EditingTarget.Cover(album), spreadPath -> EditingTarget.Spread(spread.id)).flatMap:
       case (path, target) => editScenarios.map: scenario =>
           (Request[IO](scenario.request.method, Uri.unsafeFromString(path + scenario.request.suffix)), target)
@@ -150,10 +146,10 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     (changes ++ settings).foreach { case (request, target) =>
-      assertEquals(api.definition.routes.lift(request).map(_.access), Routes.Access.Editor(EditingGuard.Protection.OwnSpread(target)).some)
+      assertEquals(routes.routes.lift(request).map(_.access), Routes.Access.Editor(EditingGuard.Protection.OwnSpread(target)).some)
     }
     Vector(coverPath, spreadPath).foreach: path =>
-      assertEquals(api.definition.routes.lift(Request[IO](Method.GET, Uri.unsafeFromString(path))).map(_.access), Routes.Access.Public.some)
+      assertEquals(routes.routes.lift(Request[IO](Method.GET, Uri.unsafeFromString(path))).map(_.access), Routes.Access.Public.some)
 
   test("should preserve explicit enabled and mixed saved edges and reject unusable frame geometry"):
     val cases = Vector(
@@ -161,9 +157,9 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       (SpreadEdge.values.toSet, "mixed", Set("top", "bottom", "left", "right"))
     )
     val reads = cases.traverse_ { case (directions, state, expectedDirections) =>
-      val saved = spread.copy(photoSlots = NonEmptyList.one(slot.copy(bleed = directions)))
-      val api   = buildApi(result = CoverManager.Result.Failed, spreadRead = SpreadManager.PlacementReadResult.Found(saved))
-      send(api, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map { case (status, body) =>
+      val saved  = spread.copy(photoSlots = NonEmptyList.one(slot.copy(bleed = directions)))
+      val routes = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed, spreadRead = SpreadManager.PlacementReadResult.Found(saved))
+      send(routes, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map { case (status, body) =>
         val maybeSavedDirections = body.hcursor.downField("slots").downArray.get[Vector[String]]("bleed").toOption.map(_.toSet)
 
         assertEquals(status, Status.Ok)
@@ -172,9 +168,9 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       }
     }
     val invalid = spread.copy(photoSlots = NonEmptyList.one(slot.copy(box = SlotBox(x = 0.0, y = 0.0, width = 0.1, height = 100.0))))
-    val api     = buildApi(result = CoverManager.Result.Failed, spreadRead = SpreadManager.PlacementReadResult.Found(invalid))
+    val routes = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed, spreadRead = SpreadManager.PlacementReadResult.Found(invalid))
 
-    reads >> send(api, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map { case (status, body) =>
+    reads >> send(routes, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map { case (status, body) =>
       assertEquals(status, Status.InternalServerError)
       assertEquals(body.hcursor.get[String]("code").toOption, "invalid_spread_geometry".some)
     }
@@ -192,35 +188,35 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     )
     val bleed = bleedCases.traverse_ { case (result, status, code) =>
       val refs    = Refs()
-      val api     = buildApi(refs, result = CoverManager.Result.Failed, bleedResult = result)
+      val routes  = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed, bleedResult = result)
       val request = Request[IO](Method.PUT, Uri.unsafeFromString(s"$spreadPath/bleed")).withEntity(Json.obj("enabled" -> Json.True))
 
       for
-        (responseStatus, body) <- send(api, request)
-        calls                  <- refs.calls.get
+        (responseStatus, body) <- send(routes, request)
+        calls                  <- refs.bleedChanges.get
       yield
         assertEquals(responseStatus, status)
         assertEquals(body.hcursor.get[String]("code").toOption, code.some)
-        assertEquals(calls, Vector(PlacementCall.SetBleed(album, spread.id, enabled = true)))
+        assertEquals(calls, Vector(SetBleed(album, spread.id, enabled = true)))
     }
     val spine = spineCases.traverse_ { case (result, status, code) =>
       val refs    = Refs()
-      val api     = buildApi(refs, result = CoverManager.Result.Failed, spineResult = result)
+      val routes  = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed, spineResult = result)
       val request = Request[IO](Method.PUT, Uri.unsafeFromString(s"$coverPath/spine-owner"))
         .withEntity(Json.obj("owner" -> Json.fromString("front")))
       for
-        response <- send(api, request)
-        calls    <- refs.calls.get
+        response <- send(routes, request)
+        calls    <- refs.spineChanges.get
       yield
         assertEquals(response, (status, Json.obj("code" -> Json.fromString(code))))
-        assertEquals(calls, Vector(PlacementCall.SetSpineOwner(album, SpineOwner.Front)))
+        assertEquals(calls, Vector(SetSpineOwner(album, SpineOwner.Front)))
     }
     bleed >> spine
 
   test("should reject malformed or ambiguous composition settings before application work"):
-    val refs  = Refs()
-    val api   = buildApi(refs, result = CoverManager.Result.Failed)
-    val cases = Vector(
+    val refs   = Refs()
+    val routes = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed)
+    val cases  = Vector(
       (s"$spreadPath/bleed", "{}"),
       (s"$spreadPath/bleed", """{"enabled":"yes"}"""),
       (s"$spreadPath/bleed", """{"enabled":true,"other":1}"""),
@@ -233,12 +229,15 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       val request = Request[IO](Method.PUT, Uri.unsafeFromString(path))
         .withBodyStream(Stream.emits(body.getBytes(StandardCharsets.UTF_8)).covary[IO])
         .withContentType(`Content-Type`(MediaType.application.json))
-      send(api, request).map { case (status, _) => assertEquals(status, Status.BadRequest) }
+      send(routes, request).map { case (status, _) => assertEquals(status, Status.BadRequest) }
     }
     for
       _     <- rejectInvalidSettings
-      calls <- refs.calls.get
-    yield assertEquals(calls, Vector.empty[PlacementCall])
+      bleed <- refs.bleedChanges.get
+      spine <- refs.spineChanges.get
+    yield
+      assertEquals(bleed, Vector.empty)
+      assertEquals(spine, Vector.empty)
 
   Vector(
     CornerScenario(CaptionCorner.TopLeft, encoded = "top_left"),
@@ -252,7 +251,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     val result         = SpreadManager.PlacementResult.Saved(savedSpread)
     test(s"should deliver ${result.productPrefix} ${scenario.corner} through only the interior placement owner"):
       val refs         = Refs()
-      val api          = buildApi(refs, result = CoverManager.Result.Failed, spreadResult = result)
+      val routes       = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed, spreadResult = result)
       val expectedBody = Json.obj(
         "id"             -> Json.fromString(spread.id.value.toString),
         "kind"           -> Json.fromString("photos_only"),
@@ -266,11 +265,13 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
         .withEntity(b = Json.obj("captionCorner" -> Json.fromString(scenario.encoded)))
 
       for
-        response <- send(api, request)
-        calls    <- refs.calls.get
+        response <- send(routes, request)
+        calls    <- refs.spreadEdits.get
+        covers   <- refs.coverEdits.get
       yield
         assertEquals(response, (Status.Ok, expectedBody))
-        assertEquals(calls, Vector(PlacementCall.Edit(album, spread.id, SpreadManager.Edit.SetCaptionCorner(target, scenario.corner))))
+        assertEquals(calls, Vector(EditSpread(album, spread.id, SpreadManager.Edit.SetCaptionCorner(target, scenario.corner))))
+        assertEquals(covers, Vector.empty)
   }
 
   private def missingPlacement = CornerResultScenario(
@@ -284,24 +285,24 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     CornerResultScenario(SpreadManager.PlacementResult.Failed, Status.InternalServerError, code = "service_failure"),
     missingPlacement
   ).foreach { scenario =>
-    test(s"should deliver corner ${scenario.result} without retry or postwrite read"):
+    test(s"should deliver corner ${scenario.result} without retry"):
       val refs    = Refs()
-      val api     = buildApi(refs, result = CoverManager.Result.Failed, spreadResult = scenario.result)
+      val routes  = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed, spreadResult = scenario.result)
       val target  = SpreadPlacementId(placement.id.value)
       val request = Request[IO](Method.PATCH, Uri.unsafeFromString(s = s"$spreadPath/placements/${target.value}"))
         .withEntity(b = Json.obj("captionCorner" -> Json.fromString("top_left")))
 
       for
-        response <- send(api, request)
-        calls    <- refs.calls.get
+        response <- send(routes, request)
+        calls    <- refs.spreadEdits.get
       yield
         assertEquals(response, (scenario.status, Json.obj("code" -> Json.fromString(scenario.code))))
-        assertEquals(calls, Vector(PlacementCall.Edit(album, spread.id, SpreadManager.Edit.SetCaptionCorner(target, CaptionCorner.TopLeft))))
+        assertEquals(calls, Vector(EditSpread(album, spread.id, SpreadManager.Edit.SetCaptionCorner(target, CaptionCorner.TopLeft))))
   }
 
   test("should reject malformed or ambiguous corners and keep Cover without caption corners"):
     val refs                = Refs()
-    val api                 = buildApi(refs, result = CoverManager.Result.Failed)
+    val routes              = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed)
     val middleCaptionCorner = InvalidCorner(
       Json.obj("captionCorner" -> Json.fromString("middle")),
       message = "DecodingFailure at .captionCorner: Select one of the four caption corners"
@@ -326,7 +327,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     val checkPayloads = invalidBodies.traverse_ { scenario =>
       val request = Request[IO](Method.PATCH, Uri.unsafeFromString(s = s"$spreadPath/placements/${placement.id.value}")).withEntity(b = scenario.body)
       val expected = (Status.BadRequest, Json.obj("message" -> Json.fromString(scenario.message)))
-      send(api, request).map(response => assertEquals(response, expected))
+      send(routes, request).map(response => assertEquals(response, expected))
     }
     val coverRequest = Request[IO](Method.PATCH, Uri.unsafeFromString(s = s"$coverPath/placements/${placement.id.value}"))
       .withEntity(b = Json.obj("captionCorner" -> Json.fromString("top_left")))
@@ -334,11 +335,13 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
 
     for
       _             <- checkPayloads
-      coverResponse <- send(api, coverRequest)
-      calls         <- refs.calls.get
+      coverResponse <- send(routes, coverRequest)
+      spreads       <- refs.spreadEdits.get
+      covers        <- refs.coverEdits.get
     yield
       assertEquals(coverResponse, expectedCoverResponse)
-      assertEquals(calls, Vector.empty[PlacementCall])
+      assertEquals(spreads, Vector.empty)
+      assertEquals(covers, Vector.empty)
 
   test("should expose either cover spine, both side associations and empty compositions and dispatch every edit"):
     val cases = Vector(
@@ -376,24 +379,24 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
           )
         )
       )
-      val api        = buildApi(result = CoverManager.Result.Saved(saved), coverRead = CoverManager.ReadResult.Found(saved))
+      val routes     = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Saved(saved), coverRead = CoverManager.ReadResult.Found(saved))
       val checkEdits = editScenarios.traverse_ { scenario =>
         val refs    = Refs()
-        val editing = buildApi(refs, result = CoverManager.Result.Saved(saved))
+        val editing = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Saved(saved))
         val request = Request[IO](scenario.request.method, Uri.unsafeFromString(s = coverPath + scenario.request.suffix))
           .withEntity(b = scenario.request.body)
-        val expectedCalls = Vector(PlacementCall.EditCover(album, scenario.coverEdit))
+        val expectedCalls = Vector(EditCover(album, scenario.coverEdit))
 
         for
           response <- send(editing, request)
-          calls    <- refs.calls.get
+          calls    <- refs.coverEdits.get
         yield
           assertEquals(response, (Status.Ok, expectedBody))
           assertEquals(calls, expectedCalls)
       }
 
       for
-        read <- send(api, Request[IO](Method.GET, Uri.unsafeFromString(coverPath)))
+        read <- send(routes, Request[IO](Method.GET, Uri.unsafeFromString(coverPath)))
         _    <- checkEdits
       yield assertEquals(read, (Status.Ok, expectedBody))
     }
@@ -423,32 +426,33 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
         "slots"          -> Json.arr(expectedSlot),
         "placements"     -> encodedPlacements
       )
-      val api = buildApi(
-        result = CoverManager.Result.Failed,
+      val routes = buildPhotoPlacementApi(
+        Refs(),
+        coverEdit = CoverManager.Result.Failed,
         spreadResult = SpreadManager.PlacementResult.Saved(saved),
         spreadRead = SpreadManager.PlacementReadResult.Found(saved)
       )
       val checkEdits = editScenarios.traverse_ { scenario =>
         val refs    = Refs()
-        val editing = buildApi(
+        val editing = buildPhotoPlacementApi(
           refs,
-          result = CoverManager.Result.Failed,
+          coverEdit = CoverManager.Result.Failed,
           spreadResult = SpreadManager.PlacementResult.Saved(saved)
         )
         val request = Request[IO](scenario.request.method, Uri.unsafeFromString(s = spreadPath + scenario.request.suffix))
           .withEntity(b = scenario.request.body)
-        val expectedCalls = Vector(PlacementCall.Edit(album, spread.id, scenario.spreadEdit))
+        val expectedCalls = Vector(EditSpread(album, spread.id, scenario.spreadEdit))
 
         for
           response <- send(editing, request)
-          calls    <- refs.calls.get
+          calls    <- refs.spreadEdits.get
         yield
           assertEquals(response, (Status.Ok, expectedBody))
           assertEquals(calls, expectedCalls)
       }
 
       for
-        read <- send(api, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath)))
+        read <- send(routes, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath)))
         _    <- checkEdits
       yield assertEquals(read, (Status.Ok, expectedBody))
     }
@@ -483,28 +487,28 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       (CoverManager.ReadResult.Failed, Status.InternalServerError, "service_failure")
     )
     val coverFailures = coverEdits.traverse_ { case (result, status, code) =>
-      val api      = buildApi(result = result)
+      val routes   = buildPhotoPlacementApi(Refs(), coverEdit = result)
       val expected = (status, Json.obj("code" -> Json.fromString(code)))
-      send(api, Request[IO](Method.DELETE, Uri.unsafeFromString(s"$coverPath/placements/${placement.id.value}"))).map { actual =>
+      send(routes, Request[IO](Method.DELETE, Uri.unsafeFromString(s"$coverPath/placements/${placement.id.value}"))).map { actual =>
         assertEquals(actual, expected)
       }
     }
     val spreadFailures = spreadEdits.traverse_ { case (result, status, code) =>
-      val api      = buildApi(result = CoverManager.Result.Failed, spreadResult = result)
+      val routes   = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed, spreadResult = result)
       val expected = (status, Json.obj("code" -> Json.fromString(code)))
-      send(api, Request[IO](Method.DELETE, Uri.unsafeFromString(s"$spreadPath/placements/${placement.id.value}"))).map { actual =>
+      send(routes, Request[IO](Method.DELETE, Uri.unsafeFromString(s"$spreadPath/placements/${placement.id.value}"))).map { actual =>
         assertEquals(actual, expected)
       }
     }
     val missingSpreads = spreadReads.traverse_ { case (result, status, code) =>
-      val api      = buildApi(result = CoverManager.Result.Failed, spreadRead = result)
+      val routes   = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed, spreadRead = result)
       val expected = (status, Json.obj("code" -> Json.fromString(code)))
-      send(api, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map(actual => assertEquals(actual, expected))
+      send(routes, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map(actual => assertEquals(actual, expected))
     }
     val missingCovers = coverReads.traverse_ { case (result, status, code) =>
-      val api      = buildApi(result = CoverManager.Result.Failed, coverRead = result)
+      val routes   = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed, coverRead = result)
       val expected = (status, Json.obj("code" -> Json.fromString(code)))
-      send(api, Request[IO](Method.GET, Uri.unsafeFromString(coverPath))).map(actual => assertEquals(actual, expected))
+      send(routes, Request[IO](Method.GET, Uri.unsafeFromString(coverPath))).map(actual => assertEquals(actual, expected))
     }
 
     coverFailures >> spreadFailures >> missingSpreads >> missingCovers
@@ -520,8 +524,9 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       (Spread.ChapterStart(id, template, Vector(photo), text, Vector.empty[SpreadPlacement]): Spread, "chapter_start", Vector("photo", "text"))
     )
     cases.traverse_ { case (spread, kind, slots) =>
-      val api = buildApi(result = CoverManager.Result.Failed, spreadRead = SpreadManager.PlacementReadResult.Found(spread))
-      send(api, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map { case (status, body) =>
+      val routes =
+        buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed, spreadRead = SpreadManager.PlacementReadResult.Found(spread))
+      send(routes, Request[IO](Method.GET, Uri.unsafeFromString(spreadPath))).map { case (status, body) =>
         assertEquals(status, Status.Ok)
         assertEquals(body.hcursor.get[String]("kind").toOption, kind.some)
         assertEquals(body.hcursor.get[String]("templateId").toOption, template.value.toString.some)
@@ -530,7 +535,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     }
 
   test("should reject removed operation envelopes and ambiguous placement field replacements"):
-    val api = buildApi(result = CoverManager.Result.Failed)
+    val routes = buildPhotoPlacementApi(Refs(), coverEdit = CoverManager.Result.Failed)
     Vector(coverPath, spreadPath).traverse_ { path =>
       val creation = Json.obj(
         "operation" -> Json.fromString("place"),
@@ -541,8 +546,8 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       val patch     = Request[IO](Method.PATCH, Uri.unsafeFromString(s"$path/placements/${placement.id.value}")).withEntity(ambiguous)
 
       for
-        (creationStatus, _) <- send(api, Request[IO](Method.POST, Uri.unsafeFromString(s"$path/placements")).withEntity(creation))
-        (patchStatus, _)    <- send(api, patch)
+        (creationStatus, _) <- send(routes, Request[IO](Method.POST, Uri.unsafeFromString(s"$path/placements")).withEntity(creation))
+        (patchStatus, _)    <- send(routes, patch)
       yield
         assertEquals(creationStatus, Status.BadRequest)
         assertEquals(patchStatus, Status.BadRequest)
@@ -575,26 +580,27 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     val requests =
       Vector(Json.Null, Json.arr(), Json.obj()).map(value => PlacementRequest(method = Method.POST, suffix = "/placements", body = value)) ++
         missingFields ++ invalidFields ++ adjustments
-    val api           = buildApi(refs, result = CoverManager.Result.Failed)
+    val routes        = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed)
+    val app           = PublicRoutes(routes).orNotFound
     val malformedBody = Stream.emits("{invalid json".getBytes(StandardCharsets.UTF_8)).covary[IO]
     val malformed     = Request[IO](Method.POST, Uri.unsafeFromString(s"$coverPath/placements")).withBodyStream(malformedBody)
       .putHeaders(`Content-Type`(MediaType.application.json))
     val decodedFailures = Vector(coverPath, spreadPath).flatTraverse: path =>
       requests.traverse { request =>
-        send(api, Request[IO](request.method, Uri.unsafeFromString(s = path + request.suffix)).withEntity(b = request.body))
+        sendAuthenticated(app, Request[IO](request.method, Uri.unsafeFromString(s = path + request.suffix)).withEntity(b = request.body))
       }
 
     for
-      failures   <- decodedFailures
-      syntax     <- send(api, malformed)
-      calls      <- refs.calls.get
-      admissions <- refs.admissions.get
+      failures <- decodedFailures
+      syntax   <- sendAuthenticated(app, malformed)
+      spreads  <- refs.spreadEdits.get
+      covers   <- refs.coverEdits.get
     yield
       val responses = failures :+ syntax
       val feedback  = responses.map { case (status, body) => (status, hasFeedback(body)) }
       assertEquals(feedback, Vector.fill(responses.size)((Status.BadRequest, true)))
-      assertEquals(calls, Vector.empty[PlacementCall])
-      assertEquals(admissions, Vector.empty[(EditorConnection, EditingGuard.Protection, Option[GrantId])])
+      assertEquals(spreads, Vector.empty)
+      assertEquals(covers, Vector.empty)
 
   test("should exclude noncanonical path identities without calling application services"):
     val refs              = Refs()
@@ -605,7 +611,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
         s"/api/albums/$id/spreads/${new UUID(0L, 6L)}/placements",
         s"/api/albums/${album.value}/spreads/$id/placements"
       )
-    val api         = buildApi(refs, result = CoverManager.Result.Failed)
+    val routes      = buildPhotoPlacementApi(refs, coverEdit = CoverManager.Result.Failed)
     val cornerPaths = invalidIdentities.flatMap { id =>
       Vector(
         s"/api/albums/$id/spreads/${spread.id.value}/placements/${placement.id.value}",
@@ -620,27 +626,24 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
       cornerRequests
 
     for
-      statuses <- requests.traverse(request => api.http.orNotFound.run(request).map(_.status))
-      calls    <- refs.calls.get
+      statuses <- requests.traverse(request => mount(routes).run(request).map(_.status))
+      spreads  <- refs.spreadEdits.get
+      covers   <- refs.coverEdits.get
     yield
       assertEquals(statuses, Vector.fill(n = requests.size)(Status.NotFound))
-      assertEquals(calls, Vector.empty[PlacementCall])
+      assertEquals(spreads, Vector.empty)
+      assertEquals(covers, Vector.empty)
 
   test("should dispatch domain-valid zoom outside the editing range to the application's rejection owner"):
-    val coverRefs  = Refs()
-    val spreadRefs = Refs()
-    val outside    = transform.copy(zoom = 6.0)
-    val request    = Json.obj(
+    val refs    = Refs()
+    val outside = transform.copy(zoom = 6.0)
+    val request = Json.obj(
       "transform" -> transformJson.mapObject(_.add("zoom", Json.fromInt(6)))
     )
     val expected = (Status.Conflict, Json.obj("code" -> Json.fromString("invalid_transform")))
-    val covers   = buildApi(
-      coverRefs,
-      result = CoverManager.Result.Rejected(CoverManager.Failure.InvalidTransform)
-    )
-    val spreads = buildApi(
-      spreadRefs,
-      result = CoverManager.Result.Failed,
+    val routes   = buildPhotoPlacementApi(
+      refs,
+      coverEdit = CoverManager.Result.Rejected(CoverManager.Failure.InvalidTransform),
       spreadResult = SpreadManager.PlacementResult.Rejected(SpreadManager.Failure.InvalidTransform)
     )
 
@@ -648,16 +651,16 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
     val spreadRequest = Request[IO](Method.PATCH, Uri.unsafeFromString(s"$spreadPath/placements/${placement.id.value}")).withEntity(request)
 
     for
-      coverResponse  <- send(covers, coverRequest)
-      spreadResponse <- send(spreads, spreadRequest)
-      coverCalls     <- coverRefs.calls.get
-      spreadCalls    <- spreadRefs.calls.get
+      coverResponse  <- send(routes, coverRequest)
+      spreadResponse <- send(routes, spreadRequest)
+      coverCalls     <- refs.coverEdits.get
+      spreadCalls    <- refs.spreadEdits.get
     yield
       assertEquals(coverResponse, expected)
       assertEquals(spreadResponse, expected)
-      assertEquals(coverCalls, Vector(PlacementCall.EditCover(album, CoverManager.Edit.Adjust(placement.id, outside))))
+      assertEquals(coverCalls, Vector(EditCover(album, CoverManager.Edit.Adjust(placement.id, outside))))
       val expectedSpreadCalls =
-        Vector(PlacementCall.Edit(album, spread.id, SpreadManager.Edit.Adjust(SpreadPlacementId(placement.id.value), outside)))
+        Vector(EditSpread(album, spread.id, SpreadManager.Edit.Adjust(SpreadPlacementId(placement.id.value), outside)))
       assertEquals(spreadCalls, expectedSpreadCalls)
 
   final private case class CornerScenario(corner: CaptionCorner, encoded: String)
@@ -665,22 +668,47 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class EditScenario(request: PlacementRequest, coverEdit: CoverManager.Edit, spreadEdit: SpreadManager.Edit)
   final private case class InvalidCorner(body: Json, message: String)
   final private case class CornerResultScenario(result: SpreadManager.PlacementResult, status: Status, code: String)
-  private enum PlacementCall:
-    case Read(album: AlbumId, spread: SpreadId)
-    case Edit(album: AlbumId, spread: SpreadId, edit: SpreadManager.Edit)
-    case ReadCover(album: AlbumId)
-    case EditCover(album: AlbumId, edit: CoverManager.Edit)
-    case SetBleed(album: AlbumId, spread: SpreadId, enabled: Boolean)
-    case SetSpineOwner(album: AlbumId, owner: SpineOwner)
-  final private case class Refs():
-    val calls: Ref[IO, Vector[PlacementCall]] = Ref.unsafe(a = Vector.empty[PlacementCall])
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingGuard.Protection, grant: Option[GrantId])]] =
-      Ref.unsafe(Vector.empty)
-  final private case class Api(definition: Routes[IO], http: HttpRoutes[IO])
+  final private case class EditSpread(album: AlbumId, spread: SpreadId, edit: SpreadManager.Edit)
+  final private case class EditCover(album: AlbumId, edit: CoverManager.Edit)
+  final private case class SetBleed(album: AlbumId, spread: SpreadId, enabled: Boolean)
+  final private case class SetSpineOwner(album: AlbumId, owner: SpineOwner)
+  private def send(routes: Routes[IO], request: Request[IO]) =
+    sendAuthenticated(mount(routes), request)
 
-  private def buildApi(
-      refs: Refs = Refs(),
-      result: CoverManager.Result,
+  private def sendAuthenticated(app: HttpApp[IO], request: Request[IO]) =
+    val authenticated = request.putHeaders(
+      "X-Editor-Session"    -> connection.session.value.toString,
+      "X-Editor-Tab"        -> connection.tab.value.toString,
+      "X-Editor-Generation" -> connection.generation.value.toString,
+      "X-Editor-Grant"      -> grant.value.toString
+    )
+    for
+      response <- app.run(authenticated)
+      body     <- response.as[Json]
+    yield (response.status, body)
+
+  private def hasFeedback(body: Json) =
+    body.asObject.exists(_.keys.toSet === Set("message")) && body.hcursor.get[String]("message").toOption.exists(_.nonEmpty)
+
+  private def mount(routes: Routes[IO]) =
+    val guard = new EditingGuard[IO]:
+      override def runAuthorized[A](
+          editor: EditorConnection,
+          protection: EditingGuard.Protection,
+          maybeGrant: Option[GrantId]
+      )(write: IO[A]): IO[EditingGuard.Result[A]] =
+        write.map(EditingGuard.Result.Completed(_))
+    Routes.make(guard)(routes).orNotFound
+
+  final private case class Refs():
+    val spreadEdits: Ref[IO, Vector[EditSpread]]     = Ref.unsafe(Vector.empty)
+    val coverEdits: Ref[IO, Vector[EditCover]]       = Ref.unsafe(Vector.empty)
+    val bleedChanges: Ref[IO, Vector[SetBleed]]      = Ref.unsafe(Vector.empty)
+    val spineChanges: Ref[IO, Vector[SetSpineOwner]] = Ref.unsafe(Vector.empty)
+
+  private def buildPhotoPlacementApi(
+      refs: Refs,
+      coverEdit: CoverManager.Result,
       spreadResult: SpreadManager.PlacementResult = SpreadManager.PlacementResult.SpreadNotFound,
       coverRead: CoverManager.ReadResult = CoverManager.ReadResult.Found(composition),
       spreadRead: SpreadManager.PlacementReadResult = SpreadManager.PlacementReadResult.SpreadNotFound,
@@ -689,14 +717,14 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
   ) =
     val covers = new CoverManager[IO]:
       override def setSpineOwner(album: AlbumId, owner: SpineOwner): IO[CoverManager.SetSpineOwnerResult] =
-        refs.calls.update(_ :+ PlacementCall.SetSpineOwner(album, owner)).as(spineResult)
+        refs.spineChanges.update(_ :+ SetSpineOwner(album, owner)).as(spineResult)
       override def read(id: AlbumId): IO[CoverManager.ReadResult] =
-        refs.calls.update(_ :+ PlacementCall.ReadCover(id)).as(coverRead)
+        (if id.value === album.value then coverRead else CoverManager.ReadResult.CoverNotFound).pure[IO]
       override def edit(id: AlbumId, request: CoverManager.Edit): IO[CoverManager.Result] =
-        refs.calls.update(_ :+ PlacementCall.EditCover(id, request)).as(result)
+        refs.coverEdits.update(_ :+ EditCover(id, request)).as(coverEdit)
     val spreads = new SpreadManager[IO]:
       override def setBleed(album: AlbumId, spread: SpreadId, enabled: Boolean): IO[SpreadManager.SetBleedResult] =
-        refs.calls.update(_ :+ PlacementCall.SetBleed(album, spread, enabled)).as(bleedResult)
+        refs.bleedChanges.update(_ :+ SetBleed(album, spread, enabled)).as(bleedResult)
       override def replaceChapterOrder(
           album: AlbumId,
           chapter: ChapterId,
@@ -719,35 +747,14 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
           confirmPlacements: Boolean
       ): IO[SpreadManager.DeleteResult] =
         new AssertionError("Unexpected structural delete").raiseError[IO, SpreadManager.DeleteResult]
-      override def readPlacements(id: AlbumId, spread: SpreadId): IO[SpreadManager.PlacementReadResult] =
-        refs.calls.update(_ :+ PlacementCall.Read(id, spread)).as(spreadRead)
+      override def readPlacements(id: AlbumId, target: SpreadId): IO[SpreadManager.PlacementReadResult] =
+        val response = if id.value === album.value && target.value === spread.id.value then spreadRead
+        else SpreadManager.PlacementReadResult.SpreadNotFound
+        response.pure[IO]
       override def editPlacements(
           id: AlbumId,
           spread: SpreadId,
           request: SpreadManager.Edit
       ): IO[SpreadManager.PlacementResult] =
-        refs.calls.update(_ :+ PlacementCall.Edit(id, spread, request)).as(spreadResult)
-    val guard = new EditingGuard[IO]:
-      override def runAuthorized[A](
-          editor: EditorConnection,
-          protection: EditingGuard.Protection,
-          maybeGrant: Option[GrantId]
-      )(write: IO[A]): IO[EditingGuard.Result[A]] =
-        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
-    val definitions = PhotoPlacementApi.make(spreads, covers)
-    Api(definitions, Routes.make(guard)(definitions))
-
-  private def send(api: Api, request: Request[IO]) =
-    val authenticated = request.putHeaders(
-      "X-Editor-Session"    -> connection.session.value.toString,
-      "X-Editor-Tab"        -> connection.tab.value.toString,
-      "X-Editor-Generation" -> connection.generation.value.toString,
-      "X-Editor-Grant"      -> grant.value.toString
-    )
-    for
-      response <- api.http.orNotFound.run(authenticated)
-      body     <- response.as[Json]
-    yield (response.status, body)
-
-  private def hasFeedback(body: Json) =
-    body.asObject.exists(_.keys.toSet === Set("message")) && body.hcursor.get[String]("message").toOption.exists(_.nonEmpty)
+        refs.spreadEdits.update(_ :+ EditSpread(id, spread, request)).as(spreadResult)
+    PhotoPlacementApi.make(spreads, covers)

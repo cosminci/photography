@@ -11,7 +11,6 @@ import org.typelevel.doobie.Fragment
 import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.app.config.SqliteConfig
 import photography.domain.layout.*
 import photography.ports.spread.SpreadTemplateRepository.*
 
@@ -182,7 +181,7 @@ final class SqliteSpreadTemplateRepositorySeamIntegrationTest extends CatsEffect
     for
       path <- Resource.make(acquireDatabase)(path => IO.blocking(Files.deleteIfExists(path)).void)
       _    <- FlywayMigrator.make[IO](path).evalMap(_.migrate)
-      xa   <- SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
+      xa   <- SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
     yield xa
 
   private def buildBox(x: Double, y: Double, width: Double, height: Double) =

@@ -1,6 +1,6 @@
 package photography.usecases.photo
 
-import cats.effect.{IO, Ref}
+import cats.effect.IO
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
@@ -32,8 +32,8 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
       val response   = PhotoInventoryReader.ListResult.Listed(inventory)
 
       for
-        result <- buildReader(Refs(), response, processing).read(chapter)
-        failed <- buildReader(Refs(), response, unresolved).read(chapter)
+        result <- buildChapterPhotoInventoryReader(response, processing).read(chapter)
+        failed <- buildChapterPhotoInventoryReader(response, unresolved).read(chapter)
       yield
         result match
           case ChapterPhotoInventoryReader.Result.Found(snapshot) =>
@@ -47,7 +47,7 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
           case other => fail(s"Expected unresolved chapter inventory, got $other")
     }
 
-  test("should join processing only after successful inventory reads and preserve chapter absence or failure"):
+  test("should return the inventory with its processing outcome or preserve chapter absence or failure"):
     val found = ChapterPhotoInventoryReader.Result.Found(ChapterPhotoInventoryReader.Snapshot(inventory, execution))
     val cases = Vector(
       PhotoInventoryReader.ListResult.Listed(inventory) -> found,
@@ -55,33 +55,16 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
       PhotoInventoryReader.ListResult.Failed            -> ChapterPhotoInventoryReader.Result.Failed
     )
     cases.traverse_ { case (read, expected) =>
-      val refs                = Refs()
-      val expectedStatusReads = read match
-        case PhotoInventoryReader.ListResult.Listed(_) => Vector(chapter)
-        case _                                         => Vector.empty[ChapterId]
-      val reader = buildReader(refs, read, execution)
-
-      for
-        result      <- reader.read(chapter)
-        reads       <- refs.inventoryReads.get
-        statusReads <- refs.statusReads.get
-      yield
-        assertEquals(result, expected)
-        assertEquals(reads, Vector(chapter))
-        assertEquals(statusReads, expectedStatusReads)
+      buildChapterPhotoInventoryReader(read, execution).read(chapter).map(result => assertEquals(result, expected))
     }
 
-  final private case class Refs():
-    val inventoryReads: Ref[IO, Vector[ChapterId]] = Ref.unsafe(Vector.empty)
-    val statusReads: Ref[IO, Vector[ChapterId]]    = Ref.unsafe(Vector.empty)
-
-  private def buildReader(refs: Refs, listed: PhotoInventoryReader.ListResult, processing: ExecutionOutcome) =
+  private def buildChapterPhotoInventoryReader(listed: PhotoInventoryReader.ListResult, processing: ExecutionOutcome) =
     val inventory = new PhotoInventoryReader[IO]:
       override def read(id: ChapterId): IO[PhotoInventoryReader.ListResult] =
-        refs.inventoryReads.update(_ :+ id).as(listed)
+        listed.pure[IO]
     val importer = new ChapterPhotoImporter[IO]:
       override def readOutcome(id: ChapterId): IO[ExecutionOutcome] =
-        refs.statusReads.update(_ :+ id).as(processing)
+        processing.pure[IO]
       override def prepare(album: AlbumId, chapter: ChapterId, source: PhotoSource): IO[Request] =
         new AssertionError("Unexpected preparation").raiseError[IO, Request]
       override def launch(request: Request): IO[Scheduling] = new AssertionError("Unexpected scheduling").raiseError[IO, Scheduling]

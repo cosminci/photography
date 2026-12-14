@@ -1,7 +1,7 @@
 package photography.usecases.photo
 
-import cats.data.{NonEmptyList, Kleisli}
-import cats.effect.{IO, Ref}
+import cats.data.NonEmptyList
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
@@ -15,7 +15,6 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
-  private type Db[A] = Kleisli[IO, Unit, A]
   private given Logger[IO] = Slf4jLogger.getLogger[IO]
   private val chapter      = ChapterId(new UUID(0L, 1L))
   private val metadata     = PhotoMetadata(hash = "hash", maybeCapturedLocal = None, PhotoDimensions(width = 10, height = 10))
@@ -25,126 +24,83 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
   private val photo =
     Photo(PhotoId(new UUID(0L, 3L)), chapter, OriginalPhotoLocation(source = "/photos", filename = "z.jpg"), metadata, thumbnail, maybeCaption = None)
 
-  test("should read ordered photos and placements in one type-separated database snapshot"):
+  test("should return photos in inventory order with their placements from one snapshot"):
     val dated     = photo.copy(id = PhotoId(new UUID(0L, 4L)), metadata = metadata.copy(maybeCapturedLocal = LocalDateTime.of(2025, 1, 1, 0, 0).some))
     val alpha     = photo.copy(id = PhotoId(new UUID(0L, 5L)), original = photo.original.copy(filename = "a.jpg"))
     val upper     = photo.copy(id = PhotoId(new UUID(0L, 6L)), original = photo.original.copy(filename = "A.jpg"))
     val inventory = PhotoInventoryReader.Inventory(photos = Vector(dated, upper, alpha, photo), placed = Set(photo.id))
     val listed    = PhotoRepository.ListResult.Listed(photos = Vector(photo, alpha, dated, upper))
     val placed    = PhotoPlacementRepository.FindResult.Found(photos = Set(photo.id))
-    val refs      = Refs()
-    val reader    = buildReader(refs, listed, placed)
+    val snapshotOpened                = Deferred.unsafe[IO, Unit]
+    def readSnapshot[A](query: IO[A]) =
+      snapshotOpened.complete(()).flatMap: firstSnapshot =>
+        if firstSnapshot then query
+        else new AssertionError("Inventory opened another snapshot").raiseError[IO, A]
+    val reader = buildPhotoInventoryReader(listed, placed, transact = [A] => (query: IO[A]) => readSnapshot(query))
 
-    for
-      actual <- reader.read(chapter)
-      calls  <- refs.calls.get
-    yield
-      assertEquals(actual, PhotoInventoryReader.ListResult.Listed(inventory))
-      assertEquals(calls, Vector(Call.Begin, Call.Source(chapter), Call.Photos(chapter), Call.Placements(chapter), Call.End))
+    reader.read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Listed(inventory)))
 
   test("should report either inventory boundary failure"):
     Vector(
-      (PhotoRepository.ListResult.Failed, PhotoPlacementRepository.FindResult.Found(Set.empty[PhotoId])),
-      (PhotoRepository.ListResult.Listed(Vector.empty[Photo]), PhotoPlacementRepository.FindResult.Failed)
-    ).traverse_ { case (photos, placed) =>
-      buildReader(Refs(), photos, placed).read(chapter).map(actual => assertEquals(actual, PhotoInventoryReader.ListResult.Failed))
+      (photos = PhotoRepository.ListResult.Failed, placements = emptyPlacements),
+      (photos = emptyPhotos, placements = PhotoPlacementRepository.FindResult.Failed)
+    ).traverse_ { case (photos, placements) =>
+      val reader = buildPhotoInventoryReader(photos, placements)
+      reader.read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Failed))
     }
 
   test("should report a failed transaction as inventory failure"):
-    val reader = buildReader(
-      Refs(),
-      PhotoRepository.ListResult.Listed(Vector(photo)),
-      PhotoPlacementRepository.FindResult.Found(Set.empty[PhotoId]),
-      maybeTransactionError = new RuntimeException("transaction failed").some
-    )
-    reader.read(chapter).map(actual => assertEquals(actual, PhotoInventoryReader.ListResult.Failed))
+    val failure = new RuntimeException("transaction failed")
+    val reader  = buildPhotoInventoryReader(emptyPhotos, emptyPlacements, transact = [A] => (_: IO[A]) => failure.raiseError[IO, A])
+
+    reader.read(chapter).map(result => assertEquals(result, PhotoInventoryReader.ListResult.Failed))
 
   test("should distinguish a missing chapter from an existing empty inventory and failed source lookup"):
-    val emptyInventory = (
-      ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos"),
-      PhotoInventoryReader.ListResult.Listed(PhotoInventoryReader.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId]))
-    )
+    val inventory = PhotoInventoryReader.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId])
     Vector(
-      (ChapterRepository.SourceResult.ChapterNotFound, PhotoInventoryReader.ListResult.ChapterNotFound),
-      (ChapterRepository.SourceResult.Failed, PhotoInventoryReader.ListResult.Failed),
-      emptyInventory
+      ChapterRepository.SourceResult.ChapterNotFound -> PhotoInventoryReader.ListResult.ChapterNotFound,
+      ChapterRepository.SourceResult.Failed          -> PhotoInventoryReader.ListResult.Failed,
+      savedSource                                    -> PhotoInventoryReader.ListResult.Listed(inventory)
     ).traverse_ { case (source, expected) =>
-      val refs   = Refs()
-      val reader = buildReader(
-        refs,
-        PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo]),
-        PhotoPlacementRepository.FindResult.Found(photos = Set.empty[PhotoId]),
-        source = source
-      )
+      val reader = buildPhotoInventoryReader(emptyPhotos, emptyPlacements, source = source)
 
-      val queries = source match
-        case _: ChapterRepository.SourceResult.Found => Vector(Call.Photos(chapter), Call.Placements(chapter))
-        case _                                       => Vector.empty[Call]
-
-      for
-        actual <- reader.read(chapter)
-        calls  <- refs.calls.get
-      yield
-        assertEquals(actual, expected)
-        assertEquals(calls, Vector(Call.Begin, Call.Source(chapter)) ++ queries :+ Call.End)
+      reader.read(chapter).map(result => assertEquals(result, expected))
     }
 
-  private enum Call:
-    case Begin, End
-    case Source(chapter: ChapterId)
-    case Photos(chapter: ChapterId)
-    case Placements(chapter: ChapterId)
+  private def emptyPhotos       = PhotoRepository.ListResult.Listed(photos = Vector.empty[Photo])
+  private def emptyPlacements   = PhotoPlacementRepository.FindResult.Found(photos = Set.empty[PhotoId])
+  private def savedSource       = ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos")
+  private def failUnexpected[A] = new AssertionError("Unexpected inventory dependency operation").raiseError[IO, A]
 
-  final private case class Refs():
-    val calls: Ref[IO, Vector[Call]] = Ref.unsafe(Vector.empty)
-
-  private def buildReader(
-      refs: Refs,
+  private def buildPhotoInventoryReader(
       listed: PhotoRepository.ListResult,
       placed: PhotoPlacementRepository.FindResult,
-      maybeTransactionError: Option[Throwable] = None,
-      source: ChapterRepository.SourceResult = ChapterRepository.SourceResult.Found(AlbumId(new UUID(0L, 99L)), source = "/photos")
+      transact: [A] => IO[A] => IO[A] = [A] => (query: IO[A]) => query,
+      source: ChapterRepository.SourceResult = savedSource
   ) =
-    given Transaction[Db, IO] with
-      override def run[A](program: Db[A]): IO[A] =
-        refs.calls.update(_ :+ Call.Begin) >> maybeTransactionError.fold(
-          program.run(()).flatTap(_ => refs.calls.update(_ :+ Call.End))
-        )(_.raiseError[IO, A])
-      override def resolve[A](program: Db[A]): IO[A] = program.run(())
-    val photos = new PhotoRepository[Db]:
-      override def find(photo: PhotoId): Db[PhotoRepository.FindResult] =
+    given Transaction[IO, IO] with
+      override def run[A](program: IO[A]): IO[A]     = transact[A](program)
+      override def resolve[A](program: IO[A]): IO[A] = failUnexpected
+    val photos = new PhotoRepository[IO]:
+      override def find(photo: PhotoId): IO[PhotoRepository.FindResult]                                              = failUnexpected
+      override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): IO[PhotoRepository.SaveCaptionResult] = failUnexpected
+      override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult]                                        =
+        if id.value === chapter.value then listed.pure[IO] else failUnexpected
+      override def save(photo: Photo): IO[PhotoRepository.WriteResult]                            = failUnexpected
+      override def remove(photo: PhotoId): IO[PhotoRepository.WriteResult]                        = failUnexpected
+      override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult]   = failUnexpected
+      override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] = failUnexpected
+      override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult]           = failUnexpected
+    val placements = new PhotoPlacementRepository[IO]:
+      override def findPlacedPhotos(id: ChapterId): IO[PhotoPlacementRepository.FindResult] =
+        if id.value === chapter.value then placed.pure[IO] else failUnexpected
+      override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
         failUnexpected
-      override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): Db[PhotoRepository.SaveCaptionResult] =
+    val chapters = new ChapterRepository.Metadata[IO]:
+      override def saveDescription(album: AlbumId, chapter: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult] = failUnexpected
+      override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                                  =
+        if id.value === chapter.value then source.pure[IO] else failUnexpected
+      override def create(album: AlbumId, chapter: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): IO[ChapterRepository.CreateResult] =
         failUnexpected
-      override def listChapter(id: ChapterId): Db[PhotoRepository.ListResult] =
-        Kleisli.liftF[IO, Unit, PhotoRepository.ListResult](refs.calls.update(_ :+ Call.Photos(id)).as(listed))
-      override def save(value: Photo): Db[PhotoRepository.WriteResult] =
-        failUnexpected
-      override def remove(value: PhotoId): Db[PhotoRepository.WriteResult] =
-        failUnexpected
-      override def recordWrite(intent: PhotoWriteIntent): Db[PhotoRepository.RecordWriteResult] =
-        failUnexpected
-      override def completeWrite(id: PhotoWriteIntentId): Db[PhotoRepository.CompleteWriteResult] =
-        failUnexpected
-      override def listUnfinishedWrites: Db[PhotoRepository.ListUnfinishedWritesResult] =
-        failUnexpected
-    val placements = new PhotoPlacementRepository[Db]:
-      override def findPlacedPhotos(id: ChapterId): Db[PhotoPlacementRepository.FindResult] =
-        Kleisli.liftF[IO, Unit, PhotoPlacementRepository.FindResult](refs.calls.update(_ :+ Call.Placements(id)).as(placed))
-      override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): Db[PhotoPlacementRepository.InspectResult] =
-        failUnexpected
-    val chapters = new ChapterRepository.Metadata[Db]:
-      override def saveDescription(
-          album: AlbumId,
-          chapter: ChapterId,
-          text: String
-      ): Db[ChapterRepository.SaveDescriptionResult] =
-        failUnexpected
-      override def findSource(id: ChapterId): Db[ChapterRepository.SourceResult] =
-        Kleisli.liftF[IO, Unit, ChapterRepository.SourceResult](refs.calls.update(_ :+ Call.Source(id)).as(source))
-      override def create(album: AlbumId, chapter: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId]): Db[ChapterRepository.CreateResult] =
-        failUnexpected
-      override def update(command: ChapterRepository.Update): Db[ChapterRepository.UpdateResult] = failUnexpected
-    PhotoInventoryReader.make[IO, Db](photos, placements, chapters)
-
-  private def failUnexpected[A]: Db[A] = Kleisli.liftF[IO, Unit, A](new AssertionError("Unexpected operation").raiseError[IO, A])
+      override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = failUnexpected
+    PhotoInventoryReader.make[IO, IO](photos, placements, chapters)

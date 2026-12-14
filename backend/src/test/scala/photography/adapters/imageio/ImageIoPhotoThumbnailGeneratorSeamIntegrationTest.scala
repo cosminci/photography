@@ -131,10 +131,10 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       val expectedClass = if action === ReadAction.ConstructionFailure then "javax.imageio.IIOException" else "java.io.EOFException"
       for
         content      <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
-        refs         <- buildRefs
-        readerResult <- buildObservedReader(refs, action, maybeReleaseFailure = maybeReleaseFailure).use(_ => generator.generate(content).attempt)
-        disposed     <- IO.delay(refs.disposed.get())
-        memory       <- IO.delay(refs.memoryInput.get())
+        probe        <- IO.delay(ReaderProbe())
+        readerResult <- buildObservedReader(probe, action, maybeReleaseFailure = maybeReleaseFailure).use(_ => generator.generate(content).attempt)
+        disposed     <- IO.delay(probe.disposed.get())
+        memory       <- IO.delay(probe.memoryInput.get())
       yield
         if expectedFailure then assertEquals(readerResult.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
         else
@@ -161,15 +161,15 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
     val reached     = new CountDownLatch(1)
     val resumeLatch = new CountDownLatch(1)
 
-    val resources =
+    val readerProbe = ReaderProbe()
+    val resources   =
       for
         content <- Resource.eval(IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false)))
-        refs    <- Resource.eval(buildRefs)
         runtime <- buildRuntime
-        _       <- buildObservedReader(refs, ReadAction.Paused(reached = reached, resumeLatch = resumeLatch), maybeReleaseFailure = None)
-      yield (content, refs, runtime)
+        _       <- buildObservedReader(readerProbe, ReadAction.Paused(reached = reached, resumeLatch = resumeLatch), maybeReleaseFailure = None)
+      yield (content, runtime)
 
-    resources.use { case (content, refs, runtime) =>
+    resources.use { case (content, runtime) =>
       val generation     = ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Standard).generate(content)
       val computeContext = IO.cede.as("compute progressed")
       val probe          = IO.fromCompletableFuture(IO.delay(computeContext.unsafeToCompletableFuture()(using runtime))).timeout(5.seconds)
@@ -185,7 +185,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         yield
           assertEquals(progress, "compute progressed")
           assertEquals(requireGenerated(result).metadata.quality, ThumbnailQuality.Standard)
-          assert(refs.disposed.get())
+          assert(readerProbe.disposed.get())
     }
 
   test("should release the memory-backed JPEG encoder on write failures without hiding unexpected errors"):
@@ -198,9 +198,9 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       val expectedClass = if action === WriteAction.ConstructionFailure then "javax.imageio.IIOException" else "java.io.EOFException"
       for
         content      <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
-        refs         <- buildRefs
-        writerResult <- buildObservedWriter(refs, action).use(_ => generator.generate(content).attempt)
-        _            <- IO.blocking(refs.maybeOutput.get().foreach(output => intercept[IOException](output.getStreamPosition)))
+        probe        <- IO.delay(WriterProbe())
+        writerResult <- buildObservedWriter(probe, action).use(_ => generator.generate(content).attempt)
+        _            <- IO.blocking(probe.maybeOutput.get().foreach(output => intercept[IOException](output.getStreamPosition)))
       yield
         action match
           case WriteAction.Unexpected(error) => assertEquals(writerResult, error.asLeft[GenerationResult])
@@ -210,17 +210,18 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
             val error = writerResult.swap.toOption.getOrElse(fail("Expected empty output to fail generation"))
             assertEquals(error.getClass, classOf[IllegalArgumentException])
           case _ => assertEquals(writerResult.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
-        assertEquals(refs.writerDisposed.get(), action =!= WriteAction.ConstructionFailure)
-        assertEquals(refs.memoryOutput.get(), action =!= WriteAction.ConstructionFailure)
+        assertEquals(probe.disposed.get(), action =!= WriteAction.ConstructionFailure)
+        assertEquals(probe.memoryOutput.get(), action =!= WriteAction.ConstructionFailure)
     }
 
-  final private case class Refs(
-      disposed: AtomicBoolean,
-      memoryInput: AtomicBoolean,
-      writerDisposed: AtomicBoolean,
-      memoryOutput: AtomicBoolean,
-      maybeOutput: AtomicReference[Option[ImageOutputStream]]
-  )
+  final private class ReaderProbe:
+    val disposed    = new AtomicBoolean(false)
+    val memoryInput = new AtomicBoolean(false)
+
+  final private class WriterProbe:
+    val disposed     = new AtomicBoolean(false)
+    val memoryOutput = new AtomicBoolean(false)
+    val maybeOutput  = new AtomicReference[Option[ImageOutputStream]](None)
 
   private def requireGenerated(result: GenerationResult) =
     result match
@@ -293,16 +294,6 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       marked.take(2) ++ app1 ++ marked.drop(2)
     PhotoContent(bytes = encoded.toVector.refineUnsafe[MinLength[1]])
 
-  private def buildRefs =
-    IO.delay:
-      Refs(
-        disposed = new AtomicBoolean(false),
-        memoryInput = new AtomicBoolean(false),
-        writerDisposed = new AtomicBoolean(false),
-        memoryOutput = new AtomicBoolean(false),
-        maybeOutput = new AtomicReference(None)
-      )
-
   private enum ReadAction:
     case Decode, IoFailure, ConstructionFailure
     case Unexpected(error: CompletionException)
@@ -315,7 +306,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
   private given Eq[ReadAction]  = Eq.fromUniversalEquals
   private given Eq[WriteAction] = Eq.fromUniversalEquals
 
-  private def buildObservedReader(refs: Refs, action: ReadAction, maybeReleaseFailure: Option[CompletionException]) =
+  private def buildObservedReader(probe: ReaderProbe, action: ReadAction, maybeReleaseFailure: Option[CompletionException]) =
     ImageIOTestHelpers.register(classOf[ImageReaderSpi]) {
       val registry  = IIORegistry.getDefaultInstance
       val delegates = registry.getServiceProviders(classOf[ImageReaderSpi], true).asScala.toVector
@@ -332,11 +323,11 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         if action === ReadAction.ConstructionFailure then
           val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
         val delegate = Option(jpeg.createReaderInstance()).getOrElse(fail("JDK JPEG reader missing"))
-        new ObservedReader(provider, delegate, refs, action, maybeReleaseFailure = maybeReleaseFailure)
+        new ObservedReader(provider, delegate, probe, action, maybeReleaseFailure = maybeReleaseFailure)
       }
     }
 
-  private def buildObservedWriter(refs: Refs, action: WriteAction) =
+  private def buildObservedWriter(probe: WriterProbe, action: WriteAction) =
     ImageIOTestHelpers.register(classOf[ImageWriterSpi]) {
       val registry  = IIORegistry.getDefaultInstance
       val delegates = registry.getServiceProviders(classOf[ImageWriterSpi], true).asScala.toVector
@@ -346,11 +337,12 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         if action === WriteAction.ConstructionFailure then
           val _ = new DataInputStream(new ByteArrayInputStream(Array.emptyByteArray)).readByte()
         val delegate = Option(jpeg.createWriterInstance()).getOrElse(fail("JDK JPEG writer missing"))
-        new ObservedWriter(provider, delegate, refs, action)
+        new ObservedWriter(provider, delegate, probe, action)
       }
     }
 
-  final private class ObservedWriter(provider: ImageWriterSpi, delegate: ImageWriter, refs: Refs, action: WriteAction) extends ImageWriter(provider):
+  final private class ObservedWriter(provider: ImageWriterSpi, delegate: ImageWriter, probe: WriterProbe, action: WriteAction)
+      extends ImageWriter(provider):
     private val observed = new AtomicBoolean(false)
 
     override def write(metadata: IIOMetadata, image: IIOImage, parameters: ImageWriteParam): Unit =
@@ -359,8 +351,8 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         observed.set(true)
         val output = getOutput match
           case output: ImageOutputStream =>
-            refs.maybeOutput.set(output.some)
-            refs.memoryOutput.set(output.isCachedMemory && !output.isCachedFile)
+            probe.maybeOutput.set(output.some)
+            probe.memoryOutput.set(output.isCachedMemory && !output.isCachedFile)
             output
           case _ => fail("Expected a memory-backed JPEG output stream")
         action match
@@ -381,19 +373,19 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
     override def convertImageMetadata(metadata: IIOMetadata, image: ImageTypeSpecifier, parameters: ImageWriteParam): IIOMetadata =
       delegate.convertImageMetadata(metadata, image, parameters)
     override def dispose(): Unit =
-      if observed.get() then refs.writerDisposed.set(true)
+      if observed.get() then probe.disposed.set(true)
       delegate.dispose()
 
   final private class ObservedReader(
       provider: ImageReaderSpi,
       delegate: ImageReader,
-      refs: Refs,
+      probe: ReaderProbe,
       action: ReadAction,
       maybeReleaseFailure: Option[CompletionException]
   ) extends ImageReader(provider):
     override def read(index: Int, parameters: ImageReadParam): BufferedImage =
       getInput match
-        case stream: ImageInputStream => refs.memoryInput.set(stream.isCachedMemory && !stream.isCachedFile)
+        case stream: ImageInputStream => probe.memoryInput.set(stream.isCachedMemory && !stream.isCachedFile)
         case _                        => fail("Expected a memory-backed image stream")
       action match
         case ReadAction.Decode                       => ()
@@ -413,7 +405,7 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
     override def getStreamMetadata(): IIOMetadata          = delegate.getStreamMetadata()
     override def getImageMetadata(index: Int): IIOMetadata = delegate.getImageMetadata(index)
     override def dispose(): Unit                           =
-      refs.disposed.set(true)
+      probe.disposed.set(true)
       delegate.dispose()
       maybeReleaseFailure.foreach(error => CompletableFuture.failedFuture[Unit](error).join())
 

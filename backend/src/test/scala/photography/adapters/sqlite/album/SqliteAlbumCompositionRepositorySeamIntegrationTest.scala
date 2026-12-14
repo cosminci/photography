@@ -10,7 +10,6 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.app.config.SqliteConfig
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.SpreadId
 import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Failure, Member, OpeningResult}
@@ -153,5 +152,5 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
     for
       path <- Resource.make(allocate)(path => IO.blocking(Files.deleteIfExists(path)).void)
       _    <- FlywayMigrator.make[IO](path).evalMap(_.migrate)
-      xa   <- SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
+      xa   <- SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
     yield xa

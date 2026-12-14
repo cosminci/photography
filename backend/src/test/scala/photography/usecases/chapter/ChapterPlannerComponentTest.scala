@@ -2,7 +2,8 @@ package photography.usecases.chapter
 import photography.ports.spread.SpreadTemplateRepository
 
 import cats.data.NonEmptyList
-import cats.effect.{IO, Ref}
+import cats.effect.IO
+import cats.effect.std.Queue
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
@@ -19,24 +20,62 @@ import java.time.LocalDate
 import java.util.UUID
 
 final class ChapterPlannerComponentTest extends CatsEffectSuite:
-  private val country   = Country(CountryId(new UUID(0L, 2L)), code = "JP", name = "Japan", AbsoluteLocation(Path.of("/flags/jp.svg")))
-  private val countries = NonEmptyList.of(country.id, CountryId(new UUID(0L, 6L)))
-  private val box       = SlotBox(x = 0.0, y = 0.0, width = 100.0, height = 100.0)
-  private val inset     = SlotBox(x = 10.0, y = 20.0, width = 30.0, height = 40.0)
-  private val template  =
-    SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 3L)), name = "Opening", photoSlots = Vector(box, inset), textSlot = box)
-  private val openingPhotoSlots = Vector(
-    SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), box, bleed = Set.empty),
-    SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 4L)), inset, bleed = Set.empty)
-  )
-  private val opening = Spread.ChapterStart(
+  test("should plan a complete empty opening from the first template and resolve Home to the album year"):
+    val countryIds = NonEmptyList.of(CountryId(new UUID(0L, 2L)), CountryId(new UUID(0L, 6L)))
+    val fullPage   = SlotBox(x = 0.0, y = 0.0, width = 100.0, height = 100.0)
+    val insetBox   = SlotBox(x = 10.0, y = 20.0, width = 30.0, height = 40.0)
+    val first      =
+      SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 3L)), name = "Opening", photoSlots = Vector(fullPage, insetBox), textSlot = fullPage)
+    val second     = first.copy(id = SpreadTemplateId(new UUID(0L, 30L)), textSlot = insetBox)
+    val openings   = ListChapterStartTemplatesResult.Listed(NonEmptyList.of(first, second))
+    val photoSlots = Vector(
+      SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), fullPage, bleed = Set.empty),
+      SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 4L)), insetBox, bleed = Set.empty)
+    )
+    val expectedOpening = Spread.ChapterStart(
+      SpreadId(new UUID(0L, 2L)),
+      first.id,
+      photoSlots,
+      textSlot = SpreadSlot.Text(TextSpreadSlotId(new UUID(0L, 5L)), fullPage),
+      placements = Vector.empty[SpreadPlacement]
+    )
+
+    Vector((2024: AlbumYear, 366: VisitDays), (2026: AlbumYear, 365: VisitDays)).traverse_ { case (year, days) =>
+      val ids    = (1L to 5L).map(value => new UUID(0L, value)).toVector
+      val period = VisitPeriod(firstDay = LocalDate.of(year, 1, 1), days = days)
+      val album  = PlanningSnapshot(year, chapters = Vector.empty[ChapterMetadata], spreadCount = 1)
+      val home   = ChapterRepository.NewChapter(
+        ChapterId(new UUID(0L, 1L)),
+        name = "Home",
+        countries = countryIds,
+        period,
+        description = "",
+        sourceFolder = "/photos/home",
+        opening = expectedOpening
+      )
+
+      Queue.unbounded[IO, UUID].flatMap: openingIds =>
+        val generatedId = openingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged opening ID")))
+        val planner     = buildChapterPlanner(chapterStartTemplates = openings.pure[IO], generatedId = generatedId)
+
+        val plan = planner.planCreation(album, name = "Home", countries = countryIds, Period.AlbumYear, folder = "/photos/home")
+        (ids.traverse_(openingIds.offer) >> plan).map: result =>
+          assertEquals(result, CreationResult.Planned(home, order = NonEmptyList.one(home.id)))
+    }
+
+  private def country   = Country(CountryId(new UUID(0L, 2L)), code = "JP", name = "Japan", AbsoluteLocation(Path.of("/flags/jp.svg")))
+  private def countries = NonEmptyList.of(country.id, CountryId(new UUID(0L, 6L)))
+  private def box       = SlotBox(x = 0.0, y = 0.0, width = 100.0, height = 100.0)
+  private def template  =
+    SpreadTemplate.ChapterStart(SpreadTemplateId(new UUID(0L, 3L)), name = "Opening", photoSlots = Vector(box), textSlot = box)
+  private def opening = Spread.ChapterStart(
     SpreadId(new UUID(0L, 2L)),
     template.id,
-    photoSlots = openingPhotoSlots,
-    textSlot = SpreadSlot.Text(TextSpreadSlotId(new UUID(0L, 5L)), box),
+    photoSlots = Vector(SpreadSlot.Photo(PhotoSpreadSlotId(new UUID(0L, 3L)), box, bleed = Set.empty)),
+    textSlot = SpreadSlot.Text(TextSpreadSlotId(new UUID(0L, 4L)), box),
     placements = Vector.empty[SpreadPlacement]
   )
-  private val chapter =
+  private def chapter =
     val destination = Destination(name = "Kyoto", countries = NonEmptyList.one(country))
     val period      = VisitPeriod(firstDay = LocalDate.of(2026, 5, 1), days = 2)
     ChapterMetadata(
@@ -46,7 +85,7 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
       sourceFolder = "/photos/kyoto",
       description = ""
     )
-  private val newChapter = ChapterRepository.NewChapter(
+  private def newChapter = ChapterRepository.NewChapter(
     ChapterId(new UUID(0L, 1L)),
     name = "Kyoto",
     countries,
@@ -56,45 +95,32 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
     opening
   )
 
-  test("should plan a complete empty opening from the first template and resolve Home to the album year"):
-    Vector((2024: AlbumYear, 366: VisitDays), (2026: AlbumYear, 365: VisitDays)).traverse_ { case (year, days) =>
-      val planning         = buildPlanning()
-      val expected         = VisitPeriod(firstDay = LocalDate.of(year, 1, 1), days = days)
-      val home             = chapter.copy(destination = chapter.destination.copy(name = "Home"), period = expected)
-      val saved            = PlanningSnapshot(year, chapters = Vector(home), spreadCount = 2)
-      val updatePlan       = planning.planUpdate(saved, home.id, name = "Home", Period.AlbumYear, home.sourceFolder)
-      val expectedUpdate   = ChapterPlanner.UpdatePlan(home.sourceFolder, expected, order = NonEmptyList.one(home.id))
-      val created          = newChapter.copy(name = "Home", period = expected, sourceFolder = "/photos/home")
-      val expectedCreation = CreationResult.Planned(created, order = NonEmptyList.one(created.id))
+  test("should resolve edits to Home against both leap and ordinary album years"):
+    Vector((2024: AlbumYear, 366: VisitDays), (2026: AlbumYear, 365: VisitDays)).foreach { case (year, days) =>
+      val planner = buildChapterPlanner()
+      val period  = VisitPeriod(firstDay = LocalDate.of(year, 1, 1), days = days)
+      val home    = chapter.copy(destination = chapter.destination.copy(name = "Home"), period = period)
+      val saved   = PlanningSnapshot(year, chapters = Vector(home), spreadCount = 2)
 
-      val result =
-        planning.planCreation(
-          PlanningSnapshot(year, chapters = Vector.empty[ChapterMetadata], spreadCount = 1),
-          name = "Home",
-          countries,
-          Period.AlbumYear,
-          folder = "/photos/home"
-        )
+      val result = planner.planUpdate(saved, home.id, name = "Home", Period.AlbumYear, home.sourceFolder)
 
-      result.map: actual =>
-        assertEquals(actual, expectedCreation)
-        assertEquals(updatePlan, UpdateResult.Planned(expectedUpdate))
+      assertEquals(result, UpdateResult.Planned(ChapterPlanner.UpdatePlan(home.sourceFolder, period, order = NonEmptyList.one(home.id))))
     }
 
   test("should plan edits from saved identity and source facts without conflicting with the edited chapter"):
-    val planning      = buildPlanning()
+    val planner       = buildChapterPlanner()
     val chapters      = Vector(chapter)
     val period        = Period.Dates(chapter.period)
     val expectedOrder = NonEmptyList.one(chapter.id)
     val expected      = ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, order = expectedOrder)
     val album         = PlanningSnapshot(year = 2026, chapters = chapters, spreadCount = 2)
 
-    val unchanged = planning.planUpdate(album, chapter.id, name = "Kyoto", period, chapter.sourceFolder)
-    val changed   = planning.planUpdate(album, chapter.id, name = "Kyoto", period, folder = "/photos/new")
-    val missing = planning.planUpdate(album.copy(chapters = Vector.empty[ChapterMetadata]), chapter.id, name = "Kyoto", period, chapter.sourceFolder)
-    val home    = chapter.copy(destination = chapter.destination.copy(name = "Home"))
+    val unchanged = planner.planUpdate(album, chapter.id, name = "Kyoto", period, chapter.sourceFolder)
+    val changed   = planner.planUpdate(album, chapter.id, name = "Kyoto", period, folder = "/photos/new")
+    val missing   = planner.planUpdate(album.copy(chapters = Vector.empty[ChapterMetadata]), chapter.id, name = "Kyoto", period, chapter.sourceFolder)
+    val home      = chapter.copy(destination = chapter.destination.copy(name = "Home"))
     val typeChanges = Vector((chapter, "Home": DestinationName), (home, "Kyoto": DestinationName)).map { case (existing, name) =>
-      planning.planUpdate(album.copy(chapters = Vector(existing)), existing.id, name, Period.AlbumYear, folder = "/photos/new")
+      planner.planUpdate(album.copy(chapters = Vector(existing)), existing.id, name, Period.AlbumYear, folder = "/photos/new")
     }
 
     assertEquals(unchanged, UpdateResult.Planned(expected))
@@ -103,7 +129,6 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
     assertEquals(typeChanges, Vector.fill(2)(UpdateResult.Rejected(ChapterConflict.TypeChange)))
 
   test("should order ordinary chapters by start, duration and identity before Home"):
-    val planning = buildPlanning()
     val shorter  = chapter.copy(id = ChapterId(new UUID(0L, 8L)), period = chapter.period.copy(days = 1))
     val tied     = shorter.copy(id = ChapterId(new UUID(0L, 9L)))
     val later    = chapter.copy(id = ChapterId(new UUID(0L, 10L)), period = chapter.period.copy(firstDay = LocalDate.of(2026, 5, 2)))
@@ -112,17 +137,22 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
     val expected = NonEmptyList.of(shorter.id, tied.id, chapter.id, later.id, home.id)
     val album    = PlanningSnapshot(year = 2026, chapters = chapters, spreadCount = 6)
 
-    val result =
-      planning.planUpdate(album, chapter.id, name = "Kyoto", Period.Dates(chapter.period), folder = "/photos/new")
+    val ids = (1L to 4L).map(value => new UUID(0L, value)).toVector
 
-    planning.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), folder = "/photos/new").map:
-      case CreationResult.Planned(created, order) =>
-        assertEquals(order, NonEmptyList.of(shorter.id, tied.id, created.id, chapter.id, later.id, home.id))
-        assertEquals(result, UpdateResult.Planned(ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, order = expected)))
-      case other => fail(s"Expected an ordered creation plan, got $other")
+    Queue.unbounded[IO, UUID].flatMap: openingIds =>
+      val generatedId = openingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged opening ID")))
+      val planner     = buildChapterPlanner(generatedId = generatedId)
+      val result      = planner.planUpdate(album, chapter.id, name = "Kyoto", Period.Dates(chapter.period), folder = "/photos/new")
+
+      val plan = planner.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), folder = "/photos/new")
+      (ids.traverse_(openingIds.offer) >> plan).map:
+        case CreationResult.Planned(created, order) =>
+          assertEquals(order, NonEmptyList.of(shorter.id, tied.id, created.id, chapter.id, later.id, home.id))
+          assertEquals(result, UpdateResult.Planned(ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, order = expected)))
+        case other => fail(s"Expected an ordered creation plan, got $other")
 
   test("should prioritize Home conflicts over occupied sources for creation and edits"):
-    val planning  = buildPlanning()
+    val planner   = buildChapterPlanner()
     val edited    = chapter.copy(id = ChapterId(new UUID(0L, 20L)), sourceFolder = "/photos/edited")
     val fullYear  = VisitPeriod(LocalDate.of(2026, 1, 1), days = 365)
     val home      = edited.copy(destination = edited.destination.copy(name = "Home"), period = chapter.period.copy(days = 365))
@@ -138,42 +168,48 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
       val album      = PlanningSnapshot(year = 2026, chapters = Vector(existing), spreadCount = 2)
       val period     = Period.Dates(proposed.period)
       val saved      = album.chapters :+ proposed.copy(period = fullYear)
-      val updatePlan = planning.planUpdate(album.copy(chapters = saved), proposed.id, proposed.destination.name, period, existing.sourceFolder)
+      val updatePlan = planner.planUpdate(album.copy(chapters = saved), proposed.id, proposed.destination.name, period, existing.sourceFolder)
 
-      planning.planCreation(album, proposed.destination.name, countries, period, existing.sourceFolder).map: actual =>
+      planner.planCreation(album, proposed.destination.name, countries, period, existing.sourceFolder).map: actual =>
         assertEquals(actual, CreationResult.Rejected(conflict))
         assertEquals(updatePlan, UpdateResult.Rejected(conflict))
     }
 
   test("should admit the last opening but keep edits available at capacity"):
-    val planning  = buildPlanning()
     val album     = PlanningSnapshot(year = 2026, chapters = Vector(chapter), spreadCount = 64)
     val period    = Period.Dates(chapter.period)
     val fullAlbum = album.copy(spreadCount = 65)
     val expected  = UpdateResult.Planned(ChapterPlanner.UpdatePlan(chapter.sourceFolder, chapter.period, NonEmptyList.one(chapter.id)))
 
-    for
-      admitted <- planning.planCreation(album, name = "Kyoto", countries, period, folder = "/photos/new")
-      full     <- planning.planCreation(fullAlbum, name = "Home", countries, period, folder = chapter.sourceFolder)
-    yield
-      assertEquals(admitted, CreationResult.Planned(newChapter, NonEmptyList.of(newChapter.id, chapter.id)))
-      assertEquals(full, CreationResult.Rejected(ChapterConflict.AtCapacity))
-      assertEquals(planning.planUpdate(fullAlbum, chapter.id, name = "Kyoto", period, folder = "/photos/new"), expected)
+    val ids = Vector(newChapter.id.value, opening.id.value, new UUID(0L, 3L), opening.textSlot.id.value)
+
+    Queue.unbounded[IO, UUID].flatMap: openingIds =>
+      val generatedId = openingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged opening ID")))
+      val planner     = buildChapterPlanner(generatedId = generatedId)
+
+      for
+        _        <- ids.traverse_(openingIds.offer)
+        admitted <- planner.planCreation(album, name = "Kyoto", countries, period, folder = "/photos/new")
+        full     <- planner.planCreation(fullAlbum, name = "Home", countries, period, folder = chapter.sourceFolder)
+      yield
+        assertEquals(admitted, CreationResult.Planned(newChapter, NonEmptyList.of(newChapter.id, chapter.id)))
+        assertEquals(full, CreationResult.Rejected(ChapterConflict.AtCapacity))
+        assertEquals(planner.planUpdate(fullAlbum, chapter.id, name = "Kyoto", period, folder = "/photos/new"), expected)
 
   test("should report unavailable opening templates instead of producing a partial plan"):
-    val planning = buildPlanning(available = ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure))
-    val album    = PlanningSnapshot(year = 2026, chapters = Vector.empty[ChapterMetadata], spreadCount = 1)
+    val unavailable = ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure)
+    val planner     = buildChapterPlanner(unavailable.pure[IO])
+    val album       = PlanningSnapshot(year = 2026, chapters = Vector.empty[ChapterMetadata], spreadCount = 1)
 
-    planning.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), chapter.sourceFolder)
+    planner.planCreation(album, name = "Kyoto", countries, Period.Dates(chapter.period), chapter.sourceFolder)
       .map(actual => assertEquals(actual, CreationResult.Failed))
 
-  private def buildPlanning(
-      available: ListChapterStartTemplatesResult =
-        ListChapterStartTemplatesResult.Listed(NonEmptyList.of(template, template.copy(id = SpreadTemplateId(new UUID(0L, 30L)), textSlot = inset)))
+  private def buildChapterPlanner(
+      chapterStartTemplates: IO[ListChapterStartTemplatesResult] = ListChapterStartTemplatesResult.Listed(NonEmptyList.one(template)).pure[IO],
+      generatedId: IO[UUID] = new AssertionError("Unexpected chapter ID generation").raiseError[IO, UUID]
   ) =
     given IdGenerator[IO] with
-      private val next                  = Ref.unsafe[IO, Long](1L)
-      override def generateId: IO[UUID] = next.getAndUpdate(_ + 1L).map(value => new UUID(0L, value))
+      override def generateId: IO[UUID] = generatedId
     val templates = new SpreadTemplateRepository[IO]:
       override def listPhotosOnlyTemplates: IO[SpreadTemplateRepository.ListPhotosOnlyTemplatesResult] =
         new AssertionError("Unexpected photo templates").raiseError[IO, SpreadTemplateRepository.ListPhotosOnlyTemplatesResult]
@@ -181,5 +217,5 @@ final class ChapterPlannerComponentTest extends CatsEffectSuite:
         new AssertionError("Unexpected template lookup").raiseError[IO, SpreadTemplateRepository.FindTemplateResult]
       override def listAlbumStartTemplates: IO[ListAlbumStartTemplatesResult] =
         new AssertionError("Unexpected album templates").raiseError[IO, ListAlbumStartTemplatesResult]
-      override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = available.pure[IO]
+      override def listChapterStartTemplates: IO[ListChapterStartTemplatesResult] = chapterStartTemplates
     ChapterPlanner.make(templates)

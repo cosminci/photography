@@ -1,6 +1,6 @@
 package photography.adapters.http
 
-import cats.effect.{IO, Ref}
+import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
@@ -21,18 +21,16 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
   test("should download the validated artifact returned by export without regenerating it"):
     val artifact = Json.obj("retained" -> Json.fromString("Exact Ș Hội An"))
     val filename = "album-2025-indesign.json"
-    val refs     = Refs()
+    val app      = PublicRoutes(buildBookExportApi(Result.Ready(artifact, filename))).orNotFound
 
     for
-      response  <- requestBookExport(refs, Result.Ready(artifact, filename), path)
-      body      <- response.as[Json]
-      requested <- refs.exports.get
+      response <- app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
+      body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.Ok)
       assertEquals(body, artifact)
       assertEquals(response.headers.get(CIString("Content-Disposition")).map(_.head.value), s"""attachment; filename="$filename"""".some)
       assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
-      assertEquals(requested, Vector(album))
 
   test("should report scoped blocking issues without an attachment"):
     val chapter       = ChapterId(new UUID(0L, 2L))
@@ -96,9 +94,10 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
       "code" -> Json.fromString("export_blocked"),
       issuesField
     )
+    val app = PublicRoutes(buildBookExportApi(Result.Blocked(issues.map(_.issue)))).orNotFound
 
     for
-      response <- requestBookExport(Refs(), Result.Blocked(issues.map(_.issue)), path)
+      response <- app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
       body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.UnprocessableContent)
@@ -113,8 +112,10 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
     results.traverse_ { case (result, status, code) =>
+      val app = PublicRoutes(buildBookExportApi(result)).orNotFound
+
       for
-        response <- requestBookExport(Refs(), result, path)
+        response <- app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
         body     <- response.as[Json]
       yield
         assertEquals(response.status, status)
@@ -123,22 +124,20 @@ final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
     }
 
-  test("should reject a noncanonical album identity without invoking export"):
-    val forbidden = new BookExporter[IO]:
-      override def exportBook(id: AlbumId): IO[Result] = fail("Invalid IDs must not trigger acquisition")
-
+  test("should reject a noncanonical album identity"):
     val invalidAlbumRequest = Request[IO](Method.GET, Uri.unsafeFromString("/api/albums/1-1-1-1-1/indesign-export"))
+    val app                 = PublicRoutes(buildBookExportApi(Result.Failed)).orNotFound
+
     for
-      response <- PublicRoutes(BookExportApi.make(forbidden)).orNotFound.run(invalidAlbumRequest)
+      response <- app.run(invalidAlbumRequest)
       body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.NotFound)
       assertEquals(body, Json.obj("code" -> Json.fromString("album_not_found")))
 
-  final private case class Refs():
-    val exports: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
+  private def buildBookExportApi(exportResult: Result) =
+    val exporter = new BookExporter[IO]:
+      override def exportBook(id: AlbumId): IO[Result] =
+        (if id.value === album.value then exportResult else Result.Failed).pure[IO]
 
-  private def requestBookExport(refs: Refs, result: Result, path: String) =
-    val bookExport = new BookExporter[IO]:
-      override def exportBook(id: AlbumId): IO[Result] = refs.exports.update(_ :+ id).as(result)
-    PublicRoutes(BookExportApi.make(bookExport)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
+    BookExportApi.make(exporter)

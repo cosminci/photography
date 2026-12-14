@@ -2,7 +2,7 @@ package photography.usecases.photo
 
 import photography.ports.album.AlbumRepository.{MetadataReader, Metadata, MetadataResult, Failure}
 
-import cats.effect.{Deferred, IO, Ref}
+import cats.effect.{Deferred, IO}
 import cats.effect.std.Queue
 import cats.syntax.all.*
 import fs2.Stream
@@ -18,13 +18,10 @@ import io.github.iltotore.iron.autoRefine
 
 final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]
-  private given IdGenerator[IO] with
-    private val next                  = Ref.unsafe[IO, Long](100L)
-    override def generateId: IO[UUID] = next.getAndUpdate(_ + 1).map(value => new UUID(0L, value))
-  private val album   = AlbumId(new UUID(0L, 1L))
-  private val chapter = ChapterId(new UUID(0L, 2L))
-  private val other   = ChapterId(new UUID(0L, 3L))
-  private val saved   = Metadata(album, year = 2026, title = "Delivery", synopsis = "", Author.all, Instant.EPOCH)
+  private val album        = AlbumId(new UUID(0L, 1L))
+  private val chapter      = ChapterId(new UUID(0L, 2L))
+  private val other        = ChapterId(new UUID(0L, 3L))
+  private val saved        = Metadata(album, year = 2026, title = "Delivery", synopsis = "", Author.all, Instant.EPOCH)
 
   Vector(
     (metadata = MetadataResult.NotFound, expected = SubscribeResult.AlbumNotFound[IO]()),
@@ -32,18 +29,18 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
   ).foreach { case (metadata, expected) =>
     test(s"should return $expected for $metadata before allocating a subscription"):
       for
-        eventPublisher <- AlbumPhotoEventPublisher.make(buildAlbums(metadata.pure[IO]))
+        eventPublisher <- buildAlbumPhotoEventPublisher(metadata.pure[IO])
         subscribed     <- eventPublisher.subscribe(album)
       yield assertEquals(subscribed, expected)
   }
 
   test("should expose unexpected metadata acquisition failure before allocating a subscription"):
-    AlbumPhotoEventPublisher.make(buildAlbums(new IllegalStateException("lookup").raiseError[IO, MetadataResult])).flatMap(_.subscribe(album))
+    buildAlbumPhotoEventPublisher(new IllegalStateException("lookup").raiseError[IO, MetadataResult]).flatMap(_.subscribe(album))
       .map(result => assertEquals(result, SubscribeResult.Failed[IO]()))
 
   test("should register before acknowledgement, coalesce chapter changes, isolate albums and release canceled subscribers"):
     for
-      eventPublisher  <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
+      eventPublisher  <- buildAlbumPhotoEventPublisher(MetadataResult.Found(saved).pure[IO])
       stream          <- eventPublisher.subscribe(album)
       received        <- Queue.unbounded[IO, Event]
       acknowledged    <- Deferred[IO, Unit]
@@ -65,28 +62,34 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
       assertEquals(maybeExtraEvent, None)
 
   test("should keep a fast subscriber responsive while another is blocked and after it disconnects"):
-    for
-      eventPublisher  <- AlbumPhotoEventPublisher.make(buildAlbums(MetadataResult.Found(saved).pure[IO]))
-      slow            <- eventPublisher.subscribe(album)
-      fast            <- eventPublisher.subscribe(album)
-      blocked         <- Deferred[IO, Unit]
-      ready           <- Deferred[IO, Unit]
-      received        <- Queue.unbounded[IO, Event]
-      stalled         <- readEvents(slow).evalMap(_ => blocked.complete(()).void >> IO.never[Unit]).compile.drain.start
-      worker          <- readEvents(fast).evalMap(event => received.offer(event) >> ready.complete(()).void).compile.drain.start
-      _               <- blocked.get
-      _               <- ready.get
-      _               <- eventPublisher.publishInventoryChange(album, chapter)
-      acknowledgement <- received.take
-      first           <- received.take
-      _               <- stalled.cancel
-      _               <- eventPublisher.publishInventoryChange(album, other)
-      second          <- received.take
-      _               <- worker.cancel
-    yield
-      assertEquals(acknowledgement, Event.Subscribed)
-      assertEquals(first, Event.InventoryChanged(chapter))
-      assertEquals(second, Event.InventoryChanged(other))
+    val ids = List(new UUID(0L, 100L), new UUID(0L, 101L))
+
+    Queue.unbounded[IO, UUID].flatMap: subscriptionIds =>
+      val generatedId = subscriptionIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged subscription ID")))
+
+      for
+        _               <- ids.traverse_(subscriptionIds.offer)
+        eventPublisher  <- buildAlbumPhotoEventPublisher(MetadataResult.Found(saved).pure[IO], generatedId = generatedId)
+        slow            <- eventPublisher.subscribe(album)
+        fast            <- eventPublisher.subscribe(album)
+        blocked         <- Deferred[IO, Unit]
+        ready           <- Deferred[IO, Unit]
+        received        <- Queue.unbounded[IO, Event]
+        stalled         <- readEvents(slow).evalMap(_ => blocked.complete(()).void >> IO.never[Unit]).compile.drain.start
+        worker          <- readEvents(fast).evalMap(event => received.offer(event) >> ready.complete(()).void).compile.drain.start
+        _               <- blocked.get
+        _               <- ready.get
+        _               <- eventPublisher.publishInventoryChange(album, chapter)
+        acknowledgement <- received.take
+        first           <- received.take
+        _               <- stalled.cancel
+        _               <- eventPublisher.publishInventoryChange(album, other)
+        second          <- received.take
+        _               <- worker.cancel
+      yield
+        assertEquals(acknowledgement, Event.Subscribed)
+        assertEquals(first, Event.InventoryChanged(chapter))
+        assertEquals(second, Event.InventoryChanged(other))
 
   private def readEvents(result: SubscribeResult[IO]) = result match
     case SubscribeResult.Opened(events) => events
@@ -96,6 +99,12 @@ final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
     case Event.Subscribed => acknowledged.complete(()).void >> release.get
     case _                => IO.unit
 
-  private def buildAlbums(response: IO[MetadataResult]) =
-    new MetadataReader[IO]:
-      override def readMetadata(id: AlbumId): IO[MetadataResult] = response
+  private def buildAlbumPhotoEventPublisher(
+      metadata: IO[MetadataResult],
+      generatedId: IO[UUID] = new UUID(0L, 100L).pure[IO]
+  ) =
+    given IdGenerator[IO] with
+      override def generateId: IO[UUID] = generatedId
+    val albums = new MetadataReader[IO]:
+      override def readMetadata(id: AlbumId): IO[MetadataResult] = metadata
+    AlbumPhotoEventPublisher.make(albums)

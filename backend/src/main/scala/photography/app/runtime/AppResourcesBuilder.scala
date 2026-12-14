@@ -18,7 +18,7 @@ object AppResourcesBuilder:
 
     override def build[F[_]: Async]: Resource[F, AppResourcesBuilder.AppResources[F]] =
       for
-        sqlite <- SqliteConnection.make[F](config).buildTransactor
+        sqlite <- SqliteConnection.make[F](config.path, config.connectionAcquisitionThreads, config.maxSessions).buildTransactor
         flyway <- FlywayMigrator.make[F](config.path)
       yield AppResources(sqlite, flyway)
 

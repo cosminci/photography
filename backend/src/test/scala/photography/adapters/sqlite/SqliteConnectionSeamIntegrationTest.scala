@@ -6,7 +6,6 @@ import munit.CatsEffectSuite
 import org.sqlite.{SQLiteConnection, SQLiteErrorCode, SQLiteException}
 import org.typelevel.doobie.{Fragment, Transactor}
 import org.typelevel.doobie.implicits.*
-import photography.app.config.SqliteConfig
 import photography.domain.album.AlbumId
 import java.util.UUID
 
@@ -77,5 +76,5 @@ final class SqliteConnectionSeamIntegrationTest extends CatsEffectSuite:
     for
       path <- Resource.make(acquireDatabase)(path => IO.blocking(Files.deleteIfExists(path)).void)
       _    <- FlywayMigrator.make[IO](path).evalMap(_.migrate)
-      xa   <- SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
+      xa   <- SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
     yield xa

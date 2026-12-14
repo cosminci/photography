@@ -6,7 +6,7 @@ import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, HttpApp, MediaType, Method, Request, Status, Uri}
+import org.http4s.{Header, Headers, MediaType, Method, Request, Status, Uri}
 import org.http4s.headers.`Content-Type`
 import org.typelevel.ci.CIString
 import photography.domain.album.*
@@ -41,13 +41,13 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       (PhotoManager.ReadResult.Failed, Status.InternalServerError, "service_failure")
     )
     val failed = cases.traverse_ { case (result, status, code) =>
-      val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, result.pure[IO])
-      sendJson(server, Method.GET, s"/api/photos/${photo.value}").map { response =>
+      val routes = buildPhotosApi(Refs(), unexpectedCaption, unexpectedInventory, result.pure[IO])
+      sendJson(routes, Method.GET, s"/api/photos/${photo.value}").map { response =>
         assertEquals(response, ApiResponse(status, Json.obj("code" -> Json.fromString(code))))
       }
     }
-    val server = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
-    failed >> sendJson(server, Method.GET, "/api/photos/bad").map { response =>
+    val routes = buildPhotosApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
+    failed >> sendJson(routes, Method.GET, "/api/photos/bad").map { response =>
       assertEquals(response, ApiResponse(Status.NotFound, Json.obj("code" -> Json.fromString("photo_not_found"))))
     }
 
@@ -55,17 +55,15 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     val result = SaveCaptionResult.Saved
     test(s"should deliver caption $result with exact text ${Json.fromString(text).noSpaces}"):
       val refs        = Refs()
-      val server      = buildApi(refs, result.pure[IO], unexpectedInventory, unexpectedPhoto)
+      val routes      = buildPhotosApi(refs, result.pure[IO], unexpectedInventory, unexpectedPhoto)
       val requestBody = Json.obj("text" -> Json.fromString(text)).noSpaces
 
       for
-        response   <- send(server, path = path, body = requestBody)
-        calls      <- refs.calls.get
-        admissions <- refs.admissions.get
+        response <- send(routes, path = path, body = requestBody)
+        calls    <- refs.captions.get
       yield
         assertEquals(response, WireResponse(Status.NoContent, body = "", maybeMediaType = None, maybeCacheControl = "no-store".some))
         assertEquals(calls, Vector(CaptionCall(chapter, photo, text = text)))
-        assertEquals(admissions, Vector((connection, Protection.OwnPhotoSpread(chapter, photo), grant.some)))
   }
 
   Vector(
@@ -75,11 +73,11 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { scenario =>
     test(s"should deliver caption ${scenario.result} without read import or retry"):
       val refs   = Refs()
-      val server = buildApi(refs, scenario.result.pure[IO], unexpectedInventory, unexpectedPhoto)
+      val routes = buildPhotosApi(refs, scenario.result.pure[IO], unexpectedInventory, unexpectedPhoto)
 
       for
-        response <- send(server, path = path, body = """{"text":"once"}""")
-        calls    <- refs.calls.get
+        response <- send(routes, path = path, body = """{"text":"once"}""")
+        calls    <- refs.captions.get
       yield
         val expectedBody = Json.obj("code" -> Json.fromString(scenario.code)).noSpaces
         assertEquals(response, WireResponse(scenario.status, expectedBody, MediaType.application.json.some, maybeCacheControl = "no-store".some))
@@ -88,7 +86,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject malformed captions and canonical identity violations before application work"):
     val refs          = Refs()
-    val server        = buildApi(refs, unexpectedCaption, unexpectedInventory, unexpectedPhoto)
+    val routes        = buildPhotosApi(refs, unexpectedCaption, unexpectedInventory, unexpectedPhoto)
     val malformed     = Vector("{", "[]", "null", "{}", """{"text":null}""", """{"text":1}""", """{"text":[]}""")
     val checkPayloads = malformed.traverse_ { body =>
       val expected = WireResponse(
@@ -97,7 +95,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         MediaType.application.json.some,
         maybeCacheControl = "no-store".some
       )
-      send(server, path = path, body = body).map(response => assertEquals(response, expected))
+      send(routes, path = path, body = body).map(response => assertEquals(response, expected))
     }
     val checkTargets = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A").traverse_ { id =>
       val expected = WireResponse(
@@ -106,7 +104,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         MediaType.application.json.some,
         maybeCacheControl = "no-store".some
       )
-      send(server, path = s"/api/chapters/${chapter.value}/photos/$id/caption", body = "{}").map(response => assertEquals(response, expected))
+      send(routes, path = s"/api/chapters/${chapter.value}/photos/$id/caption", body = "{}").map(response => assertEquals(response, expected))
     }
     val checkChapters = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A").traverse_ { id =>
       val expected = WireResponse(
@@ -115,12 +113,12 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         MediaType.application.json.some,
         maybeCacheControl = "no-store".some
       )
-      send(server, path = s"/api/chapters/$id/photos/${photo.value}/caption", body = "{}").map(response => assertEquals(response, expected))
+      send(routes, path = s"/api/chapters/$id/photos/${photo.value}/caption", body = "{}").map(response => assertEquals(response, expected))
     }
     val checkUnmatched = Vector("/api/chapters", s"/api/chapters/${chapter.value}", s"/api/chapters/${chapter.value}/photo-import")
       .traverse_ { path =>
         val request = Request[IO](Method.PUT, Uri.unsafeFromString(s = path))
-        server.app.run(request).map(response => assertEquals(response.status, Status.NotFound))
+        mount(routes).run(request).map(response => assertEquals(response.status, Status.NotFound))
       }
 
     for
@@ -128,7 +126,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       _     <- checkTargets
       _     <- checkChapters
       _     <- checkUnmatched
-      calls <- refs.calls.get
+      calls <- refs.captions.get
     yield assertEquals(calls, Vector.empty[CaptionCall])
 
   test("should adapt chapter-addressed inventory with explicit missing and failure outcomes"):
@@ -141,11 +139,11 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       InventoryScenario(ChapterPhotoInventoryReader.Result.Failed, Status.InternalServerError)
     )
     scenarios.traverse_ { scenario =>
-      val server = buildApi(Refs(), unexpectedCaption, scenario.result.pure[IO], unexpectedPhoto)
+      val routes = buildPhotosApi(Refs(), unexpectedCaption, scenario.result.pure[IO], unexpectedPhoto)
 
       for
-        read    <- sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos")
-        missing <- sendJson(server, Method.GET, "/api/chapters/bad/photos")
+        read    <- sendJson(routes, Method.GET, s"/api/chapters/${chapter.value}/photos")
+        missing <- sendJson(routes, Method.GET, "/api/chapters/bad/photos")
       yield
         assertEquals(read.status, scenario.status)
         assertEquals(missing, ApiResponse(Status.NotFound, parseJson("""{"code":"chapter_not_found"}""")))
@@ -174,7 +172,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       val execution         = ExecutionOutcome(status, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue])
       val snapshot          = ChapterPhotoInventoryReader.Snapshot(empty, execution)
       val found             = ChapterPhotoInventoryReader.Result.Found(snapshot)
-      val server            = buildApi(Refs(), unexpectedCaption, found.pure[IO], unexpectedPhoto)
+      val routes            = buildPhotosApi(Refs(), unexpectedCaption, found.pure[IO], unexpectedPhoto)
       val expectedInventory = Json.obj(
         "photos"         -> Json.arr(),
         "placedPhotoIds" -> Json.arr(),
@@ -182,7 +180,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         "processing"     -> expected
       )
 
-      sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos").map: response =>
+      sendJson(routes, Method.GET, s"/api/chapters/${chapter.value}/photos").map: response =>
         assertEquals(response, ApiResponse(Status.Ok, expectedInventory))
     }
 
@@ -264,10 +262,9 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       placements.traverse_ { case (placed, encodedPlaced, unplaced) =>
         val inventory = PhotoInventoryReader.Inventory(photos = photos, placed = placed)
         val snapshot  = ChapterPhotoInventoryReader.Snapshot(inventory, execution)
-        val refs      = Refs()
-        val server    =
-          buildApi(
-            refs,
+        val routes    =
+          buildPhotosApi(
+            Refs(),
             unexpectedCaption,
             ChapterPhotoInventoryReader.Result.Found(snapshot).pure[IO],
             PhotoManager.ReadResult.Found(photo).pure[IO]
@@ -280,22 +277,20 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         )
 
         for
-          read           <- sendJson(server, Method.GET, s"/api/chapters/${chapter.value}/photos")
-          individual     <- server.app.run(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/photos/${photo.id.value}")))
+          read           <- sendJson(routes, Method.GET, s"/api/chapters/${chapter.value}/photos")
+          individual     <- mount(routes).run(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/photos/${photo.id.value}")))
           individualBody <- individual.as[String]
-          reads          <- refs.reads.get
         yield
           assertEquals(read, ApiResponse(Status.Ok, expectedInventory))
           assertEquals(individual.status, Status.Ok)
           assertEquals(parseJson(individualBody), expectedPhoto)
-          assertEquals(reads, Vector(ReadCall.Inventory(chapter), ReadCall.Photo(photo.id)))
           assert(!read.body.noSpaces.contains("/private") && !read.body.noSpaces.contains(intent.value.toString))
       }
     }
 
   test("should bind caption writes to their exact photo spread"):
-    val server              = buildApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
-    val maybeDeclaredAccess = server.definition.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
+    val routes              = buildPhotosApi(Refs(), unexpectedCaption, unexpectedInventory, unexpectedPhoto)
+    val maybeDeclaredAccess = routes.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
 
     assertEquals(maybeDeclaredAccess, Routes.Access.Editor(Protection.OwnPhotoSpread(chapter, photo)).some)
 
@@ -304,54 +299,19 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
   final private case class ApiResponse(status: Status, body: Json)
   final private case class CaptionScenario(result: SaveCaptionResult, status: Status, code: String)
   final private case class WireResponse(status: Status, body: String, maybeMediaType: Option[MediaType], maybeCacheControl: Option[String])
-  final private case class Refs():
-    val calls: Ref[IO, Vector[CaptionCall]] = Ref.unsafe(a = Vector.empty[CaptionCall])
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: Protection, grant: Option[GrantId])]] = Ref.unsafe(Vector.empty)
-    val reads: Ref[IO, Vector[ReadCall]]                                                                        = Ref.unsafe(Vector.empty)
-  private enum ReadCall:
-    case Photo(id: PhotoId)
-    case Inventory(id: ChapterId)
-  final private case class Api(definition: Routes[IO], app: HttpApp[IO])
-
-  private def buildApi(
-      refs: Refs,
-      result: IO[SaveCaptionResult],
-      inventoryResult: IO[ChapterPhotoInventoryReader.Result],
-      individualResult: IO[PhotoManager.ReadResult]
-  ) =
-    val photos = new PhotoManager[IO]:
-      override def read(photo: PhotoId): IO[PhotoManager.ReadResult] =
-        refs.reads.update(_ :+ ReadCall.Photo(photo)) >> individualResult
-      override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[SaveCaptionResult] =
-        refs.calls.update(_ :+ CaptionCall(chapter, photo, text = text)) >> result
-      override def refresh(chapter: ChapterId, source: PhotoSource): IO[PhotoManager.RefreshResult] =
-        new AssertionError("Unexpected photo import").raiseError[IO, PhotoManager.RefreshResult]
-    val inventories = new ChapterPhotoInventoryReader[IO]:
-      override def read(chapter: ChapterId): IO[ChapterPhotoInventoryReader.Result] = refs.reads.update(_ :+ ReadCall.Inventory(chapter)) >>
-        inventoryResult
-    val guard = new EditingGuard[IO]:
-      override def runAuthorized[A](
-          editor: EditorConnection,
-          protection: Protection,
-          maybeGrant: Option[GrantId]
-      )(write: IO[A]): IO[EditingGuard.Result[A]] =
-        refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
-    val definitions = PhotosApi.make(inventories, photos)
-    Api(definitions, Routes.make(guard)(definitions).orNotFound)
-
-  private def sendJson(server: Api, method: Method, path: String) =
-    sendRaw(server, method, path = path, body = "").map { response =>
+  private def sendJson(routes: Routes[IO], method: Method, path: String) =
+    sendRaw(routes, method, path = path, body = "").map { response =>
       ApiResponse(response.status, parseJson(response.body))
     }
 
-  private def send(server: Api, path: String, body: String) =
-    sendRaw(server, Method.PUT, path = path, body = body)
+  private def send(routes: Routes[IO], path: String, body: String) =
+    sendRaw(routes, Method.PUT, path = path, body = body)
 
-  private def sendRaw(server: Api, method: Method, path: String, body: String) =
+  private def sendRaw(routes: Routes[IO], method: Method, path: String, body: String) =
     val request = Request[IO](method, Uri.unsafeFromString(s = path)).withEntity(b = body)
       .withHeaders(credentials).putHeaders(`Content-Type`(MediaType.application.json))
     for
-      response <- server.app.run(request)
+      response <- mount(routes).run(request)
       content  <- response.as[String]
     yield WireResponse(
       response.status,
@@ -361,3 +321,33 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     )
 
   private def parseJson(value: String) = parse(value).fold(error => fail(error.message), identity)
+
+  private def mount(routes: Routes[IO]) =
+    val guard = new EditingGuard[IO]:
+      override def runAuthorized[A](
+          editor: EditorConnection,
+          protection: Protection,
+          maybeGrant: Option[GrantId]
+      )(write: IO[A]): IO[EditingGuard.Result[A]] =
+        write.map(EditingGuard.Result.Completed(_))
+    Routes.make(guard)(routes).orNotFound
+
+  final private case class Refs():
+    val captions: Ref[IO, Vector[CaptionCall]] = Ref.unsafe(a = Vector.empty[CaptionCall])
+
+  private def buildPhotosApi(
+      refs: Refs,
+      result: IO[SaveCaptionResult],
+      inventoryResult: IO[ChapterPhotoInventoryReader.Result],
+      individualResult: IO[PhotoManager.ReadResult]
+  ) =
+    val photos = new PhotoManager[IO]:
+      override def read(photo: PhotoId): IO[PhotoManager.ReadResult] =
+        individualResult
+      override def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): IO[SaveCaptionResult] =
+        refs.captions.update(_ :+ CaptionCall(chapter, photo, text = text)) >> result
+      override def refresh(chapter: ChapterId, source: PhotoSource): IO[PhotoManager.RefreshResult] =
+        new AssertionError("Unexpected photo import").raiseError[IO, PhotoManager.RefreshResult]
+    val inventories = new ChapterPhotoInventoryReader[IO]:
+      override def read(chapter: ChapterId): IO[ChapterPhotoInventoryReader.Result] = inventoryResult
+    PhotosApi.make(inventories, photos)

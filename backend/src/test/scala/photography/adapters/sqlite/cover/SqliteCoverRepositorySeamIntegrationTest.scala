@@ -9,7 +9,6 @@ import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.{ConnectionIO, Transactor}
 import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.app.config.SqliteConfig
 import photography.domain.album.{AlbumId, PhotoId}
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository.{Stored, ReadResult, ReplaceResult, SetSpineOwnerResult}
@@ -52,7 +51,7 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
     val invalidSlots = Vector(CoverSlotId(new UUID(0L, 98L)), foreignCover.front.id)
 
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
+      SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor.use: xa =>
         val repository          = SqliteCoverRepository.make
         val invalidReplacements = invalidSlots.traverse: slot =>
           val replacement = Vector(first.copy(slot = slot))
@@ -109,7 +108,7 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
       Files.deleteIfExists(path).blocking[IO].void
 
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
+      SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor.use: xa =>
         val repository    = SqliteCoverRepository.make
         val absent        = AlbumId(new UUID(0L, 99L))
         val changed       = cover.copy(spineOwner = SpineOwner.Front)
@@ -141,7 +140,7 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
       Files.deleteIfExists(path).blocking[IO].void
 
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
+      SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor.use: xa =>
         val repository      = SqliteCoverRepository.make
         val missingSide     = sql"DELETE FROM cover_slot WHERE album_id = ${album.value} AND side = 'front'".update.run >> repository.read(album)
         val invalidIdentity = sql"UPDATE cover_slot SET id = 'invalid' WHERE album_id = ${album.value} AND side = 'front'".update.run >>
@@ -173,7 +172,7 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
     val sixteenth      = new UUID(7L, 14L)
 
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
+      SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor.use: xa =>
         val repository = SqliteCoverRepository.make
         val addSpreads = (1 to 13).toVector.traverse_ { position =>
           val id = new UUID(7L, position.toLong)

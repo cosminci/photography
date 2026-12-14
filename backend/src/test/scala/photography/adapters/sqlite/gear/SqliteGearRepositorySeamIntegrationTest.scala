@@ -11,7 +11,6 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.app.config.SqliteConfig
 import photography.domain.gear.*
 import photography.ports.gear.GearRepository.*
 import photography.syntax.SyncSyntax.*
@@ -344,4 +343,4 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
       .evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void)
 
   private def buildConnection(path: Path) =
-    SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
+    SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor

@@ -10,7 +10,6 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.noop.NoOpLogger
 import org.typelevel.doobie.implicits.*
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.app.config.SqliteConfig
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.EditingTarget
 import photography.domain.layout.SpreadId
@@ -56,7 +55,7 @@ final class SqlitePhotoPlacementRepositorySeamIntegrationTest extends CatsEffect
       Files.deleteIfExists(path).blocking[IO].void
 
     database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
+      SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor.use: xa =>
         val repository = SqlitePhotoPlacementRepository.make
         val targetRead = SqlitePhotoPlacementRepository.makeTargetReader[IO](xa)
         val seed       =

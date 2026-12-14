@@ -24,6 +24,7 @@ flowchart LR
 
 - Component tests prove coordination: admission, fencing, lease races, scheduling and publication order.
 - Seams prove what substitutes cannot: credential translation, stream finalization, SQLite commit and rollback, durable file writes.
+- The architecture suite guards dependency direction and keeps adapter families independent. It leaves library choices and package internals to their owners.
 - Arrange failed, missing, rejected and uncertain outcomes separately. An acknowledged write followed by a failed read is a different scenario from a write whose commit outcome is unknown.
 
 ## Nomenclature
