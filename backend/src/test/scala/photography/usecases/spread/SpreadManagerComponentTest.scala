@@ -154,7 +154,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
         for
           _       <- ids.traverse_(spreadAndSlotIds.offer)
-          manager <- buildManager(refs, interiorCount = count.pure[IO], generatedId = generatedId)
+          manager <- buildManager(refs, interiorCount = count, generatedId = generatedId)
           result  <- manager.add(album.id, chapter.id, after = chapterOpening.id)
           inserts <- refs.inserts.get
           orders  <- refs.orders.get
@@ -777,7 +777,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
   private def buildManager(
       refs: Refs,
       albumExists: IO[Boolean] = true.pure[IO],
-      interiorCount: IO[Int] = album.collectSpreads.length.pure[IO],
+      interiorCount: Int = album.collectSpreads.length,
       templateReplies: Map[SpreadTemplateId, FindTemplateResult] =
         catalog.iterator.map(template => template.id -> FindTemplateResult.Found(template)).toMap,
       spreadReplies: Map[SpreadId, IO[AlbumCompositionRepository.SpreadResult]] = spreadRepliesFor(album),
@@ -804,7 +804,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       override def hasAlbum(value: AlbumId): IO[Boolean] =
         if value.value === album.id.value then albumExists else false.pure[IO]
       override def countInteriorSpreads(value: AlbumId): IO[Int] =
-        if value.value === album.id.value then interiorCount else 0.pure[IO]
+        if value.value === album.id.value then interiorCount.pure[IO] else 0.pure[IO]
       override def findChapterOrder(value: AlbumId, chapterId: ChapterId): IO[List[SpreadId]] =
         if value.value =!= album.id.value then List.empty[SpreadId].pure[IO]
         else if chapterId.value === chapter.id.value then orderResult

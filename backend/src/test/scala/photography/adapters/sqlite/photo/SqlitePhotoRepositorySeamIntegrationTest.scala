@@ -29,7 +29,8 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
-  private given Logger[IO] = Slf4jLogger.getLogger[IO]
+  private given Logger[IO]           = Slf4jLogger.getLogger[IO]
+  private given Logger[ConnectionIO] = Slf4jLogger.getLogger[ConnectionIO]
   private given IdGenerator[IO] with
     override def generateId: IO[UUID] = new UUID(0L, 8L).pure[IO]
   private val chapter  = ChapterId(new UUID(0L, 1L))
@@ -279,16 +280,22 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             yield assert(listChapterResult.isLeft)
       }
 
-  test("should report unavailable photo storage as an explicit find failure"):
+  test("should report unavailable photo and journal tables as typed failures"):
     buildDatabase.use: path =>
       buildTransactor(path).use: xa =>
         val repository = SqlitePhotoRepository.make
         for
-          _      <- sql"DROP TABLE photo".update.run.transact(xa)
-          result <- repository.find(photoId).transact(xa)
-        yield result match
-          case FindResult.Failed(_) => ()
-          case other                => fail(s"Expected failed acquisition, obtained $other")
+          _       <- sql"DROP TABLE photo".update.run.transact(xa)
+          result  <- repository.find(photoId).transact(xa)
+          listed  <- repository.listChapter(chapter).transact(xa)
+          _       <- sql"DROP TABLE photo_write_intent".update.run.transact(xa)
+          pending <- repository.listUnfinishedWrites.transact(xa)
+        yield
+          assertEquals(listed, ListResult.Failed)
+          assertEquals(pending, ListUnfinishedWritesResult.Failed)
+          result match
+            case FindResult.Failed(_) => ()
+            case other                => fail(s"Expected failed acquisition, obtained $other")
 
   test("should reject malformed persisted write evidence"):
     Vector(

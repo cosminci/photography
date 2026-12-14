@@ -120,7 +120,6 @@ object ChapterMetadataManager:
           case Right((album, preparation)) =>
             launchImport(album, preparation, retirements = Vector.empty[PhotoWriteIntent.Retirement]).map(RefreshResult.Scheduled(_))
           case Left(failure) => failure.pure[F]
-      .handleErrorWith(error => Logger[F].error(error)("Chapter photo Refresh failed").as(RefreshResult.Failed))
 
     private def launchImport(album: AlbumId, preparation: ImportPreparation, retirements: Vector[PhotoWriteIntent.Retirement]) =
       val launch = importer.retirePhotos(album, retirements = retirements).flatMap: _ =>

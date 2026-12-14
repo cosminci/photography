@@ -145,11 +145,13 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       val id = ChapterId(new UUID(0L, 1L))
       for
         _           <- sql"ALTER TABLE chapter RENAME TO inaccessible_chapter".update.run.transact(xa)
+        source      <- chapters.findSource(id).transact(xa)
         gear        <- chapters.replaceGear(album, id, Vector.empty[CameraSelection]).transact(xa)
         _           <- sql"ALTER TABLE album RENAME TO inaccessible_album".update.run.transact(xa)
         description <- chapters.saveDescription(album, id, text = "Saved text").transact(xa)
       yield
         assertEquals(gear, GearWriteResult.Failed)
+        assertEquals(source, SourceResult.Failed)
         description match
           case SaveDescriptionResult.Failed(_) => ()
           case other                           => fail(s"Expected failed acquisition, got $other")
@@ -364,11 +366,11 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         found               <- chapters.findSource(chapter.id).transact(xa)
         absent              <- chapters.findSource(ChapterId(new UUID(99L, 99L))).transact(xa)
         _                   <- sql"UPDATE chapter SET source_folder = '../invalid'".update.run.transact(xa)
-        invalidSourceResult <- chapters.findSource(chapter.id).transact(xa).attempt
+        invalidSourceResult <- chapters.findSource(chapter.id).transact(xa)
       yield
         assertEquals(found, SourceResult.Found(album, chapter.sourceFolder))
         assertEquals(absent, SourceResult.ChapterNotFound)
-        assert(invalidSourceResult.isLeft)
+        assertEquals(invalidSourceResult, SourceResult.Failed)
 
   private def buildMetadata(chapter: NewChapter) =
     ChapterMetadata(

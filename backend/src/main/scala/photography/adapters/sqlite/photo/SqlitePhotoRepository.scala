@@ -7,19 +7,21 @@ import io.github.iltotore.iron.constraint.all.*
 import org.typelevel.doobie.{ConnectionIO, Fragment, Meta, Read}
 import org.typelevel.doobie.free.connection
 import org.typelevel.doobie.implicits.*
+import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
 import io.github.iltotore.iron.doobie.given
 import photography.domain.album.*
 import photography.ports.photo.PhotoRepository
 import photography.ports.photo.PhotoRepository.*
+import java.sql.SQLException
 import java.time.LocalDateTime
 import java.time.format.{DateTimeFormatter, DateTimeParseException}
 import java.util.{Locale, UUID}
 
 object SqlitePhotoRepository:
-  def make: PhotoRepository[ConnectionIO] = new LiveSqlitePhotoRepository
+  def make(using Logger[ConnectionIO]): PhotoRepository[ConnectionIO] = new LiveSqlitePhotoRepository
 
-  final private class LiveSqlitePhotoRepository extends PhotoRepository[ConnectionIO]:
+  final private class LiveSqlitePhotoRepository(using Logger[ConnectionIO]) extends PhotoRepository[ConnectionIO]:
     override def find(photo: PhotoId): ConnectionIO[FindResult] = (selectPhoto ++ fr"WHERE p.id = ${photo.value}").query[Photo].option
       .map(_.fold[FindResult](FindResult.NotFound)(FindResult.Found(_)))
       .handleError(error => FindResult.Failed(error))
@@ -31,7 +33,8 @@ object SqlitePhotoRepository:
         case Left(cause) => SaveCaptionResult.Failed(cause)
 
     override def listChapter(chapter: ChapterId): ConnectionIO[ListResult] = (selectPhoto ++ fr"WHERE p.chapter_id = ${chapter.value} ORDER BY p.id")
-      .query[Photo].to[Vector].map(photos => ListResult.Listed(photos = photos))
+      .query[Photo].to[Vector].map[ListResult](photos => ListResult.Listed(photos = photos))
+      .recoverWith { case error: SQLException => Logger[ConnectionIO].error(error)("Chapter photo list failed").as(ListResult.Failed) }
 
     private def selectPhoto: Fragment =
       fr"""
@@ -123,7 +126,10 @@ object SqlitePhotoRepository:
     override def listUnfinishedWrites: ConnectionIO[ListUnfinishedWritesResult] =
       sql"SELECT id, chapter_id, photo_id, kind, location, previous FROM photo_write_intent ORDER BY id"
         .query[(UUID, UUID, UUID, String, UUID, Option[UUID])].to[Vector].flatMap(rows => rows.traverse(decodeIntent).liftTo[ConnectionIO])
-        .map(intents => ListUnfinishedWritesResult.Listed(intents = intents))
+        .map[ListUnfinishedWritesResult](intents => ListUnfinishedWritesResult.Listed(intents = intents))
+        .recoverWith { case error: SQLException =>
+          Logger[ConnectionIO].error(error)("Photo write journal read failed").as(ListUnfinishedWritesResult.Failed)
+        }
 
     private def writeCaption(chapter: ChapterId, photo: PhotoId, maybeCaption: Option[String]) =
       val update = sql"UPDATE photo SET caption = $maybeCaption WHERE chapter_id = ${chapter.value} AND id = ${photo.value}".update.run
