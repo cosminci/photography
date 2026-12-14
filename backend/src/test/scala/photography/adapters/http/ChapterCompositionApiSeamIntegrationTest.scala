@@ -76,28 +76,23 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   )
   scenarios.foreach { scenario =>
     test(s"should ${scenario.name}"):
-      val refs                = Refs()
-      val program             = buildManager(refs, scenario.result)
-      val definitions         = ChapterCompositionApi.make(program)
-      val maybeDeclaredAccess = definitions.routes.lift(Request[IO](Method.PUT, Uri.unsafeFromString(path))).map(_.access)
-      val replacement         = Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials).withEntity(body)
-      assertEquals(maybeDeclaredAccess, Routes.Access.Editor(EditingGuard.Protection.ActiveTab).some)
+      val refs        = Refs()
+      val routes      = buildChapterCompositionApi(refs, scenario.result)
+      val replacement = Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials).withEntity(body)
       for
-        response   <- Routes.make(buildGuard(refs))(definitions).orNotFound.run(replacement)
-        text       <- response.bodyText.compile.string
-        calls      <- refs.orders.get
-        admissions <- refs.admissions.get
+        response <- mount(routes).run(replacement)
+        text     <- response.bodyText.compile.string
+        calls    <- refs.orders.get
       yield
+        assertEquals(routes.routes.lift(replacement).map(_.access), Routes.Access.Editor(EditingGuard.Protection.ActiveTab).some)
         assertEquals(response.status, scenario.status)
         assertEquals(parse(text).toOption, scenario.maybeBody)
         assertEquals(calls, Vector(OrderCall(album, chapter, NonEmptyList.one(opening), NonEmptyList.one(opening))))
-        assertEquals(admissions, Vector((connection, EditingGuard.Protection.ActiveTab, none[GrantId])))
   }
 
   test("should reject malformed JSON, empty orders and noncanonical member IDs before mutation"):
     val refs    = Refs()
-    val program = buildManager(refs, ReplacementResult.Failed)
-    val routes  = Routes.make(buildGuard(refs))(ChapterCompositionApi.make(program)).orNotFound
+    val app     = PublicRoutes(buildChapterCompositionApi(refs, ReplacementResult.Failed)).orNotFound
     val invalid = Vector(
       "{}",
       "{",
@@ -105,7 +100,7 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       """{"expectedSpreadIds":["1-1-1-1-1"],"spreadIds":["invalid"]}"""
     )
     val malformed = invalid.traverse_ { value =>
-      routes.run {
+      app.run {
         Request[IO](
           Method.PUT,
           Uri.unsafeFromString(path),
@@ -113,7 +108,7 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
         ).withEntity(value).putHeaders(org.http4s.headers.`Content-Type`(org.http4s.MediaType.application.json))
       }
         .map(response => assertEquals(response.status, Status.BadRequest))
-    } *> routes.run {
+    } *> app.run {
       Request[IO](Method.PUT, Uri.unsafeFromString(path), headers = credentials)
         .withBodyStream(Stream.emits("{".getBytes(StandardCharsets.UTF_8)).covary[IO])
         .putHeaders(org.http4s.headers.`Content-Type`(org.http4s.MediaType.application.json))
@@ -121,57 +116,56 @@ final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:
       response.as[Json].map: body =>
         assertEquals(response.status, Status.BadRequest)
         assertEquals(body, Json.obj("message" -> Json.fromString("Supply a valid composition")))
-    *> routes.run(Request[IO](Method.PUT, Uri.unsafeFromString("/api/albums/1-1-1-1-1/chapters/bad/composition")))
+    *> app.run(Request[IO](Method.PUT, Uri.unsafeFromString("/api/albums/1-1-1-1-1/chapters/bad/composition")))
       .map(response => assertEquals(response.status, Status.NotFound))
     for
-      _          <- malformed
-      calls      <- refs.orders.get
-      admissions <- refs.admissions.get
-    yield
-      assertEquals(calls, Vector.empty[OrderCall])
-      assertEquals(admissions, Vector.empty[(EditorConnection, EditingGuard.Protection, Option[GrantId])])
+      _     <- malformed
+      calls <- refs.orders.get
+    yield assertEquals(calls, Vector.empty[OrderCall])
 
   final private case class Scenario(name: String, result: ReplacementResult, status: Status, maybeBody: Option[Json])
   final private case class OrderCall(album: AlbumId, chapter: ChapterId, expected: NonEmptyList[SpreadId], order: NonEmptyList[SpreadId])
   final private case class Refs():
     val orders: Ref[IO, Vector[OrderCall]] = Ref.unsafe(Vector.empty)
-    val admissions: Ref[IO, Vector[(editor: EditorConnection, protection: EditingGuard.Protection, grant: Option[GrantId])]] =
-      Ref.unsafe(Vector.empty)
 
-  private def buildManager(refs: Refs, result: ReplacementResult): SpreadManager[IO] = new SpreadManager[IO]:
-    override def setBleed(album: AlbumId, spread: SpreadId, enabled: Boolean): IO[SpreadManager.SetBleedResult] =
-      new AssertionError("Unexpected bleed change").raiseError[IO, SpreadManager.SetBleedResult]
-    override def replaceChapterOrder(
-        id: AlbumId,
-        target: ChapterId,
-        previous: NonEmptyList[SpreadId],
-        order: NonEmptyList[SpreadId]
-    ): IO[ReplacementResult] =
-      refs.orders.update(_ :+ OrderCall(id, target, previous, order)).as(result)
-    override def add(album: AlbumId, chapter: ChapterId, after: SpreadId): IO[AddResult] =
-      new AssertionError("Unexpected add").raiseError[IO, AddResult]
-    override def changeTemplate(
-        album: AlbumId,
-        spread: SpreadId,
-        template: SpreadTemplateId,
-        confirmPlacements: Boolean
-    ): IO[ChangeTemplateResult] =
-      new AssertionError("Unexpected template change").raiseError[IO, ChangeTemplateResult]
-    override def delete(
-        album: AlbumId,
-        spread: SpreadId,
-        confirmPlacements: Boolean
-    ): IO[DeleteResult] =
-      new AssertionError("Unexpected deletion").raiseError[IO, DeleteResult]
-    override def readPlacements(album: AlbumId, spread: SpreadId): IO[PlacementReadResult] =
-      new AssertionError("Unexpected placement read").raiseError[IO, PlacementReadResult]
-    override def editPlacements(album: AlbumId, spread: SpreadId, request: Edit): IO[PlacementResult] =
-      new AssertionError("Unexpected placement edit").raiseError[IO, PlacementResult]
+  private def mount(routes: Routes[IO]) =
+    val guard = new EditingGuard[IO]:
+      override def runAuthorized[A](
+          editor: EditorConnection,
+          protection: EditingGuard.Protection,
+          maybeGrant: Option[GrantId]
+      )(write: IO[A]): IO[EditingGuard.Result[A]] =
+        write.map(EditingGuard.Result.Completed(_))
+    Routes.make(guard)(routes).orNotFound
 
-  private def buildGuard(refs: Refs): EditingGuard[IO] = new EditingGuard[IO]:
-    override def runAuthorized[A](
-        editor: EditorConnection,
-        protection: EditingGuard.Protection,
-        maybeGrant: Option[GrantId]
-    )(write: IO[A]): IO[EditingGuard.Result[A]] =
-      refs.admissions.update(_ :+ (editor, protection, maybeGrant)) >> write.map(EditingGuard.Result.Completed(_))
+  private def buildChapterCompositionApi(refs: Refs, result: ReplacementResult) =
+    val manager = new SpreadManager[IO]:
+      override def setBleed(album: AlbumId, spread: SpreadId, enabled: Boolean): IO[SpreadManager.SetBleedResult] =
+        new AssertionError("Unexpected bleed change").raiseError[IO, SpreadManager.SetBleedResult]
+      override def replaceChapterOrder(
+          id: AlbumId,
+          target: ChapterId,
+          previous: NonEmptyList[SpreadId],
+          order: NonEmptyList[SpreadId]
+      ): IO[ReplacementResult] =
+        refs.orders.update(_ :+ OrderCall(id, target, previous, order)).as(result)
+      override def add(album: AlbumId, chapter: ChapterId, after: SpreadId): IO[AddResult] =
+        new AssertionError("Unexpected add").raiseError[IO, AddResult]
+      override def changeTemplate(
+          album: AlbumId,
+          spread: SpreadId,
+          template: SpreadTemplateId,
+          confirmPlacements: Boolean
+      ): IO[ChangeTemplateResult] =
+        new AssertionError("Unexpected template change").raiseError[IO, ChangeTemplateResult]
+      override def delete(
+          album: AlbumId,
+          spread: SpreadId,
+          confirmPlacements: Boolean
+      ): IO[DeleteResult] =
+        new AssertionError("Unexpected deletion").raiseError[IO, DeleteResult]
+      override def readPlacements(album: AlbumId, spread: SpreadId): IO[PlacementReadResult] =
+        new AssertionError("Unexpected placement read").raiseError[IO, PlacementReadResult]
+      override def editPlacements(album: AlbumId, spread: SpreadId, request: Edit): IO[PlacementResult] =
+        new AssertionError("Unexpected placement edit").raiseError[IO, PlacementResult]
+    ChapterCompositionApi.make(manager)

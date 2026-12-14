@@ -14,7 +14,6 @@ import photography.adapters.sqlite.SqliteCodecs.given
 import photography.adapters.sqlite.album.{SqliteAlbumCompositionRepository, SqliteAlbumRepository}
 import photography.adapters.sqlite.gear.SqliteGearRepository
 import photography.adapters.sqlite.spread.SqliteSpreadTemplateRepository
-import photography.app.config.SqliteConfig
 import photography.domain.album.*
 import photography.domain.gear.*
 import photography.domain.layout.*
@@ -396,7 +395,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
     for
       path <- Resource.make(acquire)(path => Files.deleteIfExists(path).blocking[IO].void)
       _    <- FlywayMigrator.make[IO](path).evalMap(_.migrate)
-      xa   <- SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
+      xa   <- SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
       _    <- Resource.eval(seedAlbum(xa))
     yield xa
 

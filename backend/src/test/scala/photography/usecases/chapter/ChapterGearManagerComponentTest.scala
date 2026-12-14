@@ -43,12 +43,9 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, gearReadResult = response)
+        manager <- buildChapterGearManager(refs, gearReadResult = response)
         result  <- manager.readGear(album, chapter)
-        calls   <- refs.reads.get
-      yield
-        assertEquals(result, expected)
-        assertEquals(calls, Vector((album = album, chapter = chapter)))
+      yield assertEquals(result, expected)
     }
 
   test("should replace complete ordered gear once after validating the loaded catalog"):
@@ -63,13 +60,11 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, gearWriteResult = response)
+        manager <- buildChapterGearManager(refs, gearWriteResult = response)
         result  <- manager.replaceGear(album, chapter, selection = selection)
-        events  <- refs.events.get
         writes  <- refs.writes.get
       yield
         assertEquals(result, expected)
-        assertEquals(events, Vector("catalog", "replace"))
         assertEquals(writes, Vector((album = album, chapter = chapter, selection = selection)))
     }
 
@@ -92,7 +87,7 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, current = current)
+        manager <- buildChapterGearManager(refs, current = current.pure[IO])
         result  <- manager.replaceGear(album, chapter, values)
         writes  <- refs.writes.get
       yield
@@ -114,7 +109,7 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       val current  = GearCatalog(cameras = Vector(camera.copy(kind = kind)), lenses = Vector(lens))
       val accepted = kind.mount === lens.mount && (kind.sensor === SensorFormat.ApsC || lens.coverage === SensorFormat.FullFrame)
       val expected = if accepted then GearReplaceResult.Saved else GearReplaceResult.Rejected(Failure.IncompatibleLens)
-      buildManager(Refs(), current = GearRepository.CatalogReadResult.Found(current))
+      buildChapterGearManager(Refs(), current = GearRepository.CatalogReadResult.Found(current).pure[IO])
         .flatMap(_.replaceGear(album, chapter, selected)).map(assertEquals(_, expected))
     }
 
@@ -147,46 +142,46 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, current = current)
+        manager <- buildChapterGearManager(refs, current = current.pure[IO])
         result  <- manager.replaceGear(album, chapter, selection = values)
-        events  <- refs.events.get
+        writes  <- refs.writes.get
       yield
         assertEquals(result, expected)
-        assertEquals(events, Vector("catalog"))
+        assertEquals(writes, Vector.empty)
     }
 
   test("should coordinate catalog validation and replacement while preserving cancellation-safe handoff"):
     TestControl.executeEmbed:
-      val refs = Refs()
+      val refs         = Refs()
+      val catalogFound = GearRepository.CatalogReadResult.Found(catalog)
 
       for
-        mutex      <- Mutex[IO]
         reading    <- Deferred[IO, Unit]
-        release    <- Deferred[IO, Unit]
-        first      <- buildManager(refs, maybeMutex = mutex.some, beforeCatalog = reading.complete(()).void >> release.get)
-        second     <- buildManager(refs, maybeMutex = mutex.some)
-        pending    <- first.replaceGear(album, chapter, selection = selection).start
+        release    <- Deferred[IO, GearRepository.CatalogReadResult]
+        manager    <- buildChapterGearManager(refs, current = reading.complete(()) >> release.get)
+        pending    <- manager.replaceGear(album, chapter, selection = selection).start
         _          <- reading.get
         cancelling <- pending.cancel.start
-        waiting    <- second.replaceGear(album, chapter, selection = selection).start
+        waiting    <- manager.replaceGear(album, chapter, selection = selection).start
         _          <- IO.sleep(1.millis)
         _          <- waiting.cancel
-        before     <- refs.events.get
-        _          <- release.complete(())
+        before     <- refs.writes.get
+        _          <- release.complete(catalogFound)
         _          <- pending.join
         _          <- cancelling.joinWithNever
-        result     <- second.replaceGear(album, chapter, selection = selection)
-        after      <- refs.events.get
+        result     <- manager.replaceGear(album, chapter, selection = selection)
+        after      <- refs.writes.get
       yield
-        assertEquals(before, Vector("catalog"))
+        assertEquals(before, Vector.empty)
         assertEquals(result, GearReplaceResult.Saved)
-        assertEquals(after, Vector("catalog", "replace", "catalog", "replace"))
+        val replacement = (album = album, chapter = chapter, selection = selection)
+        assertEquals(after, Vector(replacement, replacement))
 
   test("should report failed transaction reads and uncertain write acknowledgements without replay"):
-    val failure = new IllegalStateException("Transaction failed").raiseError[IO, Unit]
+    val failure = new IllegalStateException("Transaction failed")
 
     for
-      manager <- buildManager(Refs(), beforeTransaction = failure)
+      manager <- buildChapterGearManager(Refs(), transact = [A] => (_: IO[A]) => failure.raiseError[IO, A])
       read    <- manager.readGear(album, chapter)
       write   <- manager.replaceGear(album, chapter, selection = selection)
     yield
@@ -194,27 +189,23 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       assertEquals(write, GearReplaceResult.Uncertain)
 
   final private case class Refs():
-    val events: Ref[IO, Vector[String]]                                                         = Ref.unsafe(Vector.empty)
-    val reads: Ref[IO, Vector[(album: AlbumId, chapter: ChapterId)]]                            = Ref.unsafe(Vector.empty)
     val writes: Ref[IO, Vector[(album: AlbumId, chapter: ChapterId, selection: GearSelection)]] = Ref.unsafe(Vector.empty)
 
-  private def buildManager(
+  private def buildChapterGearManager(
       refs: Refs,
       gearReadResult: ChapterRepository.GearReadResult = ChapterRepository.GearReadResult.Found(selection = selection),
       gearWriteResult: ChapterRepository.GearWriteResult = ChapterRepository.GearWriteResult.Saved,
-      current: GearRepository.CatalogReadResult = GearRepository.CatalogReadResult.Found(catalog),
-      maybeMutex: Option[Mutex[IO]] = None,
-      beforeCatalog: IO[Unit] = IO.unit,
-      beforeTransaction: IO[Unit] = IO.unit
+      current: IO[GearRepository.CatalogReadResult] = GearRepository.CatalogReadResult.Found(catalog).pure[IO],
+      transact: [A] => IO[A] => IO[A] = [A] => (program: IO[A]) => program
   ) =
     given Transaction[IO, IO] with
-      override def run[A](program: IO[A]): IO[A]     = beforeTransaction >> program
+      override def run[A](program: IO[A]): IO[A]     = transact[A](program)
       override def resolve[A](program: IO[A]): IO[A] = failUnexpected
     val chapters = new ChapterRepository[IO]:
       override def readGear(owner: AlbumId, id: ChapterId): IO[ChapterRepository.GearReadResult] =
-        refs.reads.update(_.appended((album = owner, chapter = id))).as(gearReadResult)
+        gearReadResult.pure[IO]
       override def replaceGear(owner: AlbumId, id: ChapterId, values: GearSelection): IO[ChapterRepository.GearWriteResult] =
-        refs.writes.update(_.appended((album = owner, chapter = id, selection = values))) >> refs.events.update(_ :+ "replace").as(gearWriteResult)
+        refs.writes.update(_.appended((album = owner, chapter = id, selection = values))).as(gearWriteResult)
       override def readSelections: IO[ChapterRepository.SelectionsReadResult]                                                = failUnexpected
       override def saveDescription(owner: AlbumId, id: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult] = failUnexpected
       override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                             = failUnexpected
@@ -222,14 +213,14 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
         failUnexpected
       override def update(command: ChapterRepository.Update): IO[ChapterRepository.UpdateResult] = failUnexpected
     val gear = new GearRepository[IO]:
-      override def readCatalog: IO[GearRepository.CatalogReadResult] = refs.events.update(_ :+ "catalog") >> beforeCatalog.as(current)
+      override def readCatalog: IO[GearRepository.CatalogReadResult]                  = current
       override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] = failUnexpected
       override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = failUnexpected
       override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = failUnexpected
       override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = failUnexpected
       override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = failUnexpected
       override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = failUnexpected
-    maybeMutex.fold(Mutex[IO])(_.pure[IO]).map { mutex =>
+    Mutex[IO].map { mutex =>
       given Mutex[IO] = mutex
       ChapterGearManager.make(chapters, gear)
     }

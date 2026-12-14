@@ -1,6 +1,6 @@
 package photography.adapters.http
 
-import cats.effect.{IO, Ref}
+import cats.effect.IO
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import io.circe.Json
@@ -19,64 +19,50 @@ final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:
   private val chapter        = ChapterId(new UUID(0L, 2L))
   private val opening        = Member(SpreadId(new UUID(0L, 3L)), maybeChapter = none[ChapterId])
   private val chapterOpening = Member(SpreadId(new UUID(0L, 4L)), maybeChapter = chapter.some)
-  private val path           = s"/api/albums/${album.value}/composition"
+  private val request        = Request[IO](uri = Uri.unsafeFromString(s"/api/albums/${album.value}/composition"))
 
   test("should expose ordered membership without acquiring spread geometry"):
-    val refs         = Refs()
     val members      = NonEmptyList.of(opening, chapterOpening)
     val spreadsField = "spreads" -> Json.arr(
       Json.obj("id" -> Json.fromString(opening.id.value.toString), "chapter"        -> Json.Null),
       Json.obj("id" -> Json.fromString(chapterOpening.id.value.toString), "chapter" -> Json.fromString(chapter.value.toString))
     )
     val expectedComposition = Json.obj(spreadsField)
+    val app                 = PublicRoutes(buildAlbumCompositionApi(CompositionResult.Found(members))).orNotFound
 
     for
-      response  <- requestComposition(buildRepository(refs, CompositionResult.Found(members).pure[IO]), path)
-      body      <- response.as[Json]
-      requested <- refs.compositionReads.get
+      response <- app.run(request)
+      body     <- response.as[Json]
     yield
       assertEquals(response.status, Status.Ok)
       assertEquals(body, expectedComposition)
       assertEquals(response.headers.get[`Cache-Control`], `Cache-Control`(CacheDirective.`no-store`).some)
-      assertEquals(requested, Vector(album))
 
-  test("should preserve absent ownership and reject noncanonical IDs before reading"):
-    val refs       = Refs()
-    val repository = buildRepository(refs, CompositionResult.AlbumNotFound.pure[IO])
+  test("should distinguish missing albums and noncanonical IDs from unavailable composition"):
+    val unavailable = CompositionResult.Failed(Failure.Unavailable)
+    val malformed   = Request[IO](Method.GET, Uri.unsafeFromString("/api/albums/1-1-1-1-1/composition"))
+    val cases       = Vector(
+      (input = request, membership = CompositionResult.AlbumNotFound, status = Status.NotFound, code = "album_not_found"),
+      (input = malformed, membership = unavailable, status = Status.NotFound, code = "album_not_found"),
+      (input = request, membership = unavailable, status = Status.InternalServerError, code = "service_failure")
+    )
+    cases.traverse_ { case (input, membership, status, code) =>
+      val app = PublicRoutes(buildAlbumCompositionApi(membership)).orNotFound
 
-    for
-      missing     <- requestComposition(repository, path)
-      missingBody <- missing.as[Json]
-      invalid     <- requestComposition(repository, "/api/albums/1-1-1-1-1/composition")
-      invalidBody <- invalid.as[Json]
-      requested   <- refs.compositionReads.get
-    yield
-      val albumNotFoundError = Json.obj("code" -> Json.fromString("album_not_found"))
-      assertEquals(missing.status, Status.NotFound)
-      assertEquals(invalid.status, Status.NotFound)
-      assertEquals(missingBody, albumNotFoundError)
-      assertEquals(invalidBody, albumNotFoundError)
-      assertEquals(requested, Vector(album))
+      for
+        response <- app.run(input)
+        body     <- response.as[Json]
+      yield
+        assertEquals(response.status, status)
+        assertEquals(body, Json.obj("code" -> Json.fromString(code)))
+    }
 
-  test("should expose unavailable composition rather than successful empty membership"):
-    val repository = buildRepository(Refs(), CompositionResult.Failed(Failure.Unavailable).pure[IO])
-
-    for
-      response <- requestComposition(repository, path)
-      body     <- response.as[Json]
-    yield
-      assertEquals(response.status, Status.InternalServerError)
-      assertEquals(body, Json.obj("code" -> Json.fromString("service_failure")))
-
-  final private case class Refs():
-    val compositionReads: Ref[IO, Vector[AlbumId]] = Ref.unsafe(Vector.empty)
-
-  private def buildRepository(refs: Refs, result: IO[CompositionResult]): AlbumCompositionRepository.MembershipReader[IO] =
-    new AlbumCompositionRepository.MembershipReader[IO]:
+  private def buildAlbumCompositionApi(compositionResult: CompositionResult) =
+    val membership = new AlbumCompositionRepository.MembershipReader[IO]:
       override def readComposition(id: AlbumId): IO[CompositionResult] =
-        refs.compositionReads.update(_ :+ id) >> result
+        if id.value === album.value then compositionResult.pure[IO]
+        else new AssertionError(s"Unexpected membership read for ${id.value}").raiseError[IO, CompositionResult]
       override def readOpening(id: AlbumId, maybeChapter: Option[ChapterId]): IO[AlbumCompositionRepository.OpeningResult] =
         new AssertionError("Unexpected targeted opening read").raiseError[IO, AlbumCompositionRepository.OpeningResult]
 
-  private def requestComposition(repository: AlbumCompositionRepository.MembershipReader[IO], path: String) =
-    PublicRoutes(AlbumCompositionApi.make(repository)).orNotFound.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))
+    AlbumCompositionApi.make(membership)

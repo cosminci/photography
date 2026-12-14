@@ -14,7 +14,6 @@ import org.sqlite.{SQLiteErrorCode, SQLiteException}
 import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
 import io.github.iltotore.iron.doobie.given
-import photography.app.config.SqliteConfig
 import photography.domain.album.*
 import photography.domain.gear.CameraSelection
 import photography.domain.layout.*
@@ -430,7 +429,7 @@ final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:
     case other                            => fail(s"Expected a known field rejection, got $other")
 
   private def buildConnection(path: Path) =
-    SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 2, maxSessions = 2)).buildTransactor
+    SqliteConnection.make[IO](path, connectionAcquisitionThreads = 2, maxSessions = 2).buildTransactor
 
   private def buildTransactor =
     val acquire = Files.createTempFile(Path.of("target"), "album-", ".sqlite").blocking[IO]

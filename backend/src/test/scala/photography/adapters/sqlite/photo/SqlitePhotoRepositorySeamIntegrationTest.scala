@@ -17,7 +17,6 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.adapters.filesystem.{FilePhotoStorage, FileThumbnailStorage}
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.app.config.SqliteConfig
 import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.ports.photo.PhotoRepository.*
@@ -328,7 +327,6 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             val generator        = buildGenerator
 
             val interrupt = buildTransactor(path).use: xa =>
-              val refs            = Refs()
               val storageBoundary = new PhotoStorage[IO]:
                 override def discoverOriginals(source: PhotoSource): IO[PhotoStorage.DiscoveryResult] =
                   val originals = if retiring then Vector.empty[OriginalPhotoLocation] else Vector(photo.original)
@@ -339,8 +337,13 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                 override def read(location: ThumbnailLocation, version: String :| Not[Blank]): IO[ThumbnailStorage.ReadResult] =
                   new AssertionError("Unexpected thumbnail read").raiseError[IO, ThumbnailStorage.ReadResult]
                 override def store(target: ThumbnailLocation, value: EncodedThumbnail): IO[ThumbnailStorage.StoreResult] =
-                  repository.listUnfinishedWrites.transact(xa).flatMap: pending =>
-                    refs.storedThumbnails.update(_ :+ StoredThumbnail(target, value, pending)) >> storage.store(target, value)
+                  val verifyPublication = repository.listUnfinishedWrites.transact(xa).flatMap: pending =>
+                    IO:
+                      assert(!retiring)
+                      assertEquals(pending, expectedEvidence)
+                      assertEquals(target, fresh)
+                      assertEquals(value, image)
+                  verifyPublication >> storage.store(target, value)
                 override def remove(target: ThumbnailLocation): IO[ThumbnailStorage.RemoveResult] =
                   if finalization === Finalization.CleanupFailed then ThumbnailStorage.RemoveResult.Failed(error).pure[IO]
                   else storage.remove(target)
@@ -372,10 +375,9 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                 result  <- manager.refresh(chapter, photo.original.source)
                 pending <- repository.listUnfinishedWrites.transact(xa)
                 before  <- Files.exists(root.resolve(s"${location.value}.jpg")).blocking[IO]
-                stored  <- refs.storedThumbnails.get
               yield
                 assert(result.issues.contains(PhotoManager.Issue.Persistence))
-                assertEquals(stored, if retiring then Vector.empty[StoredThumbnail] else Vector(StoredThumbnail(fresh, image, expectedEvidence)))
+                assert(!result.issues.contains(PhotoManager.Issue.Storage))
                 assertEquals(before, !committed || finalization === Finalization.Unreadable || finalization === Finalization.CleanupFailed)
                 pending match
                   case listed: ListUnfinishedWritesResult.Listed => assertEquals(listed.intents.size, expectedPending)
@@ -483,11 +485,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
   private enum Finalization:
     case Unreadable, CleanupFailed, CompletionFailed, Complete
   private given Eq[Finalization] = Eq.fromUniversalEquals
-  final private case class StoredThumbnail(location: ThumbnailLocation, thumbnail: EncodedThumbnail, evidence: ListUnfinishedWritesResult)
-  final private case class Refs():
-    val storedThumbnails: Ref[IO, Vector[StoredThumbnail]] = Ref.unsafe(Vector.empty)
-
-  private def buildGenerator =
+  private def buildGenerator     =
     new PhotoThumbnailGenerator[IO]:
       override def quality: ThumbnailQuality                                                   = image.metadata.quality
       override def generate(bytes: PhotoContent): IO[PhotoThumbnailGenerator.GenerationResult] =
@@ -514,4 +512,4 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
     }.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void)
 
   private def buildTransactor(path: Path) =
-    SqliteConnection.make[IO](SqliteConfig(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor
+    SqliteConnection.make[IO](path, connectionAcquisitionThreads = 1, maxSessions = 1).buildTransactor
