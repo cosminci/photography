@@ -59,18 +59,16 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val refs     = Refs()
       val expected = if allowed then CameraUpdateResult.Updated else CameraUpdateResult.InvalidatesSelection
 
-      val setup = buildGearManager(
-        refs,
-        catalogRead = GearRepository.CatalogReadResult.Found(current).pure[IO],
-        selections = ChapterRepository.SelectionsReadResult.Found(selections)
-      )
+      val catalogRead    = GearRepository.CatalogReadResult.Found(current).pure[IO]
+      val selectionsRead = ChapterRepository.SelectionsReadResult.Found(selections)
+
       for
-        manager <- setup
-        result  <- manager.updateCamera(candidate)
-        writes  <- refs.cameraUpdates.get
+        manager       <- buildManager(refs, catalogRead = catalogRead, selections = selectionsRead)
+        result        <- manager.updateCamera(candidate)
+        cameraUpdates <- refs.cameraUpdates.get
       yield
         assertEquals(result, expected)
-        assertEquals(writes, if allowed then Vector(candidate) else Vector.empty[Camera])
+        assertEquals(cameraUpdates, if allowed then Vector(candidate) else Vector.empty[Camera])
     }
 
   test("should protect a lens shared across saved bodies but allow edits incompatible with unused bodies"):
@@ -90,59 +88,48 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val refs     = Refs()
       val expected = if allowed then LensUpdateResult.Updated else LensUpdateResult.InvalidatesSelection
 
-      val setup = buildGearManager(
-        refs,
-        catalogRead = GearRepository.CatalogReadResult.Found(current).pure[IO],
-        selections = ChapterRepository.SelectionsReadResult.Found(selections)
-      )
+      val catalogRead    = GearRepository.CatalogReadResult.Found(current).pure[IO]
+      val selectionsRead = ChapterRepository.SelectionsReadResult.Found(selections)
+
       for
-        manager <- setup
-        result  <- manager.updateLens(candidate)
-        writes  <- refs.lensUpdates.get
+        manager     <- buildManager(refs, catalogRead = catalogRead, selections = selectionsRead)
+        result      <- manager.updateLens(candidate)
+        lensUpdates <- refs.lensUpdates.get
       yield
         assertEquals(result, expected)
-        assertEquals(writes, if allowed then Vector(candidate) else Vector.empty[Lens])
+        assertEquals(lensUpdates, if allowed then Vector(candidate) else Vector.empty[Lens])
     }
 
   test("should distinguish missing catalog targets, failed catalogs and failed saved-selection reads without writes"):
-    val emptyCatalog = (
-      GearRepository.CatalogReadResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
-      ChapterRepository.SelectionsReadResult.Found(saved),
-      CameraUpdateResult.NotFound,
-      LensUpdateResult.NotFound
-    )
-    val failedCatalog = (
-      GearRepository.CatalogReadResult.Failed,
-      ChapterRepository.SelectionsReadResult.Found(saved),
-      CameraUpdateResult.Failed,
-      LensUpdateResult.Failed
-    )
-    val failedSelections = (
-      GearRepository.CatalogReadResult.Found(catalog),
-      ChapterRepository.SelectionsReadResult.Failed,
-      CameraUpdateResult.Failed,
-      LensUpdateResult.Failed
-    )
-    val cases = Vector(
-      emptyCatalog,
-      failedCatalog,
-      failedSelections
+    import CameraUpdateResult.{Failed as CameraFailed, NotFound as CameraNotFound}
+    import LensUpdateResult.{Failed as LensFailed, NotFound as LensNotFound}
+
+    val emptyCatalog     = GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])
+    val emptyCatalogRead = GearRepository.CatalogReadResult.Found(emptyCatalog)
+    val savedSelections  = ChapterRepository.SelectionsReadResult.Found(saved)
+    val failedCatalog    = GearRepository.CatalogReadResult.Failed
+    val failedSelections = ChapterRepository.SelectionsReadResult.Failed
+    val catalogRead      = GearRepository.CatalogReadResult.Found(catalog)
+    val cases            = Vector(
+      (catalog = emptyCatalogRead, selections = savedSelections, camera = CameraNotFound, lens = LensNotFound),
+      (catalog = failedCatalog, selections = savedSelections, camera = CameraFailed, lens = LensFailed),
+      (catalog = catalogRead, selections = failedSelections, camera = CameraFailed, lens = LensFailed)
     )
 
     cases.traverse_ { case (current, selections, expectedCamera, expectedLens) =>
       val refs = Refs()
 
       for
-        manager      <- buildGearManager(refs, catalogRead = current.pure[IO], selections = selections)
-        cameraResult <- manager.updateCamera(camera)
-        lensResult   <- manager.updateLens(lens)
-        cameras      <- refs.cameraUpdates.get
-        lenses       <- refs.lensUpdates.get
+        manager       <- buildManager(refs, catalogRead = current.pure[IO], selections = selections)
+        cameraResult  <- manager.updateCamera(camera)
+        lensResult    <- manager.updateLens(lens)
+        cameraUpdates <- refs.cameraUpdates.get
+        lensUpdates   <- refs.lensUpdates.get
       yield
         assertEquals(cameraResult, expectedCamera)
         assertEquals(lensResult, expectedLens)
-        assertEquals(cameras, Vector.empty[Camera])
-        assertEquals(lenses, Vector.empty[Lens])
+        assertEquals(cameraUpdates, Vector.empty[Camera])
+        assertEquals(lensUpdates, Vector.empty[Lens])
     }
 
   test("should create cameras and lenses with generated identity and preserve every persistence outcome"):
@@ -162,21 +149,21 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildGearManager(refs, cameraCreateResult = response)
-        result  <- manager.createCamera(camera.code, camera.friendlyName, camera.kind)
-        writes  <- refs.cameraCreations.get
+        manager         <- buildManager(refs, cameraCreateResult = response)
+        result          <- manager.createCamera(camera.code, camera.friendlyName, camera.kind)
+        cameraCreations <- refs.cameraCreations.get
       yield
         assertEquals(result, expected)
-        assertEquals(writes, Vector(camera))
+        assertEquals(cameraCreations, Vector(camera))
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildGearManager(refs, generatedId = lens.id.value, lensCreateResult = response)
-        result  <- manager.createLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)
-        writes  <- refs.lensCreations.get
+        manager       <- buildManager(refs, generatedId = lens.id.value, lensCreateResult = response)
+        result        <- manager.createLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)
+        lensCreations <- refs.lensCreations.get
       yield
         assertEquals(result, expected)
-        assertEquals(writes, Vector(lens))
+        assertEquals(lensCreations, Vector(lens))
     }
 
   test("should expose all camera and lens update outcomes without repeating writes"):
@@ -198,21 +185,21 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildGearManager(refs, cameraUpdateResult = response)
-        result  <- manager.updateCamera(camera)
-        writes  <- refs.cameraUpdates.get
+        manager       <- buildManager(refs, cameraUpdateResult = response)
+        result        <- manager.updateCamera(camera)
+        cameraUpdates <- refs.cameraUpdates.get
       yield
         assertEquals(result, expected)
-        assertEquals(writes, Vector(camera))
+        assertEquals(cameraUpdates, Vector(camera))
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildGearManager(refs, lensUpdateResult = response)
-        result  <- manager.updateLens(lens)
-        writes  <- refs.lensUpdates.get
+        manager     <- buildManager(refs, lensUpdateResult = response)
+        result      <- manager.updateLens(lens)
+        lensUpdates <- refs.lensUpdates.get
       yield
         assertEquals(result, expected)
-        assertEquals(writes, Vector(lens))
+        assertEquals(lensUpdates, Vector(lens))
     }
 
   test("should preserve independent deletion outcomes including actual database references"):
@@ -234,7 +221,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildGearManager(refs, cameraDeleteResult = response)
+        manager <- buildManager(refs, cameraDeleteResult = response)
         result  <- manager.deleteCamera(camera.id)
         writes  <- refs.deletedCameras.get
       yield
@@ -243,7 +230,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildGearManager(refs, lensDeleteResult = response)
+        manager <- buildManager(refs, lensDeleteResult = response)
         result  <- manager.deleteLens(lens.id)
         writes  <- refs.deletedLenses.get
       yield
@@ -258,7 +245,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     )
 
     cases.traverse_ { case (response, expected) =>
-      buildGearManager(Refs(), catalogRead = response.pure[IO]).flatMap(_.readCatalog).map(assertEquals(_, expected))
+      buildManager(Refs(), catalogRead = response.pure[IO]).flatMap(_.readCatalog).map(assertEquals(_, expected))
     }
 
   test("should keep waiting mutations cancelable and finish an acquired catalog decision before cancellation"):
@@ -276,7 +263,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
         for
           reading       <- Deferred[IO, Unit]
           release       <- Deferred[IO, GearRepository.CatalogReadResult]
-          manager       <- buildGearManager(refs, catalogRead = reading.complete(()) >> release.get)
+          manager       <- buildManager(refs, catalogRead = reading.complete(()) >> release.get)
           pending       <- manager.updateCamera(camera).start
           _             <- reading.get
           waiting       <- mutate(manager).start
@@ -304,7 +291,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     val failure = new IllegalStateException("Selection acquisition failed")
 
     for
-      manager      <- buildGearManager(refs, transact = [A] => (_: IO[A]) => failure.raiseError[IO, A])
+      manager      <- buildManager(refs, transact = [A] => (_: IO[A]) => failure.raiseError[IO, A])
       cameraResult <- manager.updateCamera(camera)
       lensResult   <- manager.updateLens(lens)
       cameras      <- refs.cameraUpdates.get
@@ -323,7 +310,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     val deletedCameras: Ref[IO, Vector[CameraId]] = Ref.unsafe(Vector.empty)
     val deletedLenses: Ref[IO, Vector[LensId]]    = Ref.unsafe(Vector.empty)
 
-  private def buildGearManager(
+  private def buildManager(
       refs: Refs,
       generatedId: UUID = camera.id.value,
       catalogRead: IO[GearRepository.CatalogReadResult] = GearRepository.CatalogReadResult.Found(catalog).pure[IO],

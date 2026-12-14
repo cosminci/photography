@@ -55,7 +55,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
         for
           mutex    <- Mutex[IO]
-          manager  <- buildEditorSessionManager()(using mutex)
+          manager  <- buildManager()(using mutex)
           writer   <- registerConnection(manager, owner, tab)
           viewer   <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
           events   <- Queue.unbounded[IO, OwnershipChangeResult]
@@ -76,7 +76,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       connection <- registerConnection(manager, owner, tab)
       events     <- Queue.unbounded[IO, OwnershipChangeResult]
       observed   <- observeReplacement(manager, connection, events)
@@ -94,7 +94,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       val target = EditingTarget.Spread(SpreadId(new UUID(0L, 10L)))
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         connection <- registerConnection(manager, owner, tab)
         before     <- manager.read(connection)
         lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
@@ -123,7 +123,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         registered <- manager.register(owner, alias, maybeSession = None)
         session    <- requireSession(registered)
         _          <- IO.sleep(20.seconds)
@@ -142,7 +142,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should block a different tab without exposing private session credentials"):
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       registered <- manager.register(owner, alias, maybeSession = None)
       session    <- requireSession(registered)
       active     <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -155,7 +155,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex           <- Mutex[IO]
-        manager         <- buildEditorSessionManager()(using mutex)
+        manager         <- buildManager()(using mutex)
         registered      <- manager.register(owner, alias, maybeSession = None)
         session         <- requireSession(registered)
         first           <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -180,7 +180,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         registered <- manager.register(owner, alias, maybeSession = None)
         session    <- requireSession(registered)
         connection <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -206,7 +206,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       TestControl.executeEmbed {
         for
           mutex      <- Mutex[IO]
-          manager    <- buildEditorSessionManager()(using mutex)
+          manager    <- buildManager()(using mutex)
           registered <- manager.register(owner, alias, maybeSession = None)
           session    <- requireSession(registered)
           connection <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -224,7 +224,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex       <- Mutex[IO]
-        manager     <- buildEditorSessionManager()(using mutex)
+        manager     <- buildManager()(using mutex)
         registered  <- manager.register(owner, alias, maybeSession = None)
         session     <- requireSession(registered)
         connection  <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -248,12 +248,12 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should reject every previous credential after a new authority instance starts"):
     for
       mutex        <- Mutex[IO]
-      manager      <- buildEditorSessionManager()(using mutex)
+      manager      <- buildManager()(using mutex)
       registered   <- manager.register(owner, alias, maybeSession = None)
       session      <- requireSession(registered)
       connection   <- manager.bind(session.id, tab).flatMap(requireConnection)
       restartMutex <- Mutex[IO]
-      restarted    <- buildEditorSessionManager()(using restartMutex)
+      restarted    <- buildManager()(using restartMutex)
       oldRead      <- restarted.read(connection)
       oldBind      <- restarted.bind(session.id, tab)
       replacement  <- restarted.register(owner, alias, maybeSession = session.id.some).flatMap(requireSession)
@@ -267,7 +267,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should admit exactly one document when duplicate tabs bind concurrently"):
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       registered <- manager.register(owner, alias, maybeSession = None)
       session    <- requireSession(registered)
       results    <- List(tab, duplicate).parTraverse(manager.bind(session.id, _))
@@ -280,7 +280,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should create one session when registrations for the same browser race"):
     for
       mutex   <- Mutex[IO]
-      manager <- buildEditorSessionManager()(using mutex)
+      manager <- buildManager()(using mutex)
       results <- List.fill(2)(manager.register(owner, alias, maybeSession = None)).parSequence
     yield
       val sessions = results.collect { case RegisterResult.Ready(session) => session }
@@ -293,7 +293,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex   <- Mutex[IO]
-      manager <- buildEditorSessionManager()(using mutex)
+      manager <- buildManager()(using mutex)
       first   <- manager.register(owner, alias, maybeSession = None).flatMap(requireSession)
       second  <- manager.register(other, alias, maybeSession = None).flatMap(requireSession)
     yield
@@ -305,7 +305,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex        <- Mutex[IO]
-        manager      <- buildEditorSessionManager()(using mutex)
+        manager      <- buildManager()(using mutex)
         registered   <- manager.register(owner, alias, maybeSession = None)
         session      <- requireSession(registered)
         connection   <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -334,7 +334,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       for
         mutex      <- Mutex[IO]
         submitted  <- Deferred[IO, Unit]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         registered <- manager.register(owner, alias, maybeSession = None)
         session    <- requireSession(registered)
         canceled   <- cancelWaitingAdmission(mutex, submitted, manager, session)
@@ -358,7 +358,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _             <- generatedIds.offer(sessionId.pure[IO])
         _             <- generatedIds.offer(bindingPaused.complete(()) *> IO.never[UUID])
         _             <- generatedIds.offer(successorGeneration.pure[IO])
-        manager       <- buildEditorSessionManager(generatedIds.take.flatten)(using mutex)
+        manager       <- buildManager(generatedIds.take.flatten)(using mutex)
         registered    <- manager.register(owner, alias, maybeSession = None)
         session       <- requireSession(registered)
         pending       <- manager.bind(session.id, tab).start
@@ -388,7 +388,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _             <- generatedIds.offer(sessionId.pure[IO])
         _             <- generatedIds.offer(unavailable.raiseError[IO, UUID])
         _             <- generatedIds.offer(successorGeneration.pure[IO])
-        manager       <- buildEditorSessionManager(generatedIds.take.flatten)(using mutex)
+        manager       <- buildManager(generatedIds.take.flatten)(using mutex)
         registered    <- manager.register(owner, alias, maybeSession = None)
         session       <- requireSession(registered)
         bindingResult <- manager.bind(session.id, tab).attempt
@@ -420,7 +420,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       for
         mutex      <- Mutex[IO]
         submitted  <- Deferred[IO, Unit]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         registered <- manager.register(owner, alias, maybeSession = None)
         session    <- requireSession(registered)
         connection <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -438,7 +438,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex               <- Mutex[IO]
-      manager             <- buildEditorSessionManager()(using mutex)
+      manager             <- buildManager()(using mutex)
       registered          <- manager.register(owner, alias, maybeSession = None)
       session             <- requireSession(registered)
       first               <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -466,7 +466,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex                 <- Mutex[IO]
-      manager               <- buildEditorSessionManager()(using mutex)
+      manager               <- buildManager()(using mutex)
       registered            <- manager.register(owner, alias, maybeSession = None)
       session               <- requireSession(registered)
       connection            <- manager.bind(session.id, tab).flatMap(requireConnection)
@@ -496,7 +496,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
         for
           mutex         <- Mutex[IO]
-          manager       <- buildEditorSessionManager()(using mutex)
+          manager       <- buildManager()(using mutex)
           first         <- registerConnection(manager, owner, tab)
           secondSession <- manager.register(otherOwner, otherAlias, maybeSession = None).flatMap(requireSession)
           second        <- manager.bind(secondSession.id, duplicate).flatMap(requireConnection)
@@ -529,7 +529,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex       <- Mutex[IO]
-      manager     <- buildEditorSessionManager()(using mutex)
+      manager     <- buildManager()(using mutex)
       first       <- registerConnection(manager, owner, tab)
       second      <- registerConnection(manager, otherOwner, duplicate)
       original    <- manager.select(first, TargetRevision.initial, firstTarget).flatMap(requireLock)
@@ -556,7 +556,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         connection <- registerConnection(manager, owner, tab)
         original   <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
@@ -588,7 +588,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
       for
         mutex        <- Mutex[IO]
-        manager      <- buildEditorSessionManager()(using mutex)
+        manager      <- buildManager()(using mutex)
         connection   <- registerConnection(manager, owner, tab)
         lock         <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _            <- IO.sleep(29.seconds)
@@ -611,7 +611,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex       <- Mutex[IO]
-      manager     <- buildEditorSessionManager()(using mutex)
+      manager     <- buildManager()(using mutex)
       first       <- registerConnection(manager, owner, tab)
       lock        <- manager.select(first, TargetRevision.initial, target).flatMap(requireLock)
       _           <- manager.unbind(first)
@@ -650,7 +650,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex                  <- Mutex[IO]
-      manager                <- buildEditorSessionManager()(using mutex)
+      manager                <- buildManager()(using mutex)
       connection             <- registerConnection(manager, owner, tab)
       uncertainSelectResult  <- selectWithLostAcknowledgement(manager, connection)
       reconciled             <- manager.readTarget(connection)
@@ -677,7 +677,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex         <- Mutex[IO]
-      manager       <- buildEditorSessionManager()(using mutex)
+      manager       <- buildManager()(using mutex)
       connection    <- registerConnection(manager, owner, tab)
       other         <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
       original      <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
@@ -700,11 +700,11 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
     for
       mutex        <- Mutex[IO]
-      original     <- buildEditorSessionManager()(using mutex)
+      original     <- buildManager()(using mutex)
       connection   <- registerConnection(original, owner, tab)
       lock         <- original.select(connection, TargetRevision.initial, target).flatMap(requireLock)
       restartMutex <- Mutex[IO]
-      restarted    <- buildEditorSessionManager()(using restartMutex)
+      restarted    <- buildManager()(using restartMutex)
       selection    <- restarted.select(connection, TargetRevision.initial.next, target)
       renewal      <- restarted.renewTarget(connection, lock.grant)
       released     <- restarted.release(connection, TargetRevision.initial.next, lock.grant)
@@ -731,7 +731,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _                 <- initialIds.traverse_(id => generatedIds.offer(id.pure[IO]))
         _                 <- generatedIds.offer(replacementPaused.complete(()) *> IO.never[UUID])
         _                 <- generatedIds.offer(successorGrant.pure[IO])
-        manager           <- buildEditorSessionManager(generatedIds.take.flatten)(using mutex)
+        manager           <- buildManager(generatedIds.take.flatten)(using mutex)
         connection        <- registerConnection(manager, owner, tab)
         lock              <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         pending           <- manager.select(connection, TargetRevision.initial.next, destination).start
@@ -772,7 +772,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
       for
         mutex         <- Mutex[IO]
         submitted     <- Deferred[IO, Unit]
-        manager       <- buildEditorSessionManager()(using mutex)
+        manager       <- buildManager()(using mutex)
         first         <- registerConnection(manager, owner, tab)
         second        <- registerConnection(manager, EditorId(new UUID(0L, 4L)), duplicate)
         lock          <- manager.select(first, TargetRevision.initial, target).flatMap(requireLock)
@@ -805,7 +805,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         generatedIds <- Queue.unbounded[IO, IO[UUID]]
         _            <- List(sessionId.pure[IO], generation.pure[IO], grant).traverse_(generatedIds.offer)
         mutex        <- Mutex[IO]
-        manager      <- buildEditorSessionManager(generatedIds.take.flatten)(using mutex)
+        manager      <- buildManager(generatedIds.take.flatten)(using mutex)
         connection   <- registerConnection(manager, owner, tab)
         result       <- manager.select(connection, TargetRevision.initial, cover)
         current      <- manager.readTarget(connection)
@@ -823,7 +823,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _            <- initialIds.traverse_(id => generatedIds.offer(id.pure[IO]))
         _            <- generatedIds.offer(replacementGrant)
         mutex        <- Mutex[IO]
-        manager      <- buildEditorSessionManager(generatedIds.take.flatten)(using mutex)
+        manager      <- buildManager(generatedIds.take.flatten)(using mutex)
         connection   <- registerConnection(manager, owner, tab)
         _            <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _            <- IO.sleep(20.seconds)
@@ -846,7 +846,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
         _            <- initialIds.traverse_(id => generatedIds.offer(id.pure[IO]))
         _            <- generatedIds.offer(unavailable.raiseError[IO, UUID])
         _            <- generatedIds.offer(successorGrant.pure[IO])
-        manager      <- buildEditorSessionManager(generatedIds.take.flatten)(using mutex)
+        manager      <- buildManager(generatedIds.take.flatten)(using mutex)
         connection   <- registerConnection(manager, owner, tab)
         lock         <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         switchResult <- manager.select(connection, TargetRevision.initial.next, cover).attempt
@@ -866,7 +866,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     test(s"should authorize only the exact live grant for $destination"):
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         connection <- registerConnection(manager, owner, tab)
         lock       <- manager.select(connection, TargetRevision.initial, destination).flatMap(requireLock)
         accepted   <- mutex.lock.surround(manager.authorizeTarget(connection, destination, lock.grant))
@@ -881,7 +881,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should reject an unowned direct target even when it is free"):
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       connection <- registerConnection(manager, owner, tab)
       result     <- mutex.lock.surround(manager.authorizeTarget(connection, target, GrantId(new UUID(0L, 99L))))
     yield assertEquals(result, AuthorizationResult.Rejected(Failure.StaleGrant))
@@ -889,7 +889,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should authorize independent mutations and unlocked affected targets without acquiring them"):
     for
       mutex       <- Mutex[IO]
-      manager     <- buildEditorSessionManager()(using mutex)
+      manager     <- buildManager()(using mutex)
       connection  <- registerConnection(manager, owner, tab)
       independent <- mutex.lock.surround(manager.authorizeAffected(connection, targets = Set.empty, maybeGrant = none[GrantId]))
       shared      <- mutex.lock.surround(manager.authorizeAffected(connection, targets = Set(target, cover), maybeGrant = none[GrantId]))
@@ -902,7 +902,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should prove an affected owned grant and reject missing or obsolete evidence"):
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       connection <- registerConnection(manager, owner, tab)
       lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
       missing    <- mutex.lock.surround(manager.authorizeAffected(connection, Set(target, cover), maybeGrant = none[GrantId]))
@@ -921,7 +921,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
 
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         connection <- registerConnection(manager, owner, tab)
         other      <- manager.register(otherOwner, otherAlias, maybeSession = none[SessionId]).flatMap(requireSession)
         competing  <- manager.bind(other.id, tab).flatMap(requireConnection)
@@ -937,7 +937,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should validate the current tab for independent and protected admissions"):
     for
       mutex        <- Mutex[IO]
-      manager      <- buildEditorSessionManager()(using mutex)
+      manager      <- buildManager()(using mutex)
       first        <- registerConnection(manager, owner, tab)
       lock         <- manager.select(first, TargetRevision.initial, target).flatMap(requireLock)
       connected    <- mutex.lock.surround(manager.authorizeConnection(first))
@@ -962,7 +962,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex        <- Mutex[IO]
-        manager      <- buildEditorSessionManager()(using mutex)
+        manager      <- buildManager()(using mutex)
         connection   <- registerConnection(manager, owner, tab)
         lock         <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _            <- IO.sleep(30.seconds)
@@ -984,7 +984,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex      <- Mutex[IO]
-        manager    <- buildEditorSessionManager()(using mutex)
+        manager    <- buildManager()(using mutex)
         connection <- registerConnection(manager, owner, tab)
         lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _          <- IO.sleep(20.seconds)
@@ -1004,7 +1004,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should not let released or replaced grants authorize a later acquisition"):
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       connection <- registerConnection(manager, owner, tab)
       first      <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
       _          <- manager.release(connection, TargetRevision.initial.next, first.grant)
@@ -1018,12 +1018,12 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
   test("should reject another session's grant and restart credentials without changing saved state"):
     for
       mutex      <- Mutex[IO]
-      manager    <- buildEditorSessionManager()(using mutex)
+      manager    <- buildManager()(using mutex)
       connection <- registerConnection(manager, owner, tab)
       competitor <- registerConnection(manager, otherOwner, duplicate)
       lock       <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
       borrowed   <- mutex.lock.surround(manager.authorizeTarget(competitor, target, lock.grant))
-      restarted  <- buildEditorSessionManager()(using mutex)
+      restarted  <- buildManager()(using mutex)
       oldTarget  <- mutex.lock.surround(restarted.authorizeTarget(connection, target, lock.grant))
       oldSession <- mutex.lock.surround(restarted.authorizeAffected(connection, targets = Set.empty, maybeGrant = none[GrantId]))
     yield
@@ -1035,7 +1035,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       for
         mutex          <- Mutex[IO]
-        manager        <- buildEditorSessionManager()(using mutex)
+        manager        <- buildManager()(using mutex)
         connection     <- registerConnection(manager, owner, tab)
         lock           <- manager.select(connection, TargetRevision.initial, target).flatMap(requireLock)
         _              <- IO.sleep(29.seconds)
@@ -1068,7 +1068,7 @@ final class EditorSessionManagerComponentTest extends CatsEffectSuite:
     case BindResult.Active(connection) => connection.pure[IO]
     case _                             => new AssertionError("Expected active connection").raiseError[IO, EditorConnection]
 
-  private def buildEditorSessionManager(generatedId: IO[UUID] = IdGenerator.make[IO].generateId)(using Mutex[IO]) =
+  private def buildManager(generatedId: IO[UUID] = IdGenerator.make[IO].generateId)(using Mutex[IO]) =
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = generatedId
     EditorSessionManager.make[IO](lease = 30L)
