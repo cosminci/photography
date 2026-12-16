@@ -555,8 +555,14 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       used            <- manager.editPlacements(album.id, second.id, Edit.Place(second.photoSlots.head.id, photo))
       placementWrites <- refs.placementWrites.get
     yield
-      val saved       = outcomes.count { case PlacementResult.Saved(_) => true; case _ => false }
-      val alreadyUsed = outcomes.count { case PlacementResult.Rejected(Failure.PhotoAlreadyUsed) => true; case _ => false }
+      val saved = outcomes.count {
+        case PlacementResult.Saved(_) => true
+        case _                        => false
+      }
+      val alreadyUsed = outcomes.count {
+        case PlacementResult.Rejected(Failure.PhotoAlreadyUsed) => true
+        case _                                                  => false
+      }
       assertEquals(foreignResult, PlacementResult.Rejected(Failure.PhotoNotInCollection))
       assertEquals(missingPhoto, PlacementResult.Rejected(Failure.PhotoNotInCollection))
       assertEquals(saved, 1)
