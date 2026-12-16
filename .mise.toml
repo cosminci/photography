@@ -1,5 +1,5 @@
 [tools]
-java = "temurin-26"
+java = "temurin"
 scala = "3.10.0"
 node = "24.21.0"
 dagger = "0.21.11"
