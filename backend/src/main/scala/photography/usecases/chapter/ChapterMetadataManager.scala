@@ -1,25 +1,21 @@
 package photography.usecases.chapter
 
 import cats.MonadThrow
-import cats.data.EitherT
-import cats.data.NonEmptyList
+import cats.data.{EitherT, NonEmptyList}
 import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
+import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.ports.album.AlbumRepository
-import photography.ports.album.AlbumRepository.ChapterMetadata
-import photography.ports.album.AlbumRepository.PlanningSnapshot
+import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
 import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.PhotoRepository
 import photography.syntax.EitherSyntax.*
 import photography.usecases.chapter.ChapterMetadataManager.*
 import photography.usecases.photo.ChapterPhotoImporter
-import photography.usecases.photo.ChapterPhotoImporter.Request
-import photography.usecases.photo.ChapterPhotoImporter.Scheduling
+import photography.usecases.photo.ChapterPhotoImporter.{Request, Scheduling}
 
 trait ChapterMetadataManager[F[_]]:
   def saveDescription(album: AlbumId, chapter: ChapterId, text: String): F[SaveDescriptionResult]

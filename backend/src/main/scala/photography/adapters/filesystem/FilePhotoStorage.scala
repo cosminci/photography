@@ -1,15 +1,11 @@
 package photography.adapters.filesystem
 
 import cats.Eq
-import cats.effect.Async
-import cats.effect.Resource
+import cats.effect.{Async, Resource}
 import cats.syntax.all.*
-import com.drew.imaging.jpeg.JpegMetadataReader
-import com.drew.imaging.jpeg.JpegProcessingException
+import com.drew.imaging.jpeg.{JpegMetadataReader, JpegProcessingException}
 import com.drew.metadata.Metadata
-import com.drew.metadata.exif.ExifDirectoryBase
-import com.drew.metadata.exif.ExifIFD0Directory
-import com.drew.metadata.exif.ExifSubIFDDirectory
+import com.drew.metadata.exif.{ExifDirectoryBase, ExifIFD0Directory, ExifSubIFDDirectory}
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import photography.domain.album.*
@@ -18,21 +14,15 @@ import photography.ports.photo.PhotoStorage.*
 import photography.syntax.SyncSyntax.*
 
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
-import java.io.IOException
-import java.nio.channels.Channels
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption
+import java.io.{ByteArrayInputStream, IOException}
+import java.nio.channels.{Channels, FileChannel}
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.security.MessageDigest
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle
-import java.util.HexFormat
-import java.util.Locale
+import java.time.format.{DateTimeFormatter, ResolverStyle}
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.{HexFormat, Locale}
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageInputStream
 import scala.jdk.CollectionConverters.*

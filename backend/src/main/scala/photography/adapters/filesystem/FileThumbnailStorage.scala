@@ -1,10 +1,8 @@
 package photography.adapters.filesystem
 
-import cats.effect.Async
-import cats.effect.Resource
+import cats.effect.{Async, Resource}
 import cats.syntax.all.*
-import fs2.io.file.Files as StreamFiles
-import fs2.io.file.Path as StreamPath
+import fs2.io.file.{Files as StreamFiles, Path as StreamPath}
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import org.typelevel.log4cats.Logger
@@ -14,11 +12,7 @@ import photography.ports.photo.ThumbnailStorage.*
 import photography.syntax.SyncSyntax.*
 
 import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.NoSuchFileException
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
+import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat

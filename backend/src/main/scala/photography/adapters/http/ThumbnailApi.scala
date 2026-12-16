@@ -5,11 +5,9 @@ import cats.syntax.all.*
 import fs2.Stream
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import org.http4s.EntityTag
-import org.http4s.Method
-import org.http4s.Request
 import org.http4s.dsl.Http4sDsl
 import org.http4s.headers.`If-None-Match`
+import org.http4s.{EntityTag, Method, Request}
 import photography.adapters.http.Routes.Route
 import photography.domain.album.ThumbnailLocation
 import photography.ports.photo.ThumbnailStorage

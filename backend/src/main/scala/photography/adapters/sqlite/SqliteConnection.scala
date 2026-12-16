@@ -1,11 +1,8 @@
 package photography.adapters.sqlite
 
-import cats.effect.Async
-import cats.effect.Resource
-import com.zaxxer.hikari.HikariConfig
-import com.zaxxer.hikari.HikariDataSource
-import org.sqlite.SQLiteConfig
-import org.sqlite.SQLiteDataSource
+import cats.effect.{Async, Resource}
+import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import org.sqlite.{SQLiteConfig, SQLiteDataSource}
 import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.util.ExecutionContexts
 

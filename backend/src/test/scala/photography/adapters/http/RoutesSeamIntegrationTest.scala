@@ -1,29 +1,18 @@
 package photography.adapters.http
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.Header
-import org.http4s.Headers
-import org.http4s.HttpApp
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Response
-import org.http4s.Status
-import org.http4s.Uri
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
-import photography.domain.album.PhotoId
+import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.*
 import photography.domain.layout.SpreadId
 import photography.usecases.editing.EditingGuard
-import photography.usecases.editing.EditingGuard.Protection
-import photography.usecases.editing.EditingGuard.Result
+import photography.usecases.editing.EditingGuard.{Protection, Result}
 import photography.usecases.editing.EditorSessionManager.Failure
 
 import java.util.UUID

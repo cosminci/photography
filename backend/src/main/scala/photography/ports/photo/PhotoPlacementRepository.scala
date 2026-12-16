@@ -1,8 +1,6 @@
 package photography.ports.photo
 
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
-import photography.domain.album.PhotoId
+import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.EditingTarget
 
 trait PhotoPlacementRepository[Db[_]]:

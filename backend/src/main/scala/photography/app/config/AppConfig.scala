@@ -2,18 +2,15 @@ package photography.app.config
 
 import cats.effect.IO
 import cats.syntax.all.*
-import com.comcast.ip4s.Host
-import com.comcast.ip4s.Port
+import com.comcast.ip4s.{Host, Port}
 import io.github.iltotore.iron.pureconfig.given
 import photography.adapters.sqlite.SqliteConnection
-import photography.domain.album.PhotoSource
-import photography.domain.album.ThumbnailQuality
+import photography.domain.album.{PhotoSource, ThumbnailQuality}
 import photography.usecases.album.AlbumPageSize
-import pureconfig.ConfigReader
-import pureconfig.ConfigSource
 import pureconfig.generic.semiauto.deriveEnumerationReader
 import pureconfig.module.catseffect.syntax.*
 import pureconfig.module.ip4s.*
+import pureconfig.{ConfigReader, ConfigSource}
 
 import java.nio.file.Path
 

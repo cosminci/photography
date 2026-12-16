@@ -2,18 +2,13 @@ package photography.adapters.http
 
 import cats.effect.Async
 import cats.syntax.all.*
-import io.circe.Decoder
-import io.circe.DecodingFailure
-import io.circe.HCursor
-import io.circe.Json
+import io.circe.*
 import io.github.iltotore.iron.circe.given
-import org.http4s.Request
-import org.http4s.Response
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
-import photography.domain.album.AlbumId
-import photography.domain.album.PhotoId
+import photography.domain.album.{AlbumId, PhotoId}
 import photography.domain.editing.EditingTarget
 import photography.domain.layout.*
 import photography.usecases.cover.CoverManager

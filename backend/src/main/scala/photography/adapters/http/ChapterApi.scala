@@ -1,37 +1,27 @@
 package photography.adapters.http
 
-import cats.data.NonEmptyList
-import cats.data.NonEmptyVector
+import cats.data.{NonEmptyList, NonEmptyVector}
 import cats.effect.Async
 import cats.syntax.all.*
-import io.circe.Decoder
-import io.circe.DecodingFailure
-import io.circe.HCursor
-import io.circe.Json
+import io.circe.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import org.http4s.Request
-import org.http4s.Response
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
 import photography.domain.album.*
 import photography.domain.gear.*
 import photography.ports.album.AlbumRepository
-import photography.usecases.chapter.ChapterGearManager
-import photography.usecases.chapter.ChapterGearManager.GearReadResult
-import photography.usecases.chapter.ChapterGearManager.GearReplaceResult
-import photography.usecases.chapter.ChapterMetadataManager
-import photography.usecases.chapter.ChapterMetadataManager.CreateResult
-import photography.usecases.chapter.ChapterMetadataManager.Period
-import photography.usecases.chapter.ChapterMetadataManager.UpdateResult
+import photography.usecases.chapter.ChapterGearManager.{GearReadResult, GearReplaceResult}
+import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
+import photography.usecases.chapter.{ChapterGearManager, ChapterMetadataManager}
 import photography.usecases.editing.EditingGuard.Protection
 import photography.usecases.photo.ChapterPhotoImporter.Scheduling
 
-import java.time.DateTimeException
-import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.time.{DateTimeException, LocalDate}
 
 trait ChapterApi[F[_]] extends Routes[F]
 

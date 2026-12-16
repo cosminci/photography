@@ -1,26 +1,18 @@
 package photography.adapters.http
 
 import cats.data.NonEmptyList
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
 import io.circe.jawn.parse
 import munit.CatsEffectSuite
-import org.http4s.Header
-import org.http4s.Headers
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Status
-import org.http4s.Uri
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
+import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.editing.*
-import photography.domain.layout.SpreadId
-import photography.domain.layout.SpreadTemplateId
+import photography.domain.layout.{SpreadId, SpreadTemplateId}
 import photography.usecases.editing.EditingGuard
 import photography.usecases.spread.SpreadManager
 import photography.usecases.spread.SpreadManager.*

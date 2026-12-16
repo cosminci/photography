@@ -1,7 +1,6 @@
 package photography.adapters.sqlite.spread
 
-import cats.effect.IO
-import cats.effect.Resource
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
@@ -9,13 +8,11 @@ import org.typelevel.doobie.Fragment
 import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.layout.*
 import photography.ports.spread.SpreadTemplateRepository.*
 
-import java.nio.file.Files
-import java.nio.file.Path
+import java.nio.file.{Files, Path}
 import java.util.UUID
 
 final class SqliteSpreadTemplateRepositorySeamIntegrationTest extends CatsEffectSuite:

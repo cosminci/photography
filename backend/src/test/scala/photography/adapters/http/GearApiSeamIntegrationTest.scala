@@ -1,16 +1,11 @@
 package photography.adapters.http
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.MediaType
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Status
-import org.http4s.Uri
+import org.http4s.*
 import org.http4s.headers.`Content-Type`
 import org.typelevel.ci.CIString
 import photography.domain.gear.*

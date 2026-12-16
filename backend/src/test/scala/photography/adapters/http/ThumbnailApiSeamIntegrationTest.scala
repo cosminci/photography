@@ -2,19 +2,12 @@ package photography.adapters.http
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
+import io.github.iltotore.iron.{:|, autoRefine, refineUnsafe}
 import munit.CatsEffectSuite
-import org.http4s.MediaType
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Status
-import org.http4s.Uri
+import org.http4s.*
 import org.typelevel.ci.CIString
-import photography.domain.album.EncodedThumbnail
-import photography.domain.album.ThumbnailBytesConstraint
-import photography.domain.album.ThumbnailLocation
+import photography.domain.album.{EncodedThumbnail, ThumbnailBytesConstraint, ThumbnailLocation}
 import photography.ports.photo.ThumbnailStorage
 
 import java.util.UUID

@@ -5,11 +5,8 @@ import cats.effect.kernel.MonadCancelThrow
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import org.typelevel.log4cats.Logger
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
-import photography.domain.album.PhotoId
+import photography.capabilities.{IdGenerator, Transaction}
+import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository
 import photography.ports.photo.PhotoPlacementRepository

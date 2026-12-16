@@ -1,9 +1,8 @@
 package photography.adapters.imageio
 
 import cats.Eq
-import cats.effect.IO
-import cats.effect.Resource
 import cats.effect.unsafe.IORuntime
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
@@ -14,39 +13,16 @@ import photography.ports.photo.PhotoThumbnailGenerator.GenerationResult
 
 import java.awt.Color
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.io.EOFException
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Iterator as JavaIterator
-import java.util.List as JavaList
-import java.util.Random
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
-import javax.imageio.IIOImage
-import javax.imageio.ImageIO
-import javax.imageio.ImageReadParam
-import javax.imageio.ImageReader
-import javax.imageio.ImageTypeSpecifier
-import javax.imageio.ImageWriteParam
-import javax.imageio.ImageWriter
-import javax.imageio.metadata.IIOMetadata
-import javax.imageio.metadata.IIOMetadataNode
+import java.io.*
+import java.nio.{ByteBuffer, ByteOrder}
+import java.util.concurrent.*
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.{Iterator as JavaIterator, List as JavaList, Random}
+import javax.imageio.*
+import javax.imageio.metadata.{IIOMetadata, IIOMetadataNode}
 import javax.imageio.plugins.jpeg.JPEGQTable
-import javax.imageio.spi.IIORegistry
-import javax.imageio.spi.ImageReaderSpi
-import javax.imageio.spi.ImageWriterSpi
-import javax.imageio.stream.ImageInputStream
-import javax.imageio.stream.ImageOutputStream
-import javax.imageio.stream.MemoryCacheImageInputStream
-import javax.imageio.stream.MemoryCacheImageOutputStream
+import javax.imageio.spi.{IIORegistry, ImageReaderSpi, ImageWriterSpi}
+import javax.imageio.stream.*
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*

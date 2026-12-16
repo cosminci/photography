@@ -1,10 +1,8 @@
 package photography.ports.album
 
 import cats.data.NonEmptyList
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
-import photography.domain.layout.Spread
-import photography.domain.layout.SpreadId
+import photography.domain.album.{AlbumId, ChapterId}
+import photography.domain.layout.{Spread, SpreadId}
 
 trait AlbumCompositionRepository[Db[_]]:
   def findSpread(album: AlbumId, spread: SpreadId): Db[AlbumCompositionRepository.SpreadResult]

@@ -1,19 +1,12 @@
 package photography
 
-import cats.effect.IO
-import cats.effect.Resource
+import cats.effect.{IO, Resource}
 
 import java.util.Locale
 import java.util.concurrent.Semaphore
-import javax.imageio.ImageReader
-import javax.imageio.ImageTypeSpecifier
-import javax.imageio.ImageWriter
-import javax.imageio.spi.IIORegistry
-import javax.imageio.spi.ImageReaderSpi
-import javax.imageio.spi.ImageReaderWriterSpi
-import javax.imageio.spi.ImageWriterSpi
-import javax.imageio.stream.ImageInputStream
-import javax.imageio.stream.ImageOutputStream
+import javax.imageio.spi.*
+import javax.imageio.stream.{ImageInputStream, ImageOutputStream}
+import javax.imageio.{ImageReader, ImageTypeSpecifier, ImageWriter}
 import scala.jdk.CollectionConverters.*
 
 private[photography] object ImageIOTestHelpers:

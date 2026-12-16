@@ -1,28 +1,20 @@
 package photography.adapters.sqlite.cover
 
 import cats.data.NonEmptyVector
-import cats.effect.IO
-import cats.effect.Resource
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
-import photography.adapters.sqlite.FlywayMigrator
+import org.typelevel.doobie.{ConnectionIO, Transactor}
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.adapters.sqlite.SqliteConnection
-import photography.domain.album.AlbumId
-import photography.domain.album.PhotoId
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
+import photography.domain.album.{AlbumId, PhotoId}
 import photography.domain.layout.*
-import photography.ports.cover.CoverRepository.ReadResult
-import photography.ports.cover.CoverRepository.ReplaceResult
-import photography.ports.cover.CoverRepository.SetSpineOwnerResult
-import photography.ports.cover.CoverRepository.Stored
+import photography.ports.cover.CoverRepository.*
 import photography.syntax.SyncSyntax.*
 
-import java.nio.file.Files
-import java.nio.file.Path
+import java.nio.file.{Files, Path}
 import java.util.UUID
 
 class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:

@@ -1,42 +1,19 @@
 package photography.app.runtime
 
-import cats.effect.IO
-import cats.effect.IOApp
+import cats.effect.{IO, IOApp}
 import cats.syntax.all.*
 import fs2.io.net.Network
-import org.http4s.HttpApp
-import org.http4s.HttpRoutes
 import org.http4s.ember.server.EmberServerBuilder
+import org.http4s.{HttpApp, HttpRoutes}
 import org.typelevel.doobie.ConnectionIO
 import org.typelevel.doobie.implicits.*
-import org.typelevel.log4cats.Logger
-import org.typelevel.log4cats.StructuredLogger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import org.typelevel.log4cats.{Logger, StructuredLogger}
 import photography.adapters.filesystem.FileThumbnailStorage
-import photography.adapters.http.AlbumApi
-import photography.adapters.http.AlbumCompositionApi
-import photography.adapters.http.AlbumPhotoEventsApi
-import photography.adapters.http.AlbumSpreadApi
-import photography.adapters.http.BookExportApi
-import photography.adapters.http.ChapterApi
-import photography.adapters.http.ChapterCompositionApi
-import photography.adapters.http.CountryApi
-import photography.adapters.http.EditorSessionApi
-import photography.adapters.http.GearApi
-import photography.adapters.http.HealthRoutes
-import photography.adapters.http.PhotoPlacementApi
-import photography.adapters.http.PhotoSourceApi
-import photography.adapters.http.PhotosApi
-import photography.adapters.http.Routes
-import photography.adapters.http.SpreadTemplateApi
-import photography.adapters.http.StaticSite
-import photography.adapters.http.ThumbnailApi
+import photography.adapters.http.*
 import photography.adapters.sqlite.photo.SqlitePhotoRepository
-import photography.app.config.AppConfig
-import photography.app.config.HttpServerConfig
-import photography.capabilities.Clock
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
+import photography.app.config.{AppConfig, HttpServerConfig}
+import photography.capabilities.{Clock, IdGenerator, Transaction}
 import photography.ports.photo.ThumbnailStorage
 import photography.usecases.photo.PhotoWriteReconciler
 

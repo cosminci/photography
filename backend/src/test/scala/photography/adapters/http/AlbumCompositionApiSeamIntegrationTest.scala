@@ -5,20 +5,13 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
-import org.http4s.CacheDirective
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Status
-import org.http4s.Uri
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.`Cache-Control`
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
+import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.SpreadId
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.album.AlbumCompositionRepository.CompositionResult
-import photography.ports.album.AlbumCompositionRepository.Failure
-import photography.ports.album.AlbumCompositionRepository.Member
+import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Failure, Member}
 
 import java.util.UUID
 

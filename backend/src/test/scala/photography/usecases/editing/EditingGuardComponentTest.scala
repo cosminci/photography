@@ -1,28 +1,21 @@
 package photography.usecases.editing
 
 import cats.Eq
-import cats.effect.Deferred
-import cats.effect.IO
-import cats.effect.Outcome
-import cats.effect.Ref
+import cats.effect.*
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
 import fs2.Stream
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import photography.domain.album.AlbumId
-import photography.domain.album.ChapterId
-import photography.domain.album.PhotoId
+import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.*
 import photography.domain.layout.SpreadId
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.album.AlbumCompositionRepository.CompositionResult
-import photography.ports.album.AlbumCompositionRepository.OpeningResult
+import photography.ports.album.AlbumCompositionRepository.{CompositionResult, OpeningResult}
 import photography.ports.photo.PhotoPlacementRepository
 import photography.ports.photo.PhotoPlacementRepository.TargetResult
-import photography.usecases.editing.EditingGuard.Protection
-import photography.usecases.editing.EditingGuard.Result
+import photography.usecases.editing.EditingGuard.{Protection, Result}
 import photography.usecases.editing.EditorSessionManager.*
 
 import java.util.UUID

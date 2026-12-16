@@ -1,15 +1,9 @@
 package photography.adapters.http
 
-import cats.Functor
-import cats.Monad
-import cats.data.Kleisli
-import cats.data.OptionT
+import cats.data.{Kleisli, OptionT}
 import cats.syntax.all.*
-import org.http4s.Headers
-import org.http4s.HttpRoutes
-import org.http4s.Request
-import org.http4s.Response
-import org.http4s.Status
+import cats.{Functor, Monad}
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.server.middleware.StaticHeaders
 import photography.adapters.http.EditorCredentials.*

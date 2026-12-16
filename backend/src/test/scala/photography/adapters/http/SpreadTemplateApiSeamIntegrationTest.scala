@@ -7,18 +7,11 @@ import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.MediaType
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Status
-import org.http4s.Uri
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import photography.domain.layout.*
 import photography.ports.spread.SpreadTemplateRepository
-import photography.ports.spread.SpreadTemplateRepository.FindTemplateResult
-import photography.ports.spread.SpreadTemplateRepository.ListAlbumStartTemplatesResult
-import photography.ports.spread.SpreadTemplateRepository.ListChapterStartTemplatesResult
-import photography.ports.spread.SpreadTemplateRepository.ListPhotosOnlyTemplatesResult
+import photography.ports.spread.SpreadTemplateRepository.*
 
 import java.util.UUID
 

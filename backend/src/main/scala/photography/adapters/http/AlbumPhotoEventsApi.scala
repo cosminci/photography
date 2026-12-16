@@ -4,15 +4,13 @@ import cats.effect.Async
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
-import org.http4s.Request
-import org.http4s.ServerSentEvent
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, ServerSentEvent}
 import photography.adapters.http.Routes.Route
 import photography.domain.album.AlbumId
 import photography.usecases.photo.AlbumPhotoEventPublisher
-import photography.usecases.photo.AlbumPhotoEventPublisher.Event
-import photography.usecases.photo.AlbumPhotoEventPublisher.SubscribeResult
+import photography.usecases.photo.AlbumPhotoEventPublisher.{Event, SubscribeResult}
 
 import scala.concurrent.duration.*
 

@@ -5,15 +5,8 @@ import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import org.typelevel.log4cats.Logger
-import photography.capabilities.Clock
-import photography.capabilities.IdGenerator
-import photography.domain.album.Album
-import photography.domain.album.AlbumAuthors
-import photography.domain.album.AlbumId
-import photography.domain.album.AlbumTitle
-import photography.domain.album.AlbumYear
-import photography.domain.album.Author
-import photography.domain.album.Chapter
+import photography.capabilities.{Clock, IdGenerator}
+import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumRepository
 import photography.ports.spread.SpreadTemplateRepository

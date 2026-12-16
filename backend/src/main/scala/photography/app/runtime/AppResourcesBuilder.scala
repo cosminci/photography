@@ -1,11 +1,9 @@
 package photography.app.runtime
 
-import cats.effect.Async
-import cats.effect.Resource
+import cats.effect.{Async, Resource}
 import fly4s.Fly4s
 import org.typelevel.doobie.Transactor
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 
 trait AppResourcesBuilder:
   def build[F[_]: Async]: Resource[F, AppResourcesBuilder.AppResources[F]]

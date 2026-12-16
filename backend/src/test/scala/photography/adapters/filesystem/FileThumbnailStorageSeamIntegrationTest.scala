@@ -1,22 +1,18 @@
 package photography.adapters.filesystem
 
-import cats.effect.IO
-import cats.effect.Resource
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
+import io.github.iltotore.iron.{:|, autoRefine, refineUnsafe}
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.domain.album.*
 import photography.ports.photo.ThumbnailStorage.*
 
-import java.nio.file.Files
-import java.nio.file.Path
+import java.nio.file.{Files, Path}
 import java.security.MessageDigest
-import java.util.HexFormat
-import java.util.UUID
+import java.util.{HexFormat, UUID}
 
 final class FileThumbnailStorageSeamIntegrationTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]

@@ -1,8 +1,7 @@
 package photography.usecases.photo
 
 import cats.data.NonEmptyList
-import cats.effect.Deferred
-import cats.effect.IO
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
@@ -11,8 +10,7 @@ import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.ports.chapter.ChapterRepository
-import photography.ports.photo.PhotoPlacementRepository
-import photography.ports.photo.PhotoRepository
+import photography.ports.photo.{PhotoPlacementRepository, PhotoRepository}
 
 import java.time.LocalDateTime
 import java.util.UUID

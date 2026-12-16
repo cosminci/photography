@@ -1,52 +1,32 @@
 package photography.app.runtime
 
-import cats.effect.Async
-import cats.effect.Resource
 import cats.effect.std.Mutex
+import cats.effect.{Async, Resource}
 import io.github.iltotore.iron.autoRefine
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Transactor}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.adapters.filesystem.FilePhotoStorage
 import photography.adapters.imageio.ImageIoPhotoThumbnailGenerator
-import photography.adapters.sqlite.album.SqliteAlbumCompositionRepository
-import photography.adapters.sqlite.album.SqliteAlbumRepository
-import photography.adapters.sqlite.album.SqliteCountryRepository
+import photography.adapters.sqlite.album.{SqliteAlbumCompositionRepository, SqliteAlbumRepository, SqliteCountryRepository}
 import photography.adapters.sqlite.chapter.SqliteChapterRepository
 import photography.adapters.sqlite.cover.SqliteCoverRepository
 import photography.adapters.sqlite.gear.SqliteGearRepository
 import photography.adapters.sqlite.photo.SqlitePhotoPlacementRepository
-import photography.adapters.sqlite.spread.SqliteSpreadRepository
-import photography.adapters.sqlite.spread.SqliteSpreadTemplateRepository
-import photography.capabilities.Clock
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
+import photography.adapters.sqlite.spread.{SqliteSpreadRepository, SqliteSpreadTemplateRepository}
+import photography.capabilities.{Clock, IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.domain.layout.SpreadTemplateId
-import photography.ports.album.AlbumCompositionRepository
-import photography.ports.album.AlbumRepository
-import photography.ports.album.CountryRepository
-import photography.ports.photo.PhotoRepository
-import photography.ports.photo.ThumbnailStorage
+import photography.ports.album.{AlbumCompositionRepository, AlbumRepository, CountryRepository}
+import photography.ports.photo.{PhotoRepository, ThumbnailStorage}
 import photography.ports.spread.SpreadTemplateRepository
-import photography.usecases.album.AlbumManager
-import photography.usecases.album.AlbumPageSize
-import photography.usecases.album.BookExporter
-import photography.usecases.chapter.ChapterGearManager
-import photography.usecases.chapter.ChapterMetadataManager
-import photography.usecases.chapter.ChapterPlanner
+import photography.usecases.album.{AlbumManager, AlbumPageSize, BookExporter}
+import photography.usecases.chapter.{ChapterGearManager, ChapterMetadataManager, ChapterPlanner}
 import photography.usecases.cover.CoverManager
-import photography.usecases.editing.EditingGuard
-import photography.usecases.editing.EditorSessionManager
+import photography.usecases.editing.{EditingGuard, EditorSessionManager}
 import photography.usecases.gear.GearManager
-import photography.usecases.photo.AlbumPhotoEventPublisher
-import photography.usecases.photo.ChapterPhotoImporter
-import photography.usecases.photo.ChapterPhotoInventoryReader
-import photography.usecases.photo.PhotoInventoryReader
-import photography.usecases.photo.PhotoManager
-import photography.usecases.photo.PhotoWriteReconciler
+import photography.usecases.photo.*
 import photography.usecases.spread.SpreadManager
 
 import java.util.UUID

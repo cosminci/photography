@@ -6,22 +6,15 @@ import cats.data.NonEmptyList
 import cats.effect.Async
 import cats.syntax.all.*
 import io.github.iltotore.iron.doobie.given
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Fragment
-import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
 import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteAlbumQueries
 import photography.adapters.sqlite.SqliteCodecs.given
 import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.album.AlbumCompositionRepository.CompositionResult
-import photography.ports.album.AlbumCompositionRepository.Failure
-import photography.ports.album.AlbumCompositionRepository.Located
-import photography.ports.album.AlbumCompositionRepository.Member
-import photography.ports.album.AlbumCompositionRepository.OpeningResult
-import photography.ports.album.AlbumCompositionRepository.SpreadResult
+import photography.ports.album.AlbumCompositionRepository.*
 
 import java.util.UUID
 

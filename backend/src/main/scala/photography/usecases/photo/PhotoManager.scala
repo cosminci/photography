@@ -3,17 +3,12 @@ package photography.usecases.photo
 import cats.MonadThrow
 import cats.effect.Async
 import cats.syntax.all.*
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.numeric.GreaterEqual
+import io.github.iltotore.iron.{:|, autoRefine}
 import org.typelevel.log4cats.Logger
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
+import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
-import photography.ports.photo.PhotoRepository
-import photography.ports.photo.PhotoStorage
-import photography.ports.photo.PhotoThumbnailGenerator
-import photography.ports.photo.ThumbnailStorage
+import photography.ports.photo.*
 import photography.usecases.photo.PhotoManager.*
 
 trait PhotoManager[F[_]]:

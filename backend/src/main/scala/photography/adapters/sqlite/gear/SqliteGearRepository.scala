@@ -3,14 +3,10 @@ package photography.adapters.sqlite.gear
 import cats.effect.Async
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
-import io.github.iltotore.iron.constraint.all.Empty
-import io.github.iltotore.iron.constraint.all.Not
-import org.sqlite.SQLiteErrorCode
-import org.sqlite.SQLiteException
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Fragment
-import org.typelevel.doobie.Transactor
+import io.github.iltotore.iron.constraint.all.{Empty, Not}
+import org.sqlite.{SQLiteErrorCode, SQLiteException}
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
 import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
 import photography.domain.gear.*

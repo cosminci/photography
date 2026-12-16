@@ -1,8 +1,7 @@
 package photography.ports.spread
 
 import cats.data.NonEmptyList
-import photography.domain.layout.SpreadTemplate
-import photography.domain.layout.SpreadTemplateId
+import photography.domain.layout.{SpreadTemplate, SpreadTemplateId}
 
 trait SpreadTemplateRepository[F[_]]:
   def listAlbumStartTemplates: F[SpreadTemplateRepository.ListAlbumStartTemplatesResult]

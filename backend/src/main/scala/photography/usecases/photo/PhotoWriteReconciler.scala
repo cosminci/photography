@@ -5,8 +5,7 @@ import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
 import photography.capabilities.Transaction
 import photography.domain.album.*
-import photography.ports.photo.PhotoRepository
-import photography.ports.photo.ThumbnailStorage
+import photography.ports.photo.{PhotoRepository, ThumbnailStorage}
 import photography.usecases.photo.PhotoWriteReconciler.*
 
 trait PhotoWriteReconciler[F[_]]:

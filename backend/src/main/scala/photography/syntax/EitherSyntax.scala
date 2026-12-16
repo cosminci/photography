@@ -1,8 +1,7 @@
 package photography.syntax
 
-import cats.Applicative
-import cats.Functor
 import cats.data.EitherT
+import cats.{Applicative, Functor}
 
 object EitherSyntax:
   extension [F[_], E, A](value: F[Either[E, A]])

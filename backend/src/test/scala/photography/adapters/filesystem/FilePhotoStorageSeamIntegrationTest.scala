@@ -1,43 +1,27 @@
 package photography.adapters.filesystem
 
-import cats.effect.IO
-import cats.effect.Resource
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
+import io.github.iltotore.iron.{autoRefine, refineUnsafe}
 import munit.CatsEffectSuite
 import photography.ImageIOTestHelpers
 import photography.domain.album.*
 import photography.ports.photo.PhotoStorage.*
 
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, DataInputStream}
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.FileTime
-import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.{FileTime, PosixFilePermission}
+import java.nio.file.{Files, Path, StandardCopyOption}
+import java.nio.{ByteBuffer, ByteOrder}
 import java.security.MessageDigest
 import java.time.LocalDateTime
-import java.util.HexFormat
-import java.util.Iterator as JavaIterator
-import java.util.List as JavaList
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
-import java.util.concurrent.CountDownLatch
-import javax.imageio.ImageIO
-import javax.imageio.ImageReadParam
-import javax.imageio.ImageReader
-import javax.imageio.ImageTypeSpecifier
+import java.util.concurrent.{CompletableFuture, CompletionException, CountDownLatch}
+import java.util.{HexFormat, Iterator as JavaIterator, List as JavaList}
+import javax.imageio.*
 import javax.imageio.metadata.IIOMetadata
-import javax.imageio.spi.IIORegistry
-import javax.imageio.spi.ImageReaderSpi
+import javax.imageio.spi.{IIORegistry, ImageReaderSpi}
 import scala.jdk.CollectionConverters.*
 
 final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:

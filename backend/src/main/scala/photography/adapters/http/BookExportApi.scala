@@ -4,10 +4,9 @@ import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import org.http4s.Request
-import org.http4s.Response
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
 import photography.domain.album.AlbumId
 import photography.usecases.album.BookExporter

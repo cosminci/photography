@@ -4,9 +4,8 @@ import cats.data.NonEmptyList
 import cats.effect.Async
 import cats.syntax.all.*
 import io.github.iltotore.iron.doobie.given
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Transactor}
 import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
 import photography.domain.layout.*

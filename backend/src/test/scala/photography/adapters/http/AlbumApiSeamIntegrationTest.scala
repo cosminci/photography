@@ -1,30 +1,15 @@
 package photography.adapters.http
 
-import cats.effect.IO
-import cats.effect.Ref
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.CacheDirective
-import org.http4s.Header
-import org.http4s.Headers
-import org.http4s.MediaType
-import org.http4s.Method
-import org.http4s.Request
-import org.http4s.Status
-import org.http4s.Uri
-import org.http4s.headers.`Cache-Control`
-import org.http4s.headers.`Content-Type`
+import org.http4s.*
+import org.http4s.headers.{`Cache-Control`, `Content-Type`}
 import org.typelevel.ci.CIString
-import photography.domain.album.Album
-import photography.domain.album.AlbumAuthors
-import photography.domain.album.AlbumId
-import photography.domain.album.AlbumTitle
-import photography.domain.album.AlbumYear
-import photography.domain.album.Author
-import photography.domain.album.Chapter
+import photography.domain.album.*
 import photography.domain.editing.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumRepository

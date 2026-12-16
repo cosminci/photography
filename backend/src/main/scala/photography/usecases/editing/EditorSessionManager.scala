@@ -1,9 +1,8 @@
 package photography.usecases.editing
 
 import cats.Eq
-import cats.effect.Async
-import cats.effect.Clock
 import cats.effect.std.Mutex
+import cats.effect.{Async, Clock}
 import cats.instances.bigInt.*
 import cats.instances.uuid.*
 import cats.syntax.all.*

@@ -1,9 +1,8 @@
 package photography.domain.album
 
 import cats.Eq
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
+import io.github.iltotore.iron.{:|, autoRefine, refineEither}
 
 import java.time.LocalDateTime
 import java.util.UUID

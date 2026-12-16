@@ -1,28 +1,18 @@
 package photography.usecases.photo
 
-import cats.Eq
-import cats.Id
-import cats.effect.Deferred
-import cats.effect.IO
-import cats.effect.Outcome
-import cats.effect.Ref
+import cats.effect.*
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
-import io.github.iltotore.iron.constraint.all.Blank
-import io.github.iltotore.iron.constraint.all.Not
+import cats.{Eq, Id}
+import io.github.iltotore.iron.constraint.all.{Blank, Not}
 import io.github.iltotore.iron.constraint.collection.MinLength
+import io.github.iltotore.iron.{:|, autoRefine, refineEither}
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
+import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
-import photography.ports.photo.PhotoRepository
-import photography.ports.photo.PhotoStorage
-import photography.ports.photo.PhotoThumbnailGenerator
-import photography.ports.photo.ThumbnailStorage
+import photography.ports.photo.*
 import photography.usecases.photo.PhotoManager.*
 
 import java.util.UUID

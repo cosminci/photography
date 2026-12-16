@@ -4,8 +4,7 @@ import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
-import photography.capabilities.IdGenerator
-import photography.capabilities.Transaction
+import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.gear.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository

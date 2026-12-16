@@ -1,8 +1,7 @@
 package photography.usecases.photo
 
-import cats.effect.Deferred
-import cats.effect.IO
 import cats.effect.std.Queue
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import fs2.Stream
 import io.github.iltotore.iron.autoRefine
@@ -11,12 +10,8 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.IdGenerator
 import photography.domain.album.*
-import photography.ports.album.AlbumRepository.Failure
-import photography.ports.album.AlbumRepository.Metadata
-import photography.ports.album.AlbumRepository.MetadataReader
-import photography.ports.album.AlbumRepository.MetadataResult
-import photography.usecases.photo.AlbumPhotoEventPublisher.Event
-import photography.usecases.photo.AlbumPhotoEventPublisher.SubscribeResult
+import photography.ports.album.AlbumRepository.*
+import photography.usecases.photo.AlbumPhotoEventPublisher.{Event, SubscribeResult}
 
 import java.time.Instant
 import java.util.UUID

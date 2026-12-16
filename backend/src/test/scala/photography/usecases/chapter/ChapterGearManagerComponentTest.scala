@@ -1,12 +1,9 @@
 package photography.usecases.chapter
 
-import cats.data.NonEmptyList
-import cats.data.NonEmptyVector
-import cats.effect.Deferred
-import cats.effect.IO
-import cats.effect.Ref
+import cats.data.{NonEmptyList, NonEmptyVector}
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite

@@ -3,20 +3,14 @@ package photography.adapters.sqlite.cover
 import cats.data.NonEmptyVector
 import cats.syntax.all.*
 import io.github.iltotore.iron.doobie.given
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Read
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Read}
 import photography.adapters.sqlite.SqliteAlbumQueries
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.domain.album.AlbumId
-import photography.domain.album.InteriorSpreadCount
-import photography.domain.album.PhotoId
+import photography.domain.album.{AlbumId, InteriorSpreadCount, PhotoId}
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository
-import photography.ports.cover.CoverRepository.ReadResult
-import photography.ports.cover.CoverRepository.ReplaceResult
-import photography.ports.cover.CoverRepository.SetSpineOwnerResult
-import photography.ports.cover.CoverRepository.Stored
+import photography.ports.cover.CoverRepository.*
 
 import java.util.UUID
 

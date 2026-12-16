@@ -1,41 +1,30 @@
 package photography.adapters.sqlite.chapter
 
-import cats.data.NonEmptyList
-import cats.data.NonEmptyVector
-import cats.effect.IO
-import cats.effect.Resource
+import cats.data.{NonEmptyList, NonEmptyVector}
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.typelevel.doobie.ConnectionIO
-import org.typelevel.doobie.Fragment
-import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.adapters.sqlite.FlywayMigrator
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.adapters.sqlite.SqliteConnection
-import photography.adapters.sqlite.album.SqliteAlbumCompositionRepository
-import photography.adapters.sqlite.album.SqliteAlbumRepository
+import photography.adapters.sqlite.album.{SqliteAlbumCompositionRepository, SqliteAlbumRepository}
 import photography.adapters.sqlite.gear.SqliteGearRepository
 import photography.adapters.sqlite.spread.SqliteSpreadTemplateRepository
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.album.*
 import photography.domain.gear.*
 import photography.domain.layout.*
-import photography.ports.album.AlbumCompositionRepository.Located
-import photography.ports.album.AlbumCompositionRepository.SpreadResult
-import photography.ports.album.AlbumRepository.ChapterMetadata
-import photography.ports.album.AlbumRepository.ChaptersResult
-import photography.ports.album.AlbumRepository.CreateResult as AlbumCreateResult
+import photography.ports.album.AlbumCompositionRepository.{Located, SpreadResult}
+import photography.ports.album.AlbumRepository.{ChapterMetadata, ChaptersResult, CreateResult as AlbumCreateResult}
 import photography.ports.chapter.ChapterRepository.*
 import photography.ports.spread.SpreadTemplateRepository
 import photography.syntax.SyncSyntax.*
 
-import java.nio.file.Files
-import java.nio.file.Path
-import java.time.Instant
-import java.time.LocalDate
+import java.nio.file.{Files, Path}
+import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
