@@ -1,11 +1,12 @@
 package photography.domain.album
 
-import java.time.LocalDateTime
-import java.util.UUID
+import cats.Eq
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
-import cats.Eq
+
+import java.time.LocalDateTime
+import java.util.UUID
 
 opaque type PhotoId = UUID
 object PhotoId:

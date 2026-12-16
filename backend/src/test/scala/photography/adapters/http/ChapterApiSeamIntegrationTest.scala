@@ -1,29 +1,39 @@
 package photography.adapters.http
 
-import cats.data.{NonEmptyList, NonEmptyVector}
-import cats.effect.{IO, Ref}
+import cats.data.NonEmptyList
+import cats.data.NonEmptyVector
+import cats.effect.IO
+import cats.effect.Ref
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.{MediaType, Method, Request, Status, Uri}
+import org.http4s.MediaType
+import org.http4s.Method
+import org.http4s.Request
+import org.http4s.Status
+import org.http4s.Uri
 import org.http4s.headers.`Content-Type`
-import photography.domain.album.*
-import photography.domain.layout.*
-import photography.usecases.chapter.ChapterMetadataManager
-import photography.domain.gear.*
-import photography.usecases.chapter.ChapterGearManager
-import photography.usecases.chapter.ChapterGearManager.{GearReadResult, GearReplaceResult}
 import org.typelevel.ci.CIString
-import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
-import photography.usecases.photo.ChapterPhotoImporter.Scheduling
-import photography.ports.album.AlbumRepository
+import photography.domain.album.*
 import photography.domain.editing.*
+import photography.domain.gear.*
+import photography.domain.layout.*
+import photography.ports.album.AlbumRepository
+import photography.usecases.chapter.ChapterGearManager
+import photography.usecases.chapter.ChapterGearManager.GearReadResult
+import photography.usecases.chapter.ChapterGearManager.GearReplaceResult
+import photography.usecases.chapter.ChapterMetadataManager
+import photography.usecases.chapter.ChapterMetadataManager.CreateResult
+import photography.usecases.chapter.ChapterMetadataManager.Period
+import photography.usecases.chapter.ChapterMetadataManager.UpdateResult
 import photography.usecases.editing.EditingGuard
+import photography.usecases.photo.ChapterPhotoImporter.Scheduling
 
 import java.nio.file.Path
-import java.time.{Instant, LocalDate}
+import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 final class ChapterApiSeamIntegrationTest extends CatsEffectSuite:

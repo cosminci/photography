@@ -1,15 +1,18 @@
 package photography.usecases.photo
 
-import photography.ports.album.AlbumRepository
-
-import cats.effect.{Async, Ref, Resource}
+import cats.effect.Async
+import cats.effect.Ref
+import cats.effect.Resource
 import cats.effect.std.Queue
 import cats.syntax.all.*
 import fs2.Stream
 import org.typelevel.log4cats.Logger
 import photography.capabilities.IdGenerator
-import photography.domain.album.{AlbumId, ChapterId}
+import photography.domain.album.AlbumId
+import photography.domain.album.ChapterId
+import photography.ports.album.AlbumRepository
 import photography.usecases.photo.AlbumPhotoEventPublisher.*
+
 import java.util.UUID
 
 trait AlbumPhotoEventPublisher[F[_]]:

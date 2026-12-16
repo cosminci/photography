@@ -2,15 +2,22 @@ package photography.adapters.sqlite.cover
 
 import cats.data.NonEmptyVector
 import cats.syntax.all.*
-import org.typelevel.doobie.{ConnectionIO, Read}
-import org.typelevel.doobie.implicits.*
-import photography.adapters.sqlite.SqliteCodecs.given
 import io.github.iltotore.iron.doobie.given
+import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.Read
+import org.typelevel.doobie.implicits.*
 import photography.adapters.sqlite.SqliteAlbumQueries
-import photography.domain.album.{AlbumId, PhotoId, InteriorSpreadCount}
+import photography.adapters.sqlite.SqliteCodecs.given
+import photography.domain.album.AlbumId
+import photography.domain.album.InteriorSpreadCount
+import photography.domain.album.PhotoId
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository
-import photography.ports.cover.CoverRepository.{Stored, ReadResult, ReplaceResult, SetSpineOwnerResult}
+import photography.ports.cover.CoverRepository.ReadResult
+import photography.ports.cover.CoverRepository.ReplaceResult
+import photography.ports.cover.CoverRepository.SetSpineOwnerResult
+import photography.ports.cover.CoverRepository.Stored
+
 import java.util.UUID
 
 object SqliteCoverRepository:

@@ -6,10 +6,17 @@ import io.github.iltotore.iron.*
 import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
 import munit.CatsEffectSuite
-import org.http4s.{MediaType, Method, Request, Status, Uri}
+import org.http4s.MediaType
+import org.http4s.Method
+import org.http4s.Request
+import org.http4s.Status
+import org.http4s.Uri
 import org.typelevel.ci.CIString
-import photography.domain.album.{EncodedThumbnail, ThumbnailBytesConstraint, ThumbnailLocation}
+import photography.domain.album.EncodedThumbnail
+import photography.domain.album.ThumbnailBytesConstraint
+import photography.domain.album.ThumbnailLocation
 import photography.ports.photo.ThumbnailStorage
+
 import java.util.UUID
 
 final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:

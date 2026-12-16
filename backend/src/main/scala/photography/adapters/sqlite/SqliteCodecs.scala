@@ -2,11 +2,14 @@ package photography.adapters.sqlite
 
 import cats.syntax.all.*
 import io.github.iltotore.iron.doobie.given
-import org.typelevel.doobie.{Meta, Read, Write}
+import org.typelevel.doobie.Meta
+import org.typelevel.doobie.Read
+import org.typelevel.doobie.Write
 import photography.domain.album.AbsoluteLocation
 import photography.domain.layout.*
 
-import java.nio.file.{InvalidPathException, Path}
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
 

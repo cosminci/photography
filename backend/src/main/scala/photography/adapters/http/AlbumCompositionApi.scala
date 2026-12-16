@@ -1,13 +1,12 @@
 package photography.adapters.http
 
-import photography.adapters.http.Routes.Route
-import org.http4s.Request
-
 import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Json
+import org.http4s.Request
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import photography.adapters.http.Routes.Route
 import photography.domain.album.AlbumId
 import photography.ports.album.AlbumCompositionRepository
 

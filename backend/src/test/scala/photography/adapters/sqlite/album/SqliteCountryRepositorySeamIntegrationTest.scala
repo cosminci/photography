@@ -1,18 +1,19 @@
 package photography.adapters.sqlite.album
 
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
-
-import cats.effect.{IO, Resource}
+import cats.effect.IO
+import cats.effect.Resource
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import org.typelevel.doobie.Fragment
 import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import photography.adapters.sqlite.FlywayMigrator
+import photography.adapters.sqlite.SqliteConnection
 import photography.ports.album.CountryRepository.ListResult
 
-import java.nio.file.{Files, Path}
+import java.nio.file.Files
+import java.nio.file.Path
 
 final class SqliteCountryRepositorySeamIntegrationTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]

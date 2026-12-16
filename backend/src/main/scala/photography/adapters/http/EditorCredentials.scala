@@ -5,6 +5,7 @@ import org.http4s.Request
 import org.typelevel.ci.CIString
 import photography.domain.editing.*
 import photography.usecases.editing.EditorSessionManager.Failure
+
 import java.util.UUID
 
 private[http] object EditorCredentials:

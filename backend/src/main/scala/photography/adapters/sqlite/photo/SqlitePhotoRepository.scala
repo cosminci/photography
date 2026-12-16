@@ -4,19 +4,25 @@ import cats.Show
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import org.typelevel.doobie.{ConnectionIO, Fragment, Meta, Read}
+import io.github.iltotore.iron.doobie.given
+import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.Fragment
+import org.typelevel.doobie.Meta
+import org.typelevel.doobie.Read
 import org.typelevel.doobie.free.connection
 import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
-import io.github.iltotore.iron.doobie.given
 import photography.domain.album.*
 import photography.ports.photo.PhotoRepository
 import photography.ports.photo.PhotoRepository.*
+
 import java.sql.SQLException
 import java.time.LocalDateTime
-import java.time.format.{DateTimeFormatter, DateTimeParseException}
-import java.util.{Locale, UUID}
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.util.Locale
+import java.util.UUID
 
 object SqlitePhotoRepository:
   def make(using Logger[ConnectionIO]): PhotoRepository[ConnectionIO] = new LiveSqlitePhotoRepository

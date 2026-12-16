@@ -1,27 +1,29 @@
 package photography.usecases.spread
-import photography.domain.gear.CameraSelection
-
 import cats.data.NonEmptyList
-import cats.effect.{IO, Ref}
+import cats.effect.IO
+import cats.effect.Ref
 import cats.effect.std.Queue
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.capabilities.{IdGenerator, Transaction}
+import photography.capabilities.IdGenerator
+import photography.capabilities.Transaction
 import photography.domain.album.*
+import photography.domain.gear.CameraSelection
 import photography.domain.layout.*
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.spread.SpreadRepository
-import photography.ports.photo.PhotoPlacementRepository
 import photography.ports.album.AlbumCompositionRepository.Located
-import photography.usecases.spread.SpreadManager.*
+import photography.ports.photo.PhotoPlacementRepository
+import photography.ports.spread.SpreadRepository
 import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.FindTemplateResult
+import photography.usecases.spread.SpreadManager.*
 
 import java.nio.file.Path
-import java.time.{Instant, LocalDate}
+import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 final class SpreadManagerComponentTest extends CatsEffectSuite:

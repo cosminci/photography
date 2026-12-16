@@ -1,22 +1,34 @@
 package photography.adapters.imageio
 
 import cats.Eq
-import cats.effect.{Async, Resource}
+import cats.effect.Async
+import cats.effect.Resource
 import cats.syntax.all.*
-import com.drew.imaging.jpeg.{JpegMetadataReader, JpegProcessingException}
-import com.drew.metadata.exif.{ExifDirectoryBase, ExifIFD0Directory}
+import com.drew.imaging.jpeg.JpegMetadataReader
+import com.drew.imaging.jpeg.JpegProcessingException
+import com.drew.metadata.exif.ExifDirectoryBase
+import com.drew.metadata.exif.ExifIFD0Directory
+import com.twelvemonkeys.image.ImageUtil
+import com.twelvemonkeys.image.ResampleOp
 import io.github.iltotore.iron.*
-import com.twelvemonkeys.image.{ImageUtil, ResampleOp}
 import photography.domain.album.*
 import photography.ports.photo.PhotoThumbnailGenerator
 import photography.ports.photo.PhotoThumbnailGenerator.GenerationResult
 import photography.syntax.SyncSyntax.*
+
 import java.awt.image.BufferedImage
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException}
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.List as JavaList
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.imageio.{IIOException, IIOImage, ImageIO, ImageTypeSpecifier, ImageWriteParam}
-import javax.imageio.stream.{MemoryCacheImageInputStream, MemoryCacheImageOutputStream}
+import javax.imageio.IIOException
+import javax.imageio.IIOImage
+import javax.imageio.ImageIO
+import javax.imageio.ImageTypeSpecifier
+import javax.imageio.ImageWriteParam
+import javax.imageio.stream.MemoryCacheImageInputStream
+import javax.imageio.stream.MemoryCacheImageOutputStream
 import scala.jdk.CollectionConverters.*
 
 object ImageIoPhotoThumbnailGenerator:

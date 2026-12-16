@@ -2,21 +2,24 @@ package photography.usecases.chapter
 
 import cats.data.NonEmptyList
 import cats.data.NonEmptyVector
-import cats.effect.{Deferred, IO, Ref}
+import cats.effect.Deferred
+import cats.effect.IO
+import cats.effect.Ref
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import photography.domain.album.*
-import photography.capabilities.Transaction
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import photography.capabilities.Transaction
+import photography.domain.album.*
 import photography.domain.gear.*
+import photography.domain.gear.GearCatalog.Failure
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
-import photography.domain.gear.GearCatalog.Failure
 import photography.usecases.chapter.ChapterGearManager.*
+
 import java.util.UUID
 import scala.concurrent.duration.*
 

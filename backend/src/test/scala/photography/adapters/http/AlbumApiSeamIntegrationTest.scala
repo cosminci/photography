@@ -1,23 +1,36 @@
 package photography.adapters.http
 
-import cats.effect.{IO, Ref}
+import cats.effect.IO
+import cats.effect.Ref
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, MediaType, Method, Request, Status, Uri}
-import org.typelevel.ci.CIString
+import org.http4s.CacheDirective
+import org.http4s.Header
+import org.http4s.Headers
+import org.http4s.MediaType
+import org.http4s.Method
+import org.http4s.Request
+import org.http4s.Status
+import org.http4s.Uri
+import org.http4s.headers.`Cache-Control`
 import org.http4s.headers.`Content-Type`
-import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, Author, Chapter}
-import photography.domain.layout.*
+import org.typelevel.ci.CIString
+import photography.domain.album.Album
+import photography.domain.album.AlbumAuthors
+import photography.domain.album.AlbumId
+import photography.domain.album.AlbumTitle
+import photography.domain.album.AlbumYear
+import photography.domain.album.Author
+import photography.domain.album.Chapter
 import photography.domain.editing.*
-import photography.usecases.editing.EditingGuard
+import photography.domain.layout.*
+import photography.ports.album.AlbumRepository
 import photography.usecases.album.AlbumManager
 import photography.usecases.album.AlbumManager.*
-import photography.ports.album.AlbumRepository
-import org.http4s.headers.`Cache-Control`
-import org.http4s.CacheDirective
+import photography.usecases.editing.EditingGuard
 
 import java.time.Instant
 import java.util.UUID

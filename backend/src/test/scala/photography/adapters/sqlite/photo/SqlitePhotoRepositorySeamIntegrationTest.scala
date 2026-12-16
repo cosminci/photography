@@ -1,30 +1,38 @@
 package photography.adapters.sqlite.photo
 
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
-
 import cats.Eq
-import cats.effect.{IO, Ref, Resource}
+import cats.effect.IO
+import cats.effect.Ref
+import cats.effect.Resource
 import cats.syntax.all.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.*
+import io.github.iltotore.iron.autoRefine
+import io.github.iltotore.iron.constraint.all.Blank
+import io.github.iltotore.iron.constraint.all.Not
 import io.github.iltotore.iron.constraint.collection.MinLength
-import io.github.iltotore.iron.constraint.all.{Blank, Not}
 import munit.CatsEffectSuite
-import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.adapters.filesystem.{FilePhotoStorage, FileThumbnailStorage}
+import photography.adapters.filesystem.FilePhotoStorage
+import photography.adapters.filesystem.FileThumbnailStorage
+import photography.adapters.sqlite.FlywayMigrator
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.capabilities.{IdGenerator, Transaction}
+import photography.adapters.sqlite.SqliteConnection
+import photography.capabilities.IdGenerator
+import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.ports.photo.PhotoRepository.*
-import photography.ports.photo.{PhotoStorage, ThumbnailStorage}
-import photography.syntax.SyncSyntax.*
-import photography.usecases.photo.{PhotoManager, PhotoWriteReconciler}
+import photography.ports.photo.PhotoStorage
 import photography.ports.photo.PhotoThumbnailGenerator
-import java.nio.file.{Files, Path}
+import photography.ports.photo.ThumbnailStorage
+import photography.syntax.SyncSyntax.*
+import photography.usecases.photo.PhotoManager
+import photography.usecases.photo.PhotoWriteReconciler
+
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.util.UUID
 

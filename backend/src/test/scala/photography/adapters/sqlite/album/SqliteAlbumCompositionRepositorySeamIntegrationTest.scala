@@ -1,19 +1,27 @@
 package photography.adapters.sqlite.album
 
 import cats.data.NonEmptyList
-import cats.effect.{IO, Resource}
+import cats.effect.IO
+import cats.effect.Resource
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
+import photography.adapters.sqlite.FlywayMigrator
 import photography.adapters.sqlite.SqliteCodecs.given
-import photography.domain.album.{AlbumId, ChapterId}
+import photography.adapters.sqlite.SqliteConnection
+import photography.domain.album.AlbumId
+import photography.domain.album.ChapterId
 import photography.domain.layout.SpreadId
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Failure, Member, OpeningResult}
-import java.nio.file.{Files, Path}
+import photography.ports.album.AlbumCompositionRepository.CompositionResult
+import photography.ports.album.AlbumCompositionRepository.Failure
+import photography.ports.album.AlbumCompositionRepository.Member
+import photography.ports.album.AlbumCompositionRepository.OpeningResult
+
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 
 final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffectSuite:

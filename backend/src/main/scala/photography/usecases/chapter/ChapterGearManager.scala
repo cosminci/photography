@@ -3,10 +3,12 @@ package photography.usecases.chapter
 import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
-import photography.domain.album.{AlbumId, ChapterId}
-import photography.domain.gear.{GearCatalog, GearSelection}
-import photography.capabilities.Transaction
 import org.typelevel.log4cats.Logger
+import photography.capabilities.Transaction
+import photography.domain.album.AlbumId
+import photography.domain.album.ChapterId
+import photography.domain.gear.GearCatalog
+import photography.domain.gear.GearSelection
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.usecases.chapter.ChapterGearManager.*

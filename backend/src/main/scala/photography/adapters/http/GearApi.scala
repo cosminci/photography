@@ -1,14 +1,16 @@
 package photography.adapters.http
 
-import photography.adapters.http.Routes.Route
-import org.http4s.Request
-
 import cats.effect.Async
 import cats.syntax.all.*
-import io.circe.{Decoder, DecodingFailure, Encoder, Json}
+import io.circe.Decoder
+import io.circe.DecodingFailure
+import io.circe.Encoder
+import io.circe.Json
 import io.github.iltotore.iron.circe.given
+import org.http4s.Request
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import photography.adapters.http.Routes.Route
 import photography.domain.gear.*
 import photography.usecases.gear.GearManager
 import photography.usecases.gear.GearManager.*

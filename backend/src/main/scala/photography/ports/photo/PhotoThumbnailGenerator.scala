@@ -1,6 +1,8 @@
 package photography.ports.photo
 
-import photography.domain.album.{EncodedThumbnail, PhotoContent, ThumbnailQuality}
+import photography.domain.album.EncodedThumbnail
+import photography.domain.album.PhotoContent
+import photography.domain.album.ThumbnailQuality
 
 trait PhotoThumbnailGenerator[F[_]]:
   def quality: ThumbnailQuality

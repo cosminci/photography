@@ -1,9 +1,9 @@
 package photography.domain.editing
 
-import photography.domain.album.AlbumId
-import photography.domain.layout.SpreadId
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
+import photography.domain.album.AlbumId
+import photography.domain.layout.SpreadId
 
 import java.util.UUID
 import scala.concurrent.duration.FiniteDuration

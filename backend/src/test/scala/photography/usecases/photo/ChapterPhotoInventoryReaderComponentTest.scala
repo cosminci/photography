@@ -6,6 +6,7 @@ import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import photography.domain.album.*
 import photography.usecases.photo.ChapterPhotoImporter.*
+
 import java.util.UUID
 
 final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:

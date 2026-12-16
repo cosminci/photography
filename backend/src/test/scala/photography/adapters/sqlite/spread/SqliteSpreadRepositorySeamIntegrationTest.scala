@@ -1,30 +1,33 @@
 package photography.adapters.sqlite.spread
-import photography.adapters.sqlite.album.SqliteAlbumCompositionRepository
-
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
-import photography.adapters.sqlite.album.SqliteAlbumRepository
-import photography.adapters.sqlite.chapter.SqliteChapterRepository
-
 import cats.data.NonEmptyList
-import cats.effect.{IO, Resource}
+import cats.effect.IO
+import cats.effect.Resource
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
+import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
-import org.typelevel.doobie.{ConnectionIO, Transactor}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import photography.adapters.sqlite.FlywayMigrator
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.SqliteConnection
+import photography.adapters.sqlite.album.SqliteAlbumCompositionRepository
+import photography.adapters.sqlite.album.SqliteAlbumRepository
+import photography.adapters.sqlite.chapter.SqliteChapterRepository
 import photography.domain.album.*
 import photography.domain.layout.*
+import photography.ports.album.AlbumCompositionRepository.Located
+import photography.ports.album.AlbumCompositionRepository.SpreadResult
 import photography.ports.album.AlbumRepository
-import photography.ports.album.AlbumCompositionRepository.{SpreadResult, Located}
 import photography.ports.chapter.ChapterRepository
 import photography.ports.spread.SpreadTemplateRepository
 
-import java.nio.file.{Files, Path}
-import java.time.{Instant, LocalDate}
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:

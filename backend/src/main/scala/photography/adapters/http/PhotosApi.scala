@@ -3,16 +3,21 @@ package photography.adapters.http
 import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Json
-import org.http4s.{Request, Response}
-import photography.adapters.http.Routes.Route
-import photography.usecases.editing.EditingGuard.Protection
+import org.http4s.Request
+import org.http4s.Response
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
+import photography.adapters.http.Routes.Route
 import photography.domain.album.*
-import photography.usecases.photo.{ChapterPhotoImporter, ChapterPhotoInventoryReader, PhotoManager, PhotoWriteReconciler}
-import photography.usecases.photo.ChapterPhotoInventoryReader.{Snapshot as ChapterPhotos, Result as ChapterResult}
+import photography.usecases.editing.EditingGuard.Protection
+import photography.usecases.photo.ChapterPhotoImporter
+import photography.usecases.photo.ChapterPhotoInventoryReader
+import photography.usecases.photo.ChapterPhotoInventoryReader.Result as ChapterResult
+import photography.usecases.photo.ChapterPhotoInventoryReader.Snapshot as ChapterPhotos
+import photography.usecases.photo.PhotoManager
 import photography.usecases.photo.PhotoManager.SaveCaptionResult
+import photography.usecases.photo.PhotoWriteReconciler
 
 trait PhotosApi[F[_]] extends Routes[F]
 

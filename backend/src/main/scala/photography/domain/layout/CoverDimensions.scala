@@ -3,7 +3,8 @@ package photography.domain.layout
 import cats.data.NonEmptyVector
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.numeric.Positive
-import photography.domain.album.{InteriorSpreadCount, PixelCount}
+import photography.domain.album.InteriorSpreadCount
+import photography.domain.album.PixelCount
 
 final case class CoverSpecification private (pageLimit: Int :| Positive, width: PixelCount, height: PixelCount, spine: PixelCount)
 

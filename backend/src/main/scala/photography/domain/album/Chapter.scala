@@ -2,8 +2,8 @@ package photography.domain.album
 
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import photography.domain.layout.Spread
 import photography.domain.gear.GearSelection
+import photography.domain.layout.Spread
 
 import java.time.LocalDate
 import java.util.UUID

@@ -1,15 +1,24 @@
 package photography.adapters.http
 
-import cats.effect.{IO, Ref, Resource}
+import cats.effect.IO
+import cats.effect.Ref
+import cats.effect.Resource
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
-import org.http4s.{MediaType, Request, ServerSentEvent, Status, Uri}
+import org.http4s.MediaType
+import org.http4s.Request
+import org.http4s.ServerSentEvent
+import org.http4s.Status
+import org.http4s.Uri
 import org.typelevel.ci.CIString
-import photography.domain.album.{AlbumId, ChapterId}
+import photography.domain.album.AlbumId
+import photography.domain.album.ChapterId
 import photography.usecases.photo.AlbumPhotoEventPublisher
-import photography.usecases.photo.AlbumPhotoEventPublisher.{Event, SubscribeResult}
+import photography.usecases.photo.AlbumPhotoEventPublisher.Event
+import photography.usecases.photo.AlbumPhotoEventPublisher.SubscribeResult
+
 import java.util.UUID
 
 final class AlbumPhotoEventsApiSeamIntegrationTest extends CatsEffectSuite:

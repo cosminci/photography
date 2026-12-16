@@ -2,7 +2,10 @@ package photography.usecases.photo
 
 import cats.Id
 import cats.data.Kleisli
-import cats.effect.{Deferred, IO, Outcome, Ref}
+import cats.effect.Deferred
+import cats.effect.IO
+import cats.effect.Outcome
+import cats.effect.Ref
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
@@ -12,7 +15,10 @@ import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.Transaction
 import photography.domain.album.*
-import photography.usecases.photo.ChapterPhotoImporter.{ExecutionOutcome, Scheduling, Status}
+import photography.usecases.photo.ChapterPhotoImporter.ExecutionOutcome
+import photography.usecases.photo.ChapterPhotoImporter.Scheduling
+import photography.usecases.photo.ChapterPhotoImporter.Status
+
 import java.util.UUID
 
 final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:

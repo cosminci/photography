@@ -1,25 +1,35 @@
 package photography.usecases.chapter
-import photography.usecases.photo.ChapterPhotoImporter
-
-import cats.data.NonEmptyList
 import cats.Id
-import cats.effect.{Deferred, IO, Outcome, Ref}
+import cats.data.NonEmptyList
+import cats.effect.Deferred
+import cats.effect.IO
+import cats.effect.Outcome
+import cats.effect.Ref
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import photography.capabilities.{IdGenerator, Transaction}
+import org.typelevel.log4cats.Logger
+import org.typelevel.log4cats.slf4j.Slf4jLogger
+import photography.capabilities.IdGenerator
+import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumRepository
-import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
+import photography.ports.album.AlbumRepository.ChapterMetadata
+import photography.ports.album.AlbumRepository.PlanningSnapshot
 import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.PhotoRepository
-import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, RefreshResult, SaveDescriptionResult, UpdateResult}
-import photography.usecases.photo.ChapterPhotoImporter.{ExecutionOutcome, Request, Scheduling}
-import org.typelevel.log4cats.Logger
-import org.typelevel.log4cats.slf4j.Slf4jLogger
+import photography.usecases.chapter.ChapterMetadataManager.CreateResult
+import photography.usecases.chapter.ChapterMetadataManager.Period
+import photography.usecases.chapter.ChapterMetadataManager.RefreshResult
+import photography.usecases.chapter.ChapterMetadataManager.SaveDescriptionResult
+import photography.usecases.chapter.ChapterMetadataManager.UpdateResult
+import photography.usecases.photo.ChapterPhotoImporter
+import photography.usecases.photo.ChapterPhotoImporter.ExecutionOutcome
+import photography.usecases.photo.ChapterPhotoImporter.Request
+import photography.usecases.photo.ChapterPhotoImporter.Scheduling
 
 import java.nio.file.Path
 import java.time.LocalDate

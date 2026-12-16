@@ -1,13 +1,16 @@
 package photography.usecases.photo
 
-import cats.{Monad, MonadThrow}
+import cats.Monad
+import cats.MonadThrow
 import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
 import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.ports.chapter.ChapterRepository
-import photography.ports.photo.{PhotoPlacementRepository, PhotoRepository}
+import photography.ports.photo.PhotoPlacementRepository
+import photography.ports.photo.PhotoRepository
 import photography.usecases.photo.PhotoInventoryReader.*
+
 import java.time.LocalDateTime
 import java.util.Locale
 

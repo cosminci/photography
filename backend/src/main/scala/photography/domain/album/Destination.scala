@@ -1,9 +1,9 @@
 package photography.domain.album
 
+import cats.data.NonEmptyList
+import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import cats.syntax.all.*
-import cats.data.NonEmptyList
 
 type DestinationName = String :| (Not[Empty] & Not[Blank])
 

@@ -4,14 +4,21 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
-import org.http4s.{Method, Request, Status, Uri}
+import org.http4s.Method
+import org.http4s.Request
+import org.http4s.Status
+import org.http4s.Uri
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
 import photography.domain.album.AlbumId
-import photography.domain.album.{ChapterId, PhotoId}
-import photography.domain.layout.{SpreadId, PhotoSpreadSlotId, CoverSlotId}
+import photography.domain.album.ChapterId
+import photography.domain.album.PhotoId
+import photography.domain.layout.CoverSlotId
+import photography.domain.layout.PhotoSpreadSlotId
+import photography.domain.layout.SpreadId
 import photography.usecases.album.BookExporter
 import photography.usecases.album.BookExporter.*
+
 import java.util.UUID
 
 final class BookExportApiSeamIntegrationTest extends CatsEffectSuite:

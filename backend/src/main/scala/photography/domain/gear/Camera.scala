@@ -2,6 +2,7 @@ package photography.domain.gear
 
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
+
 import java.util.UUID
 
 opaque type CameraId = UUID

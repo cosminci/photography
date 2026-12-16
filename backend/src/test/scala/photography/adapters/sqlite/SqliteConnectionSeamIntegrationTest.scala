@@ -1,15 +1,20 @@
 package photography.adapters.sqlite
 
-import cats.effect.{IO, Resource}
+import cats.effect.IO
+import cats.effect.Resource
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import org.sqlite.{SQLiteConnection, SQLiteErrorCode, SQLiteException}
-import org.typelevel.doobie.{Fragment, Transactor}
+import org.sqlite.SQLiteConnection
+import org.sqlite.SQLiteErrorCode
+import org.sqlite.SQLiteException
+import org.typelevel.doobie.Fragment
+import org.typelevel.doobie.Transactor
 import org.typelevel.doobie.implicits.*
 import photography.domain.album.AlbumId
-import java.util.UUID
 
-import java.nio.file.{Files, Path}
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
 
 final class SqliteConnectionSeamIntegrationTest extends CatsEffectSuite:
   private val malformedAlbumAuthors =

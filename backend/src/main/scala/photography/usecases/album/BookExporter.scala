@@ -2,20 +2,30 @@ package photography.usecases.album
 
 import cats.effect.Async
 import cats.syntax.all.*
-import com.networknt.schema.{ExecutionConfig, InputFormat, SchemaLocation, SchemaRegistry, SpecificationVersion}
-import io.circe.{Encoder, Json}
+import com.networknt.schema.ExecutionConfig
+import com.networknt.schema.InputFormat
+import com.networknt.schema.SchemaLocation
+import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SpecificationVersion
+import io.circe.Encoder
+import io.circe.Json
 import org.typelevel.log4cats.Logger
-import photography.domain.album.*
-import photography.domain.layout.*
-import photography.domain.gear.{GearCatalog, GearSelection}
 import photography.capabilities.Transaction
-import photography.usecases.cover.CoverManager
+import photography.domain.album.*
+import photography.domain.gear.GearCatalog
+import photography.domain.gear.GearSelection
+import photography.domain.layout.*
+import photography.ports.album.AlbumCompositionRepository
+import photography.ports.album.AlbumCompositionRepository.CompositionResult
+import photography.ports.album.AlbumCompositionRepository.Located
+import photography.ports.album.AlbumCompositionRepository.SpreadResult
+import photography.ports.album.AlbumRepository
+import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.ports.photo.PhotoRepository
-import photography.ports.album.{AlbumRepository, AlbumCompositionRepository}
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Located, SpreadResult}
-import photography.ports.chapter.ChapterRepository
 import photography.syntax.EitherSyntax.*
+import photography.usecases.cover.CoverManager
+
 import scala.jdk.CollectionConverters.*
 
 trait BookExporter[F[_]]:

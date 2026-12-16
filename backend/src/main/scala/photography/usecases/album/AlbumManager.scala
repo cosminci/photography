@@ -1,18 +1,24 @@
 package photography.usecases.album
 
-import photography.ports.spread.SpreadTemplateRepository
-
 import cats.effect.kernel.MonadCancelThrow
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import photography.capabilities.{Clock, IdGenerator}
-import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, Author, Chapter}
 import org.typelevel.log4cats.Logger
+import photography.capabilities.Clock
+import photography.capabilities.IdGenerator
+import photography.domain.album.Album
+import photography.domain.album.AlbumAuthors
+import photography.domain.album.AlbumId
+import photography.domain.album.AlbumTitle
+import photography.domain.album.AlbumYear
+import photography.domain.album.Author
+import photography.domain.album.Chapter
 import photography.domain.layout.*
 import photography.ports.album.AlbumRepository
-import photography.usecases.album.AlbumManager.*
+import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.ListAlbumStartTemplatesResult
+import photography.usecases.album.AlbumManager.*
 
 import java.time.temporal.ChronoUnit
 

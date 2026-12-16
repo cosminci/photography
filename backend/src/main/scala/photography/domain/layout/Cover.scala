@@ -1,6 +1,7 @@
 package photography.domain.layout
 
 import photography.domain.album.AlbumId
+
 import java.util.UUID
 
 enum SpineOwner derives CanEqual:

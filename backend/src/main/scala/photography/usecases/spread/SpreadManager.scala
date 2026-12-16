@@ -6,18 +6,22 @@ import cats.effect.kernel.MonadCancelThrow
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import org.typelevel.log4cats.Logger
-import photography.capabilities.{IdGenerator, Transaction}
-import photography.domain.album.{AlbumId, ChapterId, PhotoId, InteriorSpreadCapacity}
+import photography.capabilities.IdGenerator
+import photography.capabilities.Transaction
+import photography.domain.album.AlbumId
+import photography.domain.album.ChapterId
+import photography.domain.album.InteriorSpreadCapacity
+import photography.domain.album.PhotoId
 import photography.domain.layout.*
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.spread.SpreadRepository
-import photography.ports.photo.PhotoPlacementRepository
 import photography.ports.album.AlbumCompositionRepository.Located
+import photography.ports.photo.PhotoPlacementRepository
+import photography.ports.spread.SpreadRepository
+import photography.ports.spread.SpreadTemplateRepository
+import photography.ports.spread.SpreadTemplateRepository.FindTemplateResult
 import photography.syntax.EitherSyntax.*
 import photography.syntax.EitherSyntax.Pure.*
 import photography.usecases.spread.SpreadManager.*
-import photography.ports.spread.SpreadTemplateRepository
-import photography.ports.spread.SpreadTemplateRepository.FindTemplateResult
 
 trait SpreadManager[F[_]]:
   def replaceChapterOrder(

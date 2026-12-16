@@ -1,12 +1,22 @@
 package photography.adapters.http
 
-import cats.effect.{Async, Resource}
-import cats.data.{Kleisli, OptionT}
+import cats.data.Kleisli
+import cats.data.OptionT
+import cats.effect.Async
+import cats.effect.Resource
 import cats.syntax.all.*
-import org.http4s.{HttpApp, HttpRoutes, MediaType, Method, Request, Response, StaticFile, Status}
+import org.http4s.HttpApp
+import org.http4s.HttpRoutes
+import org.http4s.MediaType
+import org.http4s.Method
+import org.http4s.Request
+import org.http4s.Response
+import org.http4s.StaticFile
+import org.http4s.Status
 import org.http4s.headers.`Content-Type`
 import org.http4s.server.middleware.DefaultHead
 import org.http4s.server.staticcontent.ResourceServiceBuilder
+
 import java.util.concurrent.Executors
 import scala.concurrent.ExecutionContext
 

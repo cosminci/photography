@@ -1,6 +1,4 @@
 package photography.usecases.chapter
-import photography.ports.spread.SpreadTemplateRepository
-
 import cats.data.NonEmptyList
 import cats.effect.IO
 import cats.effect.std.Queue
@@ -10,11 +8,16 @@ import munit.CatsEffectSuite
 import photography.capabilities.IdGenerator
 import photography.domain.album.*
 import photography.domain.layout.*
-import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
+import photography.ports.album.AlbumRepository.ChapterMetadata
+import photography.ports.album.AlbumRepository.PlanningSnapshot
 import photography.ports.chapter.ChapterRepository
+import photography.ports.spread.SpreadTemplateRepository
+import photography.ports.spread.SpreadTemplateRepository.ListAlbumStartTemplatesResult
+import photography.ports.spread.SpreadTemplateRepository.ListChapterStartTemplatesResult
 import photography.usecases.chapter.ChapterMetadataManager.Period
-import photography.usecases.chapter.ChapterPlanner.{CreationResult, UpdateResult}
-import photography.ports.spread.SpreadTemplateRepository.{ListAlbumStartTemplatesResult, ListChapterStartTemplatesResult}
+import photography.usecases.chapter.ChapterPlanner.CreationResult
+import photography.usecases.chapter.ChapterPlanner.UpdateResult
+
 import java.nio.file.Path
 import java.time.LocalDate
 import java.util.UUID

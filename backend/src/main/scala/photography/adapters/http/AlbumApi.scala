@@ -2,19 +2,32 @@ package photography.adapters.http
 
 import cats.effect.Async
 import cats.syntax.all.*
-import io.circe.{Decoder, Encoder, Json}
+import io.circe.Decoder
+import io.circe.Encoder
+import io.circe.Json
 import io.github.iltotore.iron.*
-import org.http4s.{MessageBodyFailure, Query, QueryParamDecoder, QueryParameterValue, Request, Response}
+import io.github.iltotore.iron.constraint.all.*
+import org.http4s.MessageBodyFailure
+import org.http4s.Query
+import org.http4s.QueryParamDecoder
+import org.http4s.QueryParameterValue
+import org.http4s.Request
+import org.http4s.Response
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
-import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, AlbumYearConstraint, Author}
-import io.github.iltotore.iron.constraint.all.*
+import photography.adapters.http.Routes.Route
+import photography.domain.album.Album
+import photography.domain.album.AlbumAuthors
+import photography.domain.album.AlbumId
+import photography.domain.album.AlbumTitle
+import photography.domain.album.AlbumYear
+import photography.domain.album.AlbumYearConstraint
+import photography.domain.album.Author
+import photography.ports.album.AlbumRepository
 import photography.usecases.album.AlbumManager
 import photography.usecases.album.AlbumManager.*
-import photography.adapters.http.Routes.Route
 import photography.usecases.editing.EditingGuard.Protection
-import photography.ports.album.AlbumRepository
 
 trait AlbumApi[F[_]] extends Routes[F]
 

@@ -4,6 +4,7 @@ import cats.data.NonEmptyList
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.FunSuite
+
 import java.util.UUID
 
 class SpreadComponentTest extends FunSuite:
