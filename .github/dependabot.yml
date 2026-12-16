@@ -1,9 +1,15 @@
 version: 2
 updates:
   - package-ecosystem: "docker"
-    directory: "/containers/photography"
+    directories:
+      - "/backend"
+      - "/containers/photography"
     schedule:
       interval: "weekly"
+    groups:
+      temurin:
+        group-by: dependency-name
+        patterns: ["eclipse-temurin"]
 
   - package-ecosystem: "npm"
     directory: "/.dagger"

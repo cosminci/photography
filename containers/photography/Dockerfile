@@ -1,4 +1,4 @@
-FROM eclipse-temurin:26.0.2.1_1-jre-noble@sha256:adfd44c114916dc79fa9a24087fbac34252096edb9892d1c2d9d82db3f8947b3
+FROM eclipse-temurin:26-jre-resolute@sha256:49c4e52327ba17a83ca5aeb288583805958784a724bce03d97e1092c636221c7
 
 COPY --chown=1000:1000 app/lib/ /app/lib/
 RUN mkdir -p /data /thumbnails /photos && chown 1000:1000 /data /thumbnails

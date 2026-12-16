@@ -36,7 +36,7 @@ lazy val root = (project in file("."))
       "-Wshadow:all",
       "-Wsafe-init",
       "-java-output-version",
-      "21"
+      sys.props("java.specification.version")
     ),
     semanticdbEnabled := true,
     semanticdbVersion := scalafixSemanticdb.revision,
