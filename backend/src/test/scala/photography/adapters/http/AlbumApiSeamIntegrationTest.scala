@@ -6,18 +6,16 @@ import io.circe.Json
 import io.circe.jawn.parse
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, MediaType, Method, Request, Status, Uri}
+import org.http4s.*
+import org.http4s.headers.{`Cache-Control`, `Content-Type`}
 import org.typelevel.ci.CIString
-import org.http4s.headers.`Content-Type`
-import photography.domain.album.{Album, AlbumAuthors, AlbumId, AlbumTitle, AlbumYear, Author, Chapter}
-import photography.domain.layout.*
+import photography.domain.album.*
 import photography.domain.editing.*
-import photography.usecases.editing.EditingGuard
+import photography.domain.layout.*
+import photography.ports.album.AlbumRepository
 import photography.usecases.album.AlbumManager
 import photography.usecases.album.AlbumManager.*
-import photography.ports.album.AlbumRepository
-import org.http4s.headers.`Cache-Control`
-import org.http4s.CacheDirective
+import photography.usecases.editing.EditingGuard
 
 import java.time.Instant
 import java.util.UUID

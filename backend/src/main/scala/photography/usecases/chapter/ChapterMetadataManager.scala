@@ -1,14 +1,12 @@
 package photography.usecases.chapter
 
-import photography.usecases.photo.ChapterPhotoImporter
-
-import cats.data.{EitherT, NonEmptyList}
 import cats.MonadThrow
+import cats.data.{EitherT, NonEmptyList}
 import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
-import photography.capabilities.{IdGenerator, Transaction}
 import org.typelevel.log4cats.Logger
+import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.ports.album.AlbumRepository
 import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
@@ -16,6 +14,7 @@ import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.PhotoRepository
 import photography.syntax.EitherSyntax.*
 import photography.usecases.chapter.ChapterMetadataManager.*
+import photography.usecases.photo.ChapterPhotoImporter
 import photography.usecases.photo.ChapterPhotoImporter.{Request, Scheduling}
 
 trait ChapterMetadataManager[F[_]]:

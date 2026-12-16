@@ -1,8 +1,8 @@
 package photography.ports.photo
 
-import photography.domain.album.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
+import photography.domain.album.*
 
 trait ThumbnailStorage[F[_]]:
   def store(location: ThumbnailLocation, image: EncodedThumbnail): F[ThumbnailStorage.StoreResult]

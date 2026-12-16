@@ -1,7 +1,5 @@
 package photography.usecases.chapter
 
-import photography.ports.spread.SpreadTemplateRepository
-
 import cats.Monad
 import cats.data.NonEmptyList
 import cats.syntax.all.*
@@ -9,11 +7,13 @@ import io.github.iltotore.iron.autoRefine
 import photography.capabilities.IdGenerator
 import photography.domain.album.*
 import photography.domain.layout.*
-import photography.ports.chapter.ChapterRepository
 import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
+import photography.ports.chapter.ChapterRepository
+import photography.ports.spread.SpreadTemplateRepository
+import photography.ports.spread.SpreadTemplateRepository.ListChapterStartTemplatesResult
 import photography.usecases.chapter.ChapterMetadataManager.Period
 import photography.usecases.chapter.ChapterPlanner.*
-import photography.ports.spread.SpreadTemplateRepository.ListChapterStartTemplatesResult
+
 import java.time.{LocalDate, Year}
 
 trait ChapterPlanner[F[_]]:

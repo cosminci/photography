@@ -3,7 +3,7 @@ package photography.adapters.http
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import org.http4s.{HttpRoutes, MediaType, Method, Request, Response, Status, Uri}
+import org.http4s.*
 import org.http4s.headers.`Content-Type`
 
 import java.nio.charset.StandardCharsets

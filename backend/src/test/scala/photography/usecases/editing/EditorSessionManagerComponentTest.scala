@@ -1,15 +1,14 @@
 package photography.usecases.editing
 
-import cats.effect.{Deferred, IO, Outcome}
 import cats.effect.std.{Mutex, Queue}
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO, Outcome}
 import cats.syntax.all.*
-import io.github.iltotore.iron.autoRefine
-import io.github.iltotore.iron.*
+import io.github.iltotore.iron.{autoRefine, refineEither}
 import munit.CatsEffectSuite
 import photography.capabilities.IdGenerator
-import photography.domain.editing.*
 import photography.domain.album.AlbumId
+import photography.domain.editing.*
 import photography.domain.layout.SpreadId
 import photography.usecases.editing.EditorSessionManager.*
 

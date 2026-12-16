@@ -1,17 +1,15 @@
 package photography.adapters.http
 
-import photography.adapters.http.Routes.Route
-import org.http4s.Request
-
 import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Encoder
+import org.http4s.Request
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import photography.adapters.http.Routes.Route
 import photography.domain.layout.{SlotBox, SpreadTemplate}
 import photography.ports.spread.SpreadTemplateRepository
-import photography.ports.spread.SpreadTemplateRepository.{ListAlbumStartTemplatesResult, ListChapterStartTemplatesResult}
-import photography.ports.spread.SpreadTemplateRepository.ListPhotosOnlyTemplatesResult
+import photography.ports.spread.SpreadTemplateRepository.{ListAlbumStartTemplatesResult, ListChapterStartTemplatesResult, ListPhotosOnlyTemplatesResult}
 
 trait SpreadTemplateApi[F[_]] extends Routes[F]
 

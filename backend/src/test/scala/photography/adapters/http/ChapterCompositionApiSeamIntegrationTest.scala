@@ -1,23 +1,23 @@
 package photography.adapters.http
 
+import cats.data.NonEmptyList
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
+import fs2.Stream
 import io.circe.Json
 import io.circe.jawn.parse
-import fs2.Stream
-import java.nio.charset.StandardCharsets
 import munit.CatsEffectSuite
-import org.http4s.{Method, Request, Status, Uri}
-import org.http4s.{Header, Headers}
-import org.typelevel.ci.CIString
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
+import org.typelevel.ci.CIString
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.editing.*
-import photography.usecases.editing.EditingGuard
 import photography.domain.layout.{SpreadId, SpreadTemplateId}
+import photography.usecases.editing.EditingGuard
 import photography.usecases.spread.SpreadManager
 import photography.usecases.spread.SpreadManager.*
-import cats.data.NonEmptyList
+
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 final class ChapterCompositionApiSeamIntegrationTest extends CatsEffectSuite:

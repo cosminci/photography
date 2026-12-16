@@ -1,8 +1,8 @@
 package photography.adapters.imageio
 
-import cats.effect.{IO, Resource}
-import cats.effect.unsafe.IORuntime
 import cats.Eq
+import cats.effect.unsafe.IORuntime
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
@@ -10,18 +10,19 @@ import munit.CatsEffectSuite
 import photography.ImageIOTestHelpers
 import photography.domain.album.*
 import photography.ports.photo.PhotoThumbnailGenerator.GenerationResult
+
 import java.awt.Color
 import java.awt.image.BufferedImage
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream, DataInputStream, EOFException, IOException}
+import java.io.*
 import java.nio.{ByteBuffer, ByteOrder}
-import java.util.{Iterator as JavaIterator, List as JavaList, Random}
-import java.util.concurrent.{CompletableFuture, CompletionException, CountDownLatch, Executors}
+import java.util.concurrent.*
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
-import javax.imageio.{IIOImage, ImageIO, ImageReadParam, ImageReader, ImageTypeSpecifier, ImageWriteParam, ImageWriter}
+import java.util.{Iterator as JavaIterator, List as JavaList, Random}
+import javax.imageio.*
 import javax.imageio.metadata.{IIOMetadata, IIOMetadataNode}
 import javax.imageio.plugins.jpeg.JPEGQTable
 import javax.imageio.spi.{IIORegistry, ImageReaderSpi, ImageWriterSpi}
-import javax.imageio.stream.{ImageInputStream, ImageOutputStream, MemoryCacheImageInputStream, MemoryCacheImageOutputStream}
+import javax.imageio.stream.*
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*

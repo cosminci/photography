@@ -1,8 +1,7 @@
 package photography.adapters.sqlite
 
-import cats.syntax.all.*
-
 import cats.effect.{Async, Resource}
+import cats.syntax.all.*
 import fly4s.Fly4s
 import fly4s.data.{Fly4sConfig, Location}
 import org.typelevel.doobie.util.ExecutionContexts

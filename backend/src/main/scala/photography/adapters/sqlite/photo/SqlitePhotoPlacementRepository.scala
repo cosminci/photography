@@ -2,15 +2,16 @@ package photography.adapters.sqlite.photo
 
 import cats.effect.Async
 import cats.syntax.all.*
-import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
+import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.EditingTarget
 import photography.domain.layout.SpreadId
-import org.typelevel.log4cats.Logger
 import photography.ports.photo.PhotoPlacementRepository
-import photography.ports.photo.PhotoPlacementRepository.{FindResult, InspectResult, TargetReader, TargetResult}
+import photography.ports.photo.PhotoPlacementRepository.*
+
 import java.util.UUID
 
 object SqlitePhotoPlacementRepository:

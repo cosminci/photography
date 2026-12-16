@@ -3,14 +3,14 @@ package photography.adapters.sqlite.gear
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
-import io.github.iltotore.iron.constraint.all.{Not, Empty}
+import io.github.iltotore.iron.constraint.all.{Empty, Not}
 import munit.CatsEffectSuite
 import org.typelevel.doobie.*
 import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.gear.*
 import photography.ports.gear.GearRepository.*
 import photography.syntax.SyncSyntax.*

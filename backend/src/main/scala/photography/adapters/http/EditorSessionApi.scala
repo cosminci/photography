@@ -1,20 +1,18 @@
 package photography.adapters.http
 
-import photography.adapters.http.Routes.Route
-import org.http4s.Request
-
 import cats.effect.{Async, Clock, Resource}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.{Decoder, Json}
 import io.github.iltotore.iron.*
-import org.http4s.{Response, ServerSentEvent}
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, Response, ServerSentEvent}
 import photography.adapters.http.EditorCredentials.*
-import photography.domain.editing.*
+import photography.adapters.http.Routes.Route
 import photography.domain.album.AlbumId
+import photography.domain.editing.*
 import photography.domain.layout.SpreadId
 import photography.usecases.editing.EditorSessionManager
 import photography.usecases.editing.EditorSessionManager.*

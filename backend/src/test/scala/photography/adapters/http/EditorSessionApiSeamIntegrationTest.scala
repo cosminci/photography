@@ -1,14 +1,14 @@
 package photography.adapters.http
 
 import cats.Eq
-import cats.effect.{IO, Ref}
 import cats.effect.testkit.TestControl
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.{Stream, text}
 import io.circe.Json
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, HttpApp, MediaType, Method, Request, ServerSentEvent, Status, Uri}
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
 import photography.domain.album.AlbumId

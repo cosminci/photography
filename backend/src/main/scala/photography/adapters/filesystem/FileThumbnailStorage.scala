@@ -10,8 +10,9 @@ import photography.domain.album.*
 import photography.ports.photo.ThumbnailStorage
 import photography.ports.photo.ThumbnailStorage.*
 import photography.syntax.SyncSyntax.*
+
 import java.nio.channels.FileChannel
-import java.nio.file.{Files, NoSuchFileException, Path, StandardCopyOption, StandardOpenOption}
+import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat

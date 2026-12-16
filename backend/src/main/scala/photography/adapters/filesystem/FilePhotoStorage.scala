@@ -1,7 +1,7 @@
 package photography.adapters.filesystem
 
-import cats.effect.{Async, Resource}
 import cats.Eq
+import cats.effect.{Async, Resource}
 import cats.syntax.all.*
 import com.drew.imaging.jpeg.{JpegMetadataReader, JpegProcessingException}
 import com.drew.metadata.Metadata
@@ -12,16 +12,17 @@ import photography.domain.album.*
 import photography.ports.photo.PhotoStorage
 import photography.ports.photo.PhotoStorage.*
 import photography.syntax.SyncSyntax.*
+
 import java.awt.image.BufferedImage
 import java.io.{ByteArrayInputStream, IOException}
 import java.nio.channels.{Channels, FileChannel}
-import java.nio.file.{Files, Path, StandardOpenOption}
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.{DateTimeFormatter, ResolverStyle}
-import java.util.{HexFormat, Locale}
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.{HexFormat, Locale}
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageInputStream
 import scala.jdk.CollectionConverters.*

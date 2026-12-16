@@ -2,6 +2,7 @@ package photography.ports.album
 
 import photography.domain.album.*
 import photography.domain.layout.Cover
+
 import java.time.Instant
 
 trait AlbumRepository[F[_]]:

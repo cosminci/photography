@@ -3,8 +3,8 @@ package photography.adapters.http
 import cats.effect.Concurrent
 import cats.syntax.all.*
 import io.circe.{Decoder, DecodingFailure}
-import org.http4s.{InvalidMessageBodyFailure, Request}
 import org.http4s.circe.CirceInstances
+import org.http4s.{InvalidMessageBodyFailure, Request}
 
 private[http] object JsonBody:
   val text: Decoder[String] = Decoder.decodeString.prepare(_.downField("text"))

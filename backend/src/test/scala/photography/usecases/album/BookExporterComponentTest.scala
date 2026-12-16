@@ -3,28 +3,27 @@ package photography.usecases.album
 import cats.data.{NonEmptyList, NonEmptyVector}
 import cats.effect.IO
 import cats.syntax.all.*
-import com.networknt.schema.{ExecutionConfig, InputFormat, SchemaLocation, SchemaRegistry, SpecificationVersion}
+import com.networknt.schema.{Result as _, *}
 import io.circe.{DecodingFailure, Json}
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.numeric.Positive
+import io.github.iltotore.iron.{autoRefine, refineEither}
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
+import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.domain.gear.*
 import photography.domain.layout.*
-import photography.capabilities.Transaction
-import photography.usecases.cover.CoverManager
+import photography.ports.album.AlbumCompositionRepository.*
+import photography.ports.album.{AlbumCompositionRepository, AlbumRepository}
+import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.ports.photo.PhotoRepository
-import photography.ports.album.{AlbumRepository, AlbumCompositionRepository}
-import photography.ports.album.AlbumCompositionRepository.{Located, Member, SpreadResult, CompositionResult}
-import photography.ports.chapter.ChapterRepository
 import photography.usecases.album.BookExporter.*
+import photography.usecases.cover.CoverManager
 
-import java.time.{Instant, LocalDate}
 import java.nio.file.Path
+import java.time.{Instant, LocalDate}
 import java.util.UUID
 import scala.jdk.CollectionConverters.*
 

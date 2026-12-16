@@ -1,20 +1,20 @@
 package photography.usecases.photo
 
-import photography.ports.album.AlbumRepository.{MetadataReader, Metadata, MetadataResult, Failure}
-
-import cats.effect.{Deferred, IO}
 import cats.effect.std.Queue
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import fs2.Stream
+import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.IdGenerator
 import photography.domain.album.*
+import photography.ports.album.AlbumRepository.*
 import photography.usecases.photo.AlbumPhotoEventPublisher.{Event, SubscribeResult}
-import java.util.UUID
+
 import java.time.Instant
-import io.github.iltotore.iron.autoRefine
+import java.util.UUID
 
 final class AlbumPhotoEventPublisherComponentTest extends CatsEffectSuite:
   private given Logger[IO] = Slf4jLogger.getLogger[IO]

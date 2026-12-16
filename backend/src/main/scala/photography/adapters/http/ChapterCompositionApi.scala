@@ -4,13 +4,13 @@ import cats.data.NonEmptyList
 import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Decoder
-import org.http4s.{Request, Response}
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
-import photography.domain.album.{AlbumId, ChapterId}
+import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
-import photography.usecases.editing.EditingGuard.Protection
+import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.SpreadId
+import photography.usecases.editing.EditingGuard.Protection
 import photography.usecases.spread.SpreadManager
 
 object ChapterCompositionApi:

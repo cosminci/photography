@@ -1,20 +1,21 @@
 package photography.adapters.sqlite.album
 
-import cats.data.NonEmptyList
 import cats.MonadThrow
 import cats.arrow.FunctionK
+import cats.data.NonEmptyList
 import cats.effect.Async
 import cats.syntax.all.*
+import io.github.iltotore.iron.doobie.given
 import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
 import org.typelevel.log4cats.Logger
-import photography.adapters.sqlite.SqliteCodecs.given
-import io.github.iltotore.iron.doobie.given
 import photography.adapters.sqlite.SqliteAlbumQueries
+import photography.adapters.sqlite.SqliteCodecs.given
 import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Failure, Located, Member, OpeningResult, SpreadResult}
+import photography.ports.album.AlbumCompositionRepository.*
+
 import java.util.UUID
 
 object SqliteAlbumCompositionRepository:

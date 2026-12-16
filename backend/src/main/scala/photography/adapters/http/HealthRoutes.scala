@@ -2,10 +2,10 @@ package photography.adapters.http
 
 import cats.effect.Async
 import cats.syntax.applicative.*
-import org.http4s.{MediaType, Request, Response, Status}
-import photography.adapters.http.Routes.Route
+import org.http4s.*
 import org.http4s.dsl.Http4sDsl
 import org.http4s.headers.`Content-Type`
+import photography.adapters.http.Routes.Route
 
 object HealthRoutes:
 

@@ -1,19 +1,20 @@
 package photography.usecases.cover
 
-import cats.effect.{IO, Ref}
-import cats.effect.std.Queue
 import cats.data.NonEmptyVector
+import cats.effect.std.Queue
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.{IdGenerator, Transaction}
-import photography.domain.album.{AlbumId, ChapterId, PhotoId, InteriorSpreadCount}
+import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository
 import photography.ports.photo.PhotoPlacementRepository
 import photography.usecases.cover.CoverManager.*
+
 import java.util.UUID
 
 class CoverManagerComponentTest extends CatsEffectSuite:

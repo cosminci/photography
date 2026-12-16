@@ -1,14 +1,14 @@
 package photography.usecases.chapter
-import photography.usecases.photo.ChapterPhotoImporter
-
-import cats.data.NonEmptyList
 import cats.Id
-import cats.effect.{Deferred, IO, Outcome, Ref}
+import cats.data.NonEmptyList
+import cats.effect.*
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import munit.CatsEffectSuite
+import org.typelevel.log4cats.Logger
+import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.domain.layout.*
@@ -16,10 +16,9 @@ import photography.ports.album.AlbumRepository
 import photography.ports.album.AlbumRepository.{ChapterMetadata, PlanningSnapshot}
 import photography.ports.chapter.ChapterRepository
 import photography.ports.photo.PhotoRepository
-import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, RefreshResult, SaveDescriptionResult, UpdateResult}
+import photography.usecases.chapter.ChapterMetadataManager.*
+import photography.usecases.photo.ChapterPhotoImporter
 import photography.usecases.photo.ChapterPhotoImporter.{ExecutionOutcome, Request, Scheduling}
-import org.typelevel.log4cats.Logger
-import org.typelevel.log4cats.slf4j.Slf4jLogger
 
 import java.nio.file.Path
 import java.time.LocalDate

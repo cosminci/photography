@@ -1,8 +1,8 @@
 package photography.ports.photo
 
-import photography.domain.album.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.numeric.GreaterEqual
+import photography.domain.album.*
 
 trait PhotoStorage[F[_]]:
   def discoverOriginals(source: PhotoSource): F[PhotoStorage.DiscoveryResult]

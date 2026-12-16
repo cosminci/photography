@@ -3,27 +3,20 @@ package photography.app.runtime
 import cats.effect.{IO, IOApp}
 import cats.syntax.all.*
 import fs2.io.net.Network
-import org.http4s.{HttpApp, HttpRoutes}
 import org.http4s.ember.server.EmberServerBuilder
-import org.typelevel.log4cats.{Logger, StructuredLogger}
-import org.typelevel.log4cats.slf4j.Slf4jLogger
+import org.http4s.{HttpApp, HttpRoutes}
 import org.typelevel.doobie.ConnectionIO
 import org.typelevel.doobie.implicits.*
-import photography.adapters.http.{AlbumApi, AlbumSpreadApi, AlbumCompositionApi, CountryApi, ChapterApi, HealthRoutes, SpreadTemplateApi, StaticSite}
+import org.typelevel.log4cats.slf4j.Slf4jLogger
+import org.typelevel.log4cats.{Logger, StructuredLogger}
 import photography.adapters.filesystem.FileThumbnailStorage
-import photography.adapters.http.{AlbumPhotoEventsApi, ThumbnailApi}
-import photography.adapters.http.PhotoPlacementApi
-import photography.adapters.http.BookExportApi
-import photography.adapters.http.EditorSessionApi
-import photography.adapters.http.ChapterCompositionApi
-import photography.adapters.http.PhotoSourceApi
-import photography.adapters.http.Routes
-import photography.adapters.http.{GearApi, PhotosApi}
+import photography.adapters.http.*
 import photography.adapters.sqlite.photo.SqlitePhotoRepository
 import photography.app.config.{AppConfig, HttpServerConfig}
 import photography.capabilities.{Clock, IdGenerator, Transaction}
-import photography.usecases.photo.PhotoWriteReconciler
 import photography.ports.photo.ThumbnailStorage
+import photography.usecases.photo.PhotoWriteReconciler
+
 import scala.concurrent.duration.*
 
 object Main extends IOApp.Simple:

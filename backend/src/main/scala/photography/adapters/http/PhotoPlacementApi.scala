@@ -2,19 +2,20 @@ package photography.adapters.http
 
 import cats.effect.Async
 import cats.syntax.all.*
-import io.circe.{Decoder, DecodingFailure, HCursor, Json}
+import io.circe.*
 import io.github.iltotore.iron.circe.given
-import org.http4s.{Request, Response}
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, Response}
+import photography.adapters.http.Routes.Route
 import photography.domain.album.{AlbumId, PhotoId}
 import photography.domain.editing.EditingTarget
-import photography.adapters.http.Routes.Route
-import photography.usecases.editing.EditingGuard.Protection
 import photography.domain.layout.*
-import photography.usecases.cover.CoverManager.Composition
 import photography.usecases.cover.CoverManager
+import photography.usecases.cover.CoverManager.Composition
+import photography.usecases.editing.EditingGuard.Protection
 import photography.usecases.spread.SpreadManager
+
 import java.util.UUID
 
 object PhotoPlacementApi:

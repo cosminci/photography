@@ -1,10 +1,8 @@
 package photography.usecases.album
 
-import photography.ports.spread.SpreadTemplateRepository
-
 import cats.data.NonEmptyList
-import cats.effect.{IO, Ref}
 import cats.effect.std.Queue
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
@@ -16,8 +14,9 @@ import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumRepository
 import photography.ports.album.AlbumRepository.{AlbumPageSlice, Failure}
-import photography.usecases.album.AlbumManager.*
+import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.ListAlbumStartTemplatesResult
+import photography.usecases.album.AlbumManager.*
 
 import java.time.Instant
 import java.util.UUID

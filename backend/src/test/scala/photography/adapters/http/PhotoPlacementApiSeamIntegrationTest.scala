@@ -1,24 +1,25 @@
 package photography.adapters.http
 
-import cats.effect.{IO, Ref}
 import cats.data.{NonEmptyList, NonEmptyVector}
+import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{HttpApp, MediaType, Method, Request, Status, Uri}
-import org.http4s.headers.`Content-Type`
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
+import org.http4s.headers.`Content-Type`
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.*
 import photography.domain.layout.*
-import photography.usecases.cover.CoverManager.Composition
 import photography.usecases.cover.CoverManager
+import photography.usecases.cover.CoverManager.Composition
 import photography.usecases.editing.EditingGuard
 import photography.usecases.spread.SpreadManager
-import java.util.UUID
+
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
   private val album         = AlbumId(new UUID(0L, 1L))

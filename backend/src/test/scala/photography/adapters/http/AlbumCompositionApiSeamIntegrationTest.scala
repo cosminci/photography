@@ -1,17 +1,18 @@
 package photography.adapters.http
 
-import cats.effect.IO
 import cats.data.NonEmptyList
+import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import munit.CatsEffectSuite
-import org.http4s.{CacheDirective, Method, Request, Status, Uri}
-import org.http4s.headers.`Cache-Control`
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
+import org.http4s.headers.`Cache-Control`
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.SpreadId
 import photography.ports.album.AlbumCompositionRepository
 import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Failure, Member}
+
 import java.util.UUID
 
 final class AlbumCompositionApiSeamIntegrationTest extends CatsEffectSuite:

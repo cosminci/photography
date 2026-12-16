@@ -10,10 +10,10 @@ import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.editing.EditingTarget
-import photography.usecases.editing.EditingGuard.Protection
 import photography.domain.layout.{SpreadId, SpreadTemplateId}
+import photography.usecases.editing.EditingGuard.Protection
 import photography.usecases.spread.SpreadManager
-import photography.usecases.spread.SpreadManager.{AddResult, ChangeTemplateResult, Conflict as SpreadConflict, DeleteResult}
+import photography.usecases.spread.SpreadManager.{Conflict as SpreadConflict, *}
 
 trait AlbumSpreadApi[F[_]] extends Routes[F]
 

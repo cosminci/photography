@@ -3,6 +3,7 @@ package photography.domain.layout
 import cats.data.NonEmptyList
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
+
 import java.util.UUID
 
 type PositionOnSpread = Double :| (GreaterEqual[0.0] & Less[1.7976931348623157e308])

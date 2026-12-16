@@ -5,13 +5,12 @@ import cats.syntax.all.*
 import com.comcast.ip4s.{Host, Port}
 import io.github.iltotore.iron.pureconfig.given
 import photography.adapters.sqlite.SqliteConnection
-import photography.usecases.album.AlbumPageSize
 import photography.domain.album.{PhotoSource, ThumbnailQuality}
-import pureconfig.ConfigReader
-import pureconfig.ConfigSource
+import photography.usecases.album.AlbumPageSize
 import pureconfig.generic.semiauto.deriveEnumerationReader
 import pureconfig.module.catseffect.syntax.*
 import pureconfig.module.ip4s.*
+import pureconfig.{ConfigReader, ConfigSource}
 
 import java.nio.file.Path
 

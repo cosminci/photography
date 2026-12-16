@@ -1,9 +1,9 @@
 package photography.usecases.editing
 
-import cats.effect.{Deferred, IO, Outcome, Ref}
+import cats.Eq
+import cats.effect.*
 import cats.effect.std.Mutex
 import cats.effect.testkit.TestControl
-import cats.Eq
 import cats.syntax.all.*
 import fs2.Stream
 import io.github.iltotore.iron.autoRefine

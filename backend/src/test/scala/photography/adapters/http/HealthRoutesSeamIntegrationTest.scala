@@ -1,9 +1,9 @@
 package photography.adapters.http
 
-import cats.syntax.all.*
 import cats.effect.IO
+import cats.syntax.all.*
 import munit.CatsEffectSuite
-import org.http4s.{MediaType, Method, Request, Status, Uri}
+import org.http4s.*
 
 final class HealthRoutesSeamIntegrationTest extends CatsEffectSuite:
 

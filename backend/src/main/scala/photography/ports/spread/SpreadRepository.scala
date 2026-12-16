@@ -2,7 +2,7 @@ package photography.ports.spread
 
 import cats.data.NonEmptyList
 import photography.domain.album.ChapterId
-import photography.domain.layout.{Spread, SpreadId, SpreadPlacement, PhotoSpreadSlotId, SpreadEdge}
+import photography.domain.layout.*
 
 trait SpreadRepository[Db[_]]:
   def insert(chapter: ChapterId, spread: Spread.PhotosOnly): Db[Unit]

@@ -1,11 +1,4 @@
 package photography.adapters.sqlite.spread
-import photography.adapters.sqlite.album.SqliteAlbumCompositionRepository
-
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
-import photography.adapters.sqlite.album.SqliteAlbumRepository
-import photography.adapters.sqlite.chapter.SqliteChapterRepository
-
 import cats.data.NonEmptyList
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
@@ -16,10 +9,13 @@ import org.typelevel.doobie.{ConnectionIO, Transactor}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.album.{SqliteAlbumCompositionRepository, SqliteAlbumRepository}
+import photography.adapters.sqlite.chapter.SqliteChapterRepository
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.album.*
 import photography.domain.layout.*
+import photography.ports.album.AlbumCompositionRepository.{Located, SpreadResult}
 import photography.ports.album.AlbumRepository
-import photography.ports.album.AlbumCompositionRepository.{SpreadResult, Located}
 import photography.ports.chapter.ChapterRepository
 import photography.ports.spread.SpreadTemplateRepository
 

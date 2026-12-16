@@ -1,15 +1,15 @@
 package photography.adapters.http
 
-import cats.{Functor, Monad}
 import cats.data.{Kleisli, OptionT}
 import cats.syntax.all.*
-import org.http4s.{Headers, HttpRoutes, Request, Response, Status}
+import cats.{Functor, Monad}
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.server.middleware.StaticHeaders
 import photography.adapters.http.EditorCredentials.*
+import photography.domain.editing.GrantId
 import photography.usecases.editing.EditingGuard
 import photography.usecases.editing.EditingGuard.Protection
-import photography.domain.editing.GrantId
 
 trait Routes[F[_]]:
   def routes: PartialFunction[Request[F], Routes.Route[F, ?]]

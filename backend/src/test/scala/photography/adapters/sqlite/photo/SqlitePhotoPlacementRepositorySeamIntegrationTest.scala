@@ -1,20 +1,19 @@
 package photography.adapters.sqlite.photo
 
-import photography.adapters.sqlite.FlywayMigrator
-import photography.adapters.sqlite.SqliteConnection
-
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
+import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.noop.NoOpLogger
-import org.typelevel.doobie.implicits.*
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.editing.EditingTarget
 import photography.domain.layout.SpreadId
 import photography.ports.photo.PhotoPlacementRepository.{FindResult, InspectResult, TargetResult}
 import photography.syntax.SyncSyntax.*
+
 import java.nio.file.{Files, Path}
 import java.util.UUID
 

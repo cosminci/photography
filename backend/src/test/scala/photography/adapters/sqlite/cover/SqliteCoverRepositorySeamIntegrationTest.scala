@@ -1,18 +1,19 @@
 package photography.adapters.sqlite.cover
 
-import cats.effect.{IO, Resource}
 import cats.data.NonEmptyVector
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.{ConnectionIO, Transactor}
-import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.album.{AlbumId, PhotoId}
 import photography.domain.layout.*
-import photography.ports.cover.CoverRepository.{Stored, ReadResult, ReplaceResult, SetSpineOwnerResult}
+import photography.ports.cover.CoverRepository.*
 import photography.syntax.SyncSyntax.*
+
 import java.nio.file.{Files, Path}
 import java.util.UUID
 

@@ -1,9 +1,10 @@
 package photography.domain.album
 
 import cats.data.NonEmptyList
-import photography.domain.layout.Spread
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
+import photography.domain.layout.Spread
+
 import java.time.Instant
 import java.util.UUID
 

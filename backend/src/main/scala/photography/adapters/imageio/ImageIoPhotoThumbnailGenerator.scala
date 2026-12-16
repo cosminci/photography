@@ -5,17 +5,18 @@ import cats.effect.{Async, Resource}
 import cats.syntax.all.*
 import com.drew.imaging.jpeg.{JpegMetadataReader, JpegProcessingException}
 import com.drew.metadata.exif.{ExifDirectoryBase, ExifIFD0Directory}
-import io.github.iltotore.iron.*
 import com.twelvemonkeys.image.{ImageUtil, ResampleOp}
+import io.github.iltotore.iron.*
 import photography.domain.album.*
 import photography.ports.photo.PhotoThumbnailGenerator
 import photography.ports.photo.PhotoThumbnailGenerator.GenerationResult
 import photography.syntax.SyncSyntax.*
+
 import java.awt.image.BufferedImage
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException}
 import java.util.List as JavaList
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.imageio.{IIOException, IIOImage, ImageIO, ImageTypeSpecifier, ImageWriteParam}
+import javax.imageio.*
 import javax.imageio.stream.{MemoryCacheImageInputStream, MemoryCacheImageOutputStream}
 import scala.jdk.CollectionConverters.*
 

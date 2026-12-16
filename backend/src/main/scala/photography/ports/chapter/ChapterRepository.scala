@@ -1,10 +1,9 @@
 package photography.ports.chapter
 
 import cats.data.NonEmptyList
-
 import photography.domain.album.*
-import photography.domain.layout.Spread
 import photography.domain.gear.*
+import photography.domain.layout.Spread
 
 trait ChapterRepository[F[_]] extends ChapterRepository.Metadata[F]:
   def readGear(album: AlbumId, chapter: ChapterId): F[ChapterRepository.GearReadResult]

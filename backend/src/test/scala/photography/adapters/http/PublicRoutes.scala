@@ -1,8 +1,7 @@
 package photography.adapters.http
 
-import cats.syntax.all.*
-
 import cats.effect.IO
+import cats.syntax.all.*
 import org.http4s.HttpRoutes
 import photography.domain.editing.{EditorConnection, GrantId}
 import photography.usecases.editing.EditingGuard

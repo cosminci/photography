@@ -3,11 +3,11 @@ package photography.adapters.sqlite.spread
 import cats.data.NonEmptyList
 import cats.effect.Async
 import cats.syntax.all.*
-import org.typelevel.doobie.{ConnectionIO, Transactor}
+import io.github.iltotore.iron.doobie.given
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Transactor}
 import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
-import io.github.iltotore.iron.doobie.given
 import photography.domain.layout.*
 import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.*

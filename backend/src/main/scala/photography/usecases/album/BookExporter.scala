@@ -2,20 +2,21 @@ package photography.usecases.album
 
 import cats.effect.Async
 import cats.syntax.all.*
-import com.networknt.schema.{ExecutionConfig, InputFormat, SchemaLocation, SchemaRegistry, SpecificationVersion}
+import com.networknt.schema.*
 import io.circe.{Encoder, Json}
 import org.typelevel.log4cats.Logger
-import photography.domain.album.*
-import photography.domain.layout.*
-import photography.domain.gear.{GearCatalog, GearSelection}
 import photography.capabilities.Transaction
-import photography.usecases.cover.CoverManager
+import photography.domain.album.*
+import photography.domain.gear.{GearCatalog, GearSelection}
+import photography.domain.layout.*
+import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Located, SpreadResult}
+import photography.ports.album.{AlbumCompositionRepository, AlbumRepository}
+import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.ports.photo.PhotoRepository
-import photography.ports.album.{AlbumRepository, AlbumCompositionRepository}
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Located, SpreadResult}
-import photography.ports.chapter.ChapterRepository
 import photography.syntax.EitherSyntax.*
+import photography.usecases.cover.CoverManager
+
 import scala.jdk.CollectionConverters.*
 
 trait BookExporter[F[_]]:

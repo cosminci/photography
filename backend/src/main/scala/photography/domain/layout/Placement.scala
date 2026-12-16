@@ -1,6 +1,7 @@
 package photography.domain.layout
 
 import photography.domain.album.PhotoId
+
 import java.util.UUID
 
 enum CaptionCorner derives CanEqual:

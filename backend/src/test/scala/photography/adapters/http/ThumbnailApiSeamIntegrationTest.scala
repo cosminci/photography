@@ -2,14 +2,14 @@ package photography.adapters.http
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.autoRefine
 import io.github.iltotore.iron.constraint.all.*
+import io.github.iltotore.iron.{:|, autoRefine, refineUnsafe}
 import munit.CatsEffectSuite
-import org.http4s.{MediaType, Method, Request, Status, Uri}
+import org.http4s.*
 import org.typelevel.ci.CIString
 import photography.domain.album.{EncodedThumbnail, ThumbnailBytesConstraint, ThumbnailLocation}
 import photography.ports.photo.ThumbnailStorage
+
 import java.util.UUID
 
 final class ThumbnailApiSeamIntegrationTest extends CatsEffectSuite:

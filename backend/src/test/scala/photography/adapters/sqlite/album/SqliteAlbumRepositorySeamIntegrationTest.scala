@@ -5,15 +5,15 @@ import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.collection.MinLength
+import io.github.iltotore.iron.doobie.given
 import munit.CatsEffectSuite
-import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
+import org.sqlite.{SQLiteErrorCode, SQLiteException}
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Fragment, Transactor}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import org.sqlite.{SQLiteErrorCode, SQLiteException}
-import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
-import io.github.iltotore.iron.doobie.given
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.album.*
 import photography.domain.gear.CameraSelection
 import photography.domain.layout.*
@@ -21,8 +21,8 @@ import photography.ports.album.AlbumCompositionRepository.{Located, SpreadResult
 import photography.ports.album.AlbumRepository.*
 import photography.syntax.SyncSyntax.*
 
-import java.time.{Instant, LocalDate}
 import java.nio.file.{Files, Path}
+import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 final class SqliteAlbumRepositorySeamIntegrationTest extends CatsEffectSuite:

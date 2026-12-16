@@ -1,12 +1,11 @@
 package photography.usecases.photo
 
-import cats.effect.{Deferred, IO, Ref}
 import cats.effect.std.Queue
 import cats.effect.testkit.TestControl
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
-import io.github.iltotore.iron.autoRefine
-import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.{Blank, Not}
+import io.github.iltotore.iron.{:|, autoRefine}
 import munit.CatsEffectSuite
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
@@ -14,6 +13,7 @@ import photography.capabilities.Transaction
 import photography.domain.album.*
 import photography.ports.photo.{PhotoRepository, ThumbnailStorage}
 import photography.usecases.photo.PhotoWriteReconciler.*
+
 import java.util.UUID
 
 final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:

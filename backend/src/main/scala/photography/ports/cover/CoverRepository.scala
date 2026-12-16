@@ -1,8 +1,8 @@
 package photography.ports.cover
 
-import photography.domain.album.{AlbumId, InteriorSpreadCount}
 import cats.data.NonEmptyVector
-import photography.domain.layout.{Cover, CoverPlacement, CoverSpecification, SpineOwner}
+import photography.domain.album.{AlbumId, InteriorSpreadCount}
+import photography.domain.layout.*
 
 trait CoverRepository[Db[_]]:
   def read(album: AlbumId): Db[CoverRepository.ReadResult]

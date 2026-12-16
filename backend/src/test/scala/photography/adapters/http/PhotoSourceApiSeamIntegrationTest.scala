@@ -5,9 +5,9 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{CacheDirective, Method, Request, Status, Uri}
-import org.http4s.headers.`Cache-Control`
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
+import org.http4s.headers.`Cache-Control`
 
 final class PhotoSourceApiSeamIntegrationTest extends CatsEffectSuite:
   test("should supply the configured photo-folder suggestion root as an independent uncached resource"):

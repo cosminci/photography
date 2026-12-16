@@ -3,12 +3,12 @@ package photography.usecases.editing
 import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
-import photography.domain.editing.*
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}
-import photography.ports.photo.PhotoPlacementRepository
-import photography.ports.photo.PhotoPlacementRepository.TargetResult
+import photography.domain.editing.*
 import photography.ports.album.AlbumCompositionRepository
 import photography.ports.album.AlbumCompositionRepository.OpeningResult
+import photography.ports.photo.PhotoPlacementRepository
+import photography.ports.photo.PhotoPlacementRepository.TargetResult
 import photography.usecases.editing.EditorSessionManager.{AuthorizationResult, ConnectionAuthorizationResult}
 
 trait EditingGuard[F[_]]:

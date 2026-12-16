@@ -3,6 +3,7 @@ package photography.domain.gear
 import cats.Eq
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
+
 import java.util.UUID
 
 opaque type LensId = UUID

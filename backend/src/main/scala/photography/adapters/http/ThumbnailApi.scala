@@ -1,16 +1,14 @@
 package photography.adapters.http
 
-import photography.adapters.http.Routes.Route
-import org.http4s.Request
-
 import cats.Monad
 import cats.syntax.all.*
 import fs2.Stream
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
-import org.http4s.{EntityTag, Method}
 import org.http4s.dsl.Http4sDsl
 import org.http4s.headers.`If-None-Match`
+import org.http4s.{EntityTag, Method, Request}
+import photography.adapters.http.Routes.Route
 import photography.domain.album.ThumbnailLocation
 import photography.ports.photo.ThumbnailStorage
 import photography.ports.photo.ThumbnailStorage.ReadResult

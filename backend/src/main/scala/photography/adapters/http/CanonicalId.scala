@@ -2,6 +2,7 @@ package photography.adapters.http
 
 import cats.syntax.all.*
 import org.http4s.dsl.impl.UUIDVar
+
 import java.util.UUID
 
 private[http] object CanonicalId:

@@ -3,14 +3,14 @@ package photography.adapters.sqlite.chapter
 import cats.data.{NonEmptyList, NonEmptyVector}
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
-import org.typelevel.doobie.{ConnectionIO, Fragment}
 import org.typelevel.doobie.free.connection
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Fragment}
 import org.typelevel.log4cats.Logger
 import photography.adapters.sqlite.SqliteCodecs.given
 import photography.domain.album.*
-import photography.domain.layout.*
 import photography.domain.gear.*
+import photography.domain.layout.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.chapter.ChapterRepository.*
 

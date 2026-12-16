@@ -1,29 +1,27 @@
 package photography.adapters.http
 
-import photography.adapters.http.Routes.Route
-import org.http4s.{Request, Response}
-
 import cats.data.{NonEmptyList, NonEmptyVector}
 import cats.effect.Async
 import cats.syntax.all.*
-import io.circe.{Decoder, DecodingFailure, HCursor, Json}
+import io.circe.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
+import org.http4s.{Request, Response}
+import photography.adapters.http.Routes.Route
 import photography.domain.album.*
-import photography.usecases.chapter.ChapterMetadataManager
-import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
-import photography.usecases.photo.ChapterPhotoImporter.Scheduling
-import photography.ports.album.AlbumRepository
 import photography.domain.gear.*
-import photography.usecases.chapter.ChapterGearManager
+import photography.ports.album.AlbumRepository
 import photography.usecases.chapter.ChapterGearManager.{GearReadResult, GearReplaceResult}
+import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
+import photography.usecases.chapter.{ChapterGearManager, ChapterMetadataManager}
 import photography.usecases.editing.EditingGuard.Protection
+import photography.usecases.photo.ChapterPhotoImporter.Scheduling
 
-import java.time.{DateTimeException, LocalDate}
 import java.time.temporal.ChronoUnit
+import java.time.{DateTimeException, LocalDate}
 
 trait ChapterApi[F[_]] extends Routes[F]
 

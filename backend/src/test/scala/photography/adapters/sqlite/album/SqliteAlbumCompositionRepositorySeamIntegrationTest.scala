@@ -4,15 +4,16 @@ import cats.data.NonEmptyList
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
-import org.typelevel.doobie.implicits.*
 import org.typelevel.doobie.ConnectionIO
+import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.adapters.sqlite.SqliteCodecs.given
+import photography.adapters.sqlite.{FlywayMigrator, SqliteConnection}
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.SpreadId
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Failure, Member, OpeningResult}
+import photography.ports.album.AlbumCompositionRepository.*
+
 import java.nio.file.{Files, Path}
 import java.util.UUID
 

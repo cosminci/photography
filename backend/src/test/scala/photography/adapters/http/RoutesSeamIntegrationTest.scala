@@ -2,10 +2,10 @@ package photography.adapters.http
 
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
-import io.github.iltotore.iron.autoRefine
 import io.circe.Json
+import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.http4s.{Header, Headers, HttpApp, Method, Request, Response, Status, Uri}
+import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.typelevel.ci.CIString
 import photography.domain.album.{AlbumId, ChapterId, PhotoId}

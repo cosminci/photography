@@ -1,7 +1,7 @@
 package photography.usecases.photo
 
 import cats.Eq
-import cats.effect.{Async, Fiber, Ref, Resource}
+import cats.effect.*
 import cats.effect.std.{Mutex, Semaphore, Supervisor}
 import cats.syntax.all.*
 import org.typelevel.log4cats.Logger
