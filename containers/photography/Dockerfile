@@ -15,7 +15,7 @@ RUN set -eu; \
     tr ',' '\n' < /tmp/jdeps-modules | grep -Fxf /tmp/jdk-modules >> /tmp/required-modules; \
     modules="$(sort -u /tmp/required-modules | paste -sd, -)"; \
     printf 'jlink modules: %s\n' "$modules"; \
-    jlink --add-modules "$modules" --strip-debug --no-man-pages --no-header-files \
+    jlink -J-XX:ActiveProcessorCount=2 --add-modules "$modules" --strip-debug --no-man-pages --no-header-files \
       --compress=zip-6 --generate-cds-archive --output /jre; \
     mkdir -p /mounts/data /mounts/thumbnails /mounts/photos
 
