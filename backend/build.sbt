@@ -73,7 +73,7 @@ lazy val root = (project in file("."))
       "org.http4s"              %% "http4s-dsl"                % "0.23.38",
       "org.http4s"              %% "http4s-circe"              % "0.23.39",
       "org.http4s"              %% "http4s-ember-server"       % "0.23.38",
-      "org.http4s"              %% "http4s-ember-client"       % "0.23.38" % Test,
+      "org.http4s"              %% "http4s-ember-client"       % "0.23.39" % Test,
       "org.typelevel"           %% "log4cats-slf4j"            % "2.8.0",
       "org.slf4j"                % "slf4j-simple"              % "2.0.20"  % Runtime,
       "org.typelevel"           %% "munit-cats-effect"         % "2.2.1"   % Test,
