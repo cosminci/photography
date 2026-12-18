@@ -5,8 +5,7 @@ import photography.domain.album.*
 import photography.domain.gear.*
 import photography.domain.layout.Spread
 
-trait ChapterRepository[F[_]] extends ChapterRepository.Metadata[F]:
-  def readGear(album: AlbumId, chapter: ChapterId): F[ChapterRepository.GearReadResult]
+trait ChapterRepository[F[_]] extends ChapterRepository.Metadata[F], ChapterRepository.GearReader[F]:
   def readSelections: F[ChapterRepository.SelectionsReadResult]
   def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): F[ChapterRepository.GearWriteResult]
 
@@ -16,6 +15,9 @@ object ChapterRepository:
     def findSource(chapter: ChapterId): F[SourceResult]
     def create(album: AlbumId, chapter: NewChapter, order: NonEmptyList[ChapterId]): F[CreateResult]
     def update(command: Update): F[UpdateResult]
+
+  trait GearReader[F[_]]:
+    def readGear(album: AlbumId, chapter: ChapterId): F[GearReadResult]
 
   enum GearReadResult:
     case Found(selection: GearSelection)
@@ -36,24 +38,9 @@ object ChapterRepository:
     case Found(album: AlbumId, source: PhotoSource)
     case ChapterNotFound, Failed
 
-  final case class Update(
-      album: AlbumId,
-      chapter: ChapterId,
-      name: DestinationName,
-      countries: NonEmptyList[CountryId],
-      period: VisitPeriod,
-      sourceFolder: PhotoSource,
-      order: NonEmptyList[ChapterId]
-  )
-  final case class NewChapter(
-      id: ChapterId,
-      name: DestinationName,
-      countries: NonEmptyList[CountryId],
-      period: VisitPeriod,
-      description: String,
-      sourceFolder: PhotoSource,
-      opening: Spread.ChapterStart
-  )
+  final case class Details(name: DestinationName, countries: NonEmptyList[CountryId], period: VisitPeriod, sourceFolder: PhotoSource)
+  final case class Update(album: AlbumId, chapter: ChapterId, details: Details, order: NonEmptyList[ChapterId])
+  final case class NewChapter(id: ChapterId, details: Details, opening: Spread.ChapterStart)
 
   enum CreateResult:
     case Saved

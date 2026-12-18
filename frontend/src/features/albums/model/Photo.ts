@@ -1,5 +1,5 @@
 export const processingStates = ["idle", "queued", "running", "completed", "failed"] as const;
-export const issueStages = ["discovery", "read", "generation", "storage", "persistence", "cleanup", "scheduling"] as const;
+export const issueStages = ["discovery", "read", "generation", "storage", "persistence", "cleanup"] as const;
 export const issueCodes = [
   "unreadable_source",
   "undecodable",
@@ -8,7 +8,6 @@ export const issueCodes = [
   "storage_failed",
   "persistence_failed",
   "cleanup_failed",
-  "scheduling_failed",
 ] as const;
 export const schedulingStates = ["queued", "coalesced", "not-requested", "failed"] as const;
 export type Scheduling = (typeof schedulingStates)[number];

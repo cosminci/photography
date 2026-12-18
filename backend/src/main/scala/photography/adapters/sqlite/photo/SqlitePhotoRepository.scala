@@ -80,11 +80,11 @@ object SqlitePhotoRepository:
         VALUES (
           ${photo.id.value},
           ${photo.chapter.value},
-          ${photo.original.filename},
-          ${photo.metadata.hash},
-          ${photo.metadata.maybeCapturedLocal},
-          ${photo.metadata.dimensions.width},
-          ${photo.metadata.dimensions.height},
+          ${photo.original.location.filename},
+          ${photo.original.metadata.hash},
+          ${photo.original.metadata.maybeCapturedLocal},
+          ${photo.original.metadata.dimensions.width},
+          ${photo.original.metadata.dimensions.height},
           ${photo.thumbnail.location.value},
           ${photo.thumbnail.version},
           ${photo.thumbnail.dimensions.width},
@@ -110,16 +110,12 @@ object SqlitePhotoRepository:
         case 1 => WriteResult.Applied
         case _ => WriteResult.Failed
 
-    override def remove(photo: PhotoId): ConnectionIO[WriteResult] =
-      sql"DELETE FROM photo WHERE id = ${photo.value}".update.run.as(WriteResult.Applied)
+    override def retire(intent: PhotoWriteIntent.Retirement): ConnectionIO[WriteResult] =
+      insertIntent(intent, kind = "retirement", intent.location, maybePrevious = none[ThumbnailLocation]) >>
+        sql"DELETE FROM photo WHERE id = ${intent.photo.value}".update.run.as(WriteResult.Applied)
 
-    override def recordWrite(intent: PhotoWriteIntent): ConnectionIO[RecordWriteResult] =
-      val (kind, location, maybePrevious) = intent match
-        case publication: PhotoWriteIntent.Publication => ("publication", publication.location.value, publication.maybePrevious.map(_.value))
-        case retirement: PhotoWriteIntent.Retirement   => ("retirement", retirement.location.value, none[UUID])
-      sql"""INSERT INTO photo_write_intent (id, chapter_id, photo_id, kind, location, previous)
-        VALUES (${intent.id.value}, ${intent.chapter.value}, ${intent.photo.value}, $kind, $location, $maybePrevious)"""
-        .update.run.as(RecordWriteResult.Recorded)
+    override def recordWrite(intent: PhotoWriteIntent.Publication): ConnectionIO[RecordWriteResult] =
+      insertIntent(intent, kind = "publication", intent.location, maybePrevious = intent.maybePrevious).as(RecordWriteResult.Recorded)
 
     override def completeWrite(id: PhotoWriteIntentId): ConnectionIO[CompleteWriteResult] =
       sql"DELETE FROM photo_write_intent WHERE id = ${id.value}".update.run.as(CompleteWriteResult.Completed)
@@ -131,6 +127,12 @@ object SqlitePhotoRepository:
         .recoverWith { case error: SQLException =>
           Logger[ConnectionIO].error(error)("Photo write journal read failed").as(ListUnfinishedWritesResult.Failed)
         }
+
+    private def insertIntent(intent: PhotoWriteIntent, kind: String, location: ThumbnailLocation, maybePrevious: Option[ThumbnailLocation]) =
+      sql"""INSERT INTO photo_write_intent (id, chapter_id, photo_id, kind, location, previous)
+        VALUES (${intent.id.value}, ${intent.chapter.value}, ${intent.photo.value}, $kind, ${location.value}, ${maybePrevious.map(
+          _.value
+        )})""".update.run
 
     private def writeCaption(chapter: ChapterId, photo: PhotoId, maybeCaption: Option[String]) =
       val update = sql"UPDATE photo SET caption = $maybeCaption WHERE chapter_id = ${chapter.value} AND id = ${photo.value}".update.run
@@ -199,4 +201,10 @@ object SqlitePhotoRepository:
     private given Read[Photo] =
       Read[(UUID, UUID, PhotoSource, PhotoFilename, PhotoMetadata, Thumbnail, Option[String])].map:
         case (id, chapter, source, filename, metadata, thumbnail, maybeCaption) =>
-          Photo(PhotoId(id), ChapterId(chapter), OriginalPhotoLocation(source, filename), metadata, thumbnail, maybeCaption = maybeCaption)
+          Photo(
+            PhotoId(id),
+            ChapterId(chapter),
+            OriginalPhoto(OriginalPhotoLocation(source, filename), metadata),
+            thumbnail,
+            maybeCaption = maybeCaption
+          )

@@ -18,7 +18,7 @@ object SessionId:
   def apply(value: UUID): SessionId         = value
   extension (id: SessionId) def value: UUID = id
 
-type SessionLease          = Long :| Positive
+type LeaseSeconds          = Long :| Positive
 type EditorAliasConstraint = Not[Blank]
 type EditorAlias           = String :| EditorAliasConstraint
 
@@ -47,12 +47,13 @@ object GrantId:
   def apply(value: UUID): GrantId            = value
   extension (grant: GrantId) def value: UUID = grant
 
+final case class Editor(id: EditorId, alias: EditorAlias)
+final case class SessionLease(lastHeartbeat: FiniteDuration, expiresAt: FiniteDuration)
+
 final case class EditorSession(
     id: SessionId,
-    owner: EditorId,
-    alias: EditorAlias,
-    lastHeartbeat: FiniteDuration,
-    expiresAt: FiniteDuration,
+    editor: Editor,
+    lease: SessionLease,
     maybeConnection: Option[EditorConnection],
     targetRevision: TargetRevision
 )

@@ -21,16 +21,9 @@ type VisitDays                  = Long :| Positive
 
 final case class VisitPeriod(firstDay: LocalDate, days: VisitDays)
 
-final case class Chapter(
-    id: ChapterId,
-    destination: Destination,
-    period: VisitPeriod,
-    description: String,
-    gear: GearSelection,
-    sourceFolder: PhotoSource,
-    opening: Spread.ChapterStart,
-    spreads: Vector[Spread.PhotosOnly]
-)
+final case class ChapterMetadata(id: ChapterId, destination: Destination, period: VisitPeriod, sourceFolder: PhotoSource, description: String)
+
+final case class Chapter(metadata: ChapterMetadata, gear: GearSelection, opening: Spread.ChapterStart, spreads: Vector[Spread.PhotosOnly])
 
 enum ChapterConflict:
   case AtCapacity, HomeExists, HomePeriodMismatch, FolderAssigned, TypeChange, UnknownCountries

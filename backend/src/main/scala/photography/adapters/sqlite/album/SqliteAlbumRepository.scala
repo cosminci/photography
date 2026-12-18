@@ -77,7 +77,7 @@ object SqliteAlbumRepository:
           for
             chapters <- loadChapterMetadata(id.value)
             count    <- SqliteAlbumQueries.selectInteriorSpreadCount(id).query[InteriorSpreadCount].unique
-          yield PlanningResult.Found(PlanningSnapshot(metadata.year, chapters, count)): PlanningResult
+          yield PlanningResult.Found(PlanningSnapshot(metadata.details.year, chapters, count)): PlanningResult
       execute(query, PlanningResult.Failed(_))
 
     private def hasAlbum(album: AlbumId) =
@@ -135,9 +135,10 @@ object SqliteAlbumRepository:
       case Failed(cause: Throwable)
 
     private def insertAlbum(album: Album) =
-      val authors = encodeAuthors(album.authors)
+      val details = album.details
+      val authors = encodeAuthors(details.authors)
       val row     = sql"""INSERT INTO album (id, year, title, synopsis, authors, created_at_ms)
-            VALUES (${album.id.value}, ${album.year}, ${album.title}, ${album.synopsis}, $authors, ${album.createdAt})"""
+            VALUES (${album.id.value}, ${details.year}, ${details.title}, ${details.synopsis}, $authors, ${details.createdAt})"""
       insert(row)
 
     private def encodeAuthors(authors: AlbumAuthors) =
@@ -171,7 +172,7 @@ object SqliteAlbumRepository:
 
     private def decodeMetadata(row: MetadataRow) =
       val (id, year, title, synopsis, authors, createdAt) = row
-      Metadata(AlbumId(id), year, title, synopsis, authors, createdAt)
+      Metadata(AlbumId(id), AlbumDetails(year, title, synopsis, authors, createdAt))
 
     private def loadRequired(id: UUID) =
       val missingAlbum = new IllegalArgumentException(s"Missing required album $id")

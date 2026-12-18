@@ -84,12 +84,12 @@ object EditorSessionApi:
               sessions.select(connection, revision, target).flatMap {
                 case SelectResult.Owned(lock, current) =>
                   encodeGrant(lock).flatMap(grant => Ok(encodeRevision(current).deepMerge(Json.obj("grant" -> grant))))
-                case SelectResult.Blocked(owner, alias, expiresAt, current) =>
+                case SelectResult.Blocked(owner, expiresAt, current) =>
                   measureRemainingMillis(expiresAt).flatMap { millis =>
                     val blocked = Json.obj(
                       "code"            -> Json.fromString("target_locked"),
-                      "ownerId"         -> Json.fromString(owner.value.toString),
-                      "alias"           -> Json.fromString(alias),
+                      "ownerId"         -> Json.fromString(owner.id.value.toString),
+                      "alias"           -> Json.fromString(owner.alias),
                       "remainingMillis" -> Json.fromLong(millis)
                     )
                     Conflict(encodeRevision(current).deepMerge(blocked))
@@ -124,13 +124,13 @@ object EditorSessionApi:
     }
 
     private def register(request: Request[F]) =
-      request.attemptAs[(EditorId, EditorAlias)](using jsonOf[F, (EditorId, EditorAlias)](using Async[F], registration)).value.flatMap {
-        case Left(_)               => BadRequest(encodeCode("invalid_registration"))
-        case Right((owner, alias)) =>
+      request.attemptAs[Editor](using jsonOf[F, Editor](using Async[F], registration)).value.flatMap {
+        case Left(_)       => BadRequest(encodeCode("invalid_registration"))
+        case Right(editor) =>
           parseOptionalId(request, "X-Editor-Session") match
             case Left(message)       => BadRequest(encodeCode(message))
             case Right(maybeSession) =>
-              sessions.register(owner, alias, maybeSession.map(SessionId(_))).flatMap {
+              sessions.register(editor, maybeSession.map(SessionId(_))).flatMap {
                 case RegisterResult.Ready(session)     => Ok(encodeSession(session))
                 case RegisterResult.CredentialRequired => Conflict(encodeCode("credential_required"))
               }
@@ -202,8 +202,9 @@ object EditorSessionApi:
             "generation" -> Json.fromString(connection.generation.value.toString)
           )
           Stream.emit(buildEvent("bound", data)) ++ monitor(connection)
-        case BindResult.Blocked(owner, alias) =>
-          Stream.emit(buildEvent("tab_blocked", Json.obj("ownerId" -> Json.fromString(owner.value.toString), "alias" -> Json.fromString(alias))))
+        case BindResult.Blocked(owner) =>
+          val blocked = Json.obj("ownerId" -> Json.fromString(owner.id.value.toString), "alias" -> Json.fromString(owner.alias))
+          Stream.emit(buildEvent("tab_blocked", blocked))
         case BindResult.StaleSession => Stream.emit(buildEvent("session_lost", encodeCode("stale_session")))
       }
 
@@ -220,14 +221,14 @@ object EditorSessionApi:
 
     private val registration = Decoder.forProduct2("editorId", "alias")((owner: String, alias: String) => (owner, alias))
       .emap { case (owner, alias) =>
-        (parseId(owner), alias.refineEither[EditorAliasConstraint]).mapN((id, label) => (EditorId(id), label))
+        (parseId(owner), alias.refineEither[EditorAliasConstraint]).mapN((id, label) => Editor(EditorId(id), label))
       }.validate(_.keys.exists(_.toSet === Set("editorId", "alias")), "Invalid registration")
 
     private def encodeSession(session: EditorSession) = Json.obj(
       "sessionId"        -> Json.fromString(session.id.value.toString),
-      "ownerId"          -> Json.fromString(session.owner.value.toString),
-      "alias"            -> Json.fromString(session.alias),
-      "leaseSeconds"     -> Json.fromLong((session.expiresAt - session.lastHeartbeat).toSeconds),
+      "ownerId"          -> Json.fromString(session.editor.id.value.toString),
+      "alias"            -> Json.fromString(session.editor.alias),
+      "leaseSeconds"     -> Json.fromLong((session.lease.expiresAt - session.lease.lastHeartbeat).toSeconds),
       "heartbeatSeconds" -> Json.fromLong(10L)
     )
 

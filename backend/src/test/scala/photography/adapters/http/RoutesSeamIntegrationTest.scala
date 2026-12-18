@@ -116,7 +116,7 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
       "ownerId" -> Json.fromString(owner.toString),
       "alias"   -> Json.fromString("Other")
     )
-    (result = Result.Blocked[Unit](EditorId(owner), "Other"), status = Status.Conflict, body = body)
+    (result = Result.Blocked[Unit](Editor(EditorId(owner), "Other")), status = Status.Conflict, body = body)
   Vector(
     (result = Result.Rejected[Unit](Failure.StaleSession), status = Status.Conflict, body = Json.obj("code" -> Json.fromString("stale_session"))),
     obsoleteConnection,
@@ -186,13 +186,13 @@ final class RoutesSeamIntegrationTest extends CatsEffectSuite:
     val guard = new EditingGuard[IO]:
       override def runAuthorized[A](editor: EditorConnection, protection: Protection, maybeGrant: Option[GrantId])(write: IO[A]): IO[Result[A]] =
         val response = admissionResult match
-          case Result.Completed(_)          => write.map(Result.Completed(_))
-          case Result.Rejected(reason)      => Result.Rejected[A](reason).pure[IO]
-          case Result.Blocked(owner, alias) => Result.Blocked[A](owner, alias).pure[IO]
-          case Result.AlbumNotFound()       => Result.AlbumNotFound[A]().pure[IO]
-          case Result.ChapterNotFound()     => Result.ChapterNotFound[A]().pure[IO]
-          case Result.PhotoNotFound()       => Result.PhotoNotFound[A]().pure[IO]
-          case Result.Failed()              => Result.Failed[A]().pure[IO]
+          case Result.Completed(_)      => write.map(Result.Completed(_))
+          case Result.Rejected(reason)  => Result.Rejected[A](reason).pure[IO]
+          case Result.Blocked(owner)    => Result.Blocked[A](owner).pure[IO]
+          case Result.AlbumNotFound()   => Result.AlbumNotFound[A]().pure[IO]
+          case Result.ChapterNotFound() => Result.ChapterNotFound[A]().pure[IO]
+          case Result.PhotoNotFound()   => Result.PhotoNotFound[A]().pure[IO]
+          case Result.Failed()          => Result.Failed[A]().pure[IO]
         val admission = (connection = editor, protection = protection, grant = maybeGrant)
         refs.admissions.update(_ :+ admission) >> response
     val adapter = new Routes[IO]:

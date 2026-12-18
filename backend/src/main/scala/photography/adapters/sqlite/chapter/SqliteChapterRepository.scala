@@ -72,14 +72,15 @@ object SqliteChapterRepository:
           _ <- openingCheckResult.liftTo[ConnectionIO]
           _ <- validateOpening(opening)
           _ <- insertChapter(album, chapter)
-          _ <- insertCountries(chapter.id, countries = chapter.countries)
+          _ <- insertCountries(chapter.id, countries = chapter.details.countries)
           _ <- insertOpening(chapter.id, opening)
           _ <- persistOrder(album, order = order)
         yield CreateResult.Saved: CreateResult
       albumExists(album).flatMap:
         case false => CreateResult.AlbumNotFound.pure[ConnectionIO]
         case true  =>
-          countryReferencesExist(countries = chapter.countries).ifM(ifTrue = write, ifFalse = CreateResult.UnknownCountries.pure[ConnectionIO])
+          val unknown = CreateResult.UnknownCountries.pure[ConnectionIO]
+          countryReferencesExist(countries = chapter.details.countries).ifM(ifTrue = write, ifFalse = unknown)
 
     override def update(command: Update): ConnectionIO[UpdateResult] =
       albumExists(command.album).flatMap:
@@ -91,10 +92,11 @@ object SqliteChapterRepository:
               val write =
                 for
                   _ <- updateMetadata(command)
-                  _ <- replaceCountries(command.chapter, countries = command.countries)
+                  _ <- replaceCountries(command.chapter, countries = command.details.countries)
                   _ <- persistOrder(command.album, order = command.order)
                 yield UpdateResult.Saved: UpdateResult
-              countryReferencesExist(countries = command.countries).ifM(ifTrue = write, ifFalse = UpdateResult.UnknownCountries.pure[ConnectionIO])
+              val unknown = UpdateResult.UnknownCountries.pure[ConnectionIO]
+              countryReferencesExist(countries = command.details.countries).ifM(ifTrue = write, ifFalse = unknown)
 
     private def writeDescription(album: AlbumId, chapter: ChapterId, text: String) =
       val update = sql"UPDATE chapter SET description = $text WHERE id = ${chapter.value} AND album_id = ${album.value}".update.run
@@ -175,19 +177,21 @@ object SqliteChapterRepository:
       sql"DELETE FROM chapter_country WHERE chapter_id = ${chapter.value}".update.run >> insertCountries(chapter, countries = countries)
 
     private def insertChapter(album: AlbumId, chapter: NewChapter) =
-      val start  = chapter.period.firstDay.atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
-      val end    = chapter.period.firstDay.plusDays(chapter.period.days).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
-      val insert = sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
-        VALUES (${chapter.id.value}, ${album.value}, ${chapter.name: String}, ${chapter.description},
+      val details = chapter.details
+      val start   = details.period.firstDay.atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
+      val end     = details.period.firstDay.plusDays(details.period.days).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
+      val insert  = sql"""INSERT INTO chapter (id, album_id, name, description, start_ms, end_ms, position, source_folder)
+        VALUES (${chapter.id.value}, ${album.value}, ${details.name: String}, '',
                 $start, $end, (SELECT coalesce(max(position), -1) + 1 FROM chapter WHERE album_id = ${album.value}),
-                ${chapter.sourceFolder: String})"""
+                ${details.sourceFolder: String})"""
       persistRow(insert)
 
     private def updateMetadata(command: Update) =
-      val start  = command.period.firstDay.atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
-      val end    = command.period.firstDay.plusDays(command.period.days).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
-      val update = sql"""UPDATE chapter SET name = ${command.name: String}, start_ms = $start, end_ms = $end,
-        source_folder = ${command.sourceFolder: String} WHERE id = ${command.chapter.value} AND album_id = ${command.album.value}"""
+      val details = command.details
+      val start   = details.period.firstDay.atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
+      val end     = details.period.firstDay.plusDays(details.period.days).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli
+      val update  = sql"""UPDATE chapter SET name = ${details.name: String}, start_ms = $start, end_ms = $end,
+        source_folder = ${details.sourceFolder: String} WHERE id = ${command.chapter.value} AND album_id = ${command.album.value}"""
       persistRow(update)
 
     private def persistOrder(album: AlbumId, order: NonEmptyList[ChapterId]) =

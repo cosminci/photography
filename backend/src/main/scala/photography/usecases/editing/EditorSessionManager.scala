@@ -14,7 +14,7 @@ import photography.domain.editing.*
 import scala.concurrent.duration.*
 
 trait EditorSessionManager[F[_]]:
-  def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): F[EditorSessionManager.RegisterResult]
+  def register(editor: Editor, maybeSession: Option[SessionId]): F[EditorSessionManager.RegisterResult]
   def bind(session: SessionId, tab: TabId): F[EditorSessionManager.BindResult]
   def unbind(connection: EditorConnection): F[EditorSessionManager.UnbindResult]
   def recordHeartbeat(connection: EditorConnection): F[EditorSessionManager.HeartbeatResult]
@@ -25,25 +25,24 @@ trait EditorSessionManager[F[_]]:
   def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): F[EditorSessionManager.ReleaseResult]
   def renewTarget(connection: EditorConnection, grant: GrantId): F[EditorSessionManager.RenewTargetResult]
   def readTarget(connection: EditorConnection): F[EditorSessionManager.ReadTargetResult]
-  def authorizeConnection(connection: EditorConnection): F[EditorSessionManager.ConnectionAuthorizationResult]
-  def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): F[EditorSessionManager.AuthorizationResult]
-  def authorizeAffected(
-      connection: EditorConnection,
-      targets: Set[EditingTarget],
-      maybeGrant: Option[GrantId]
-  ): F[EditorSessionManager.AuthorizationResult]
 
 object EditorSessionManager:
-  def make[F[_]: Async: IdGenerator: Mutex](lease: SessionLease): F[EditorSessionManager[F]] =
+  trait Authorizer[F[_]]:
+    def authorizeConnection(connection: EditorConnection): F[ConnectionAuthorizationResult]
+    def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): F[AuthorizationResult]
+    def authorizeAffected(connection: EditorConnection, targets: Set[EditingTarget], maybeGrant: Option[GrantId]): F[AuthorizationResult]
+
+  def make[F[_]: Async: IdGenerator: Mutex](lease: LeaseSeconds): F[EditorSessionManager[F] & Authorizer[F]] =
     SignallingRef[F, EditorSessionState](EditorSessionState(Map.empty, Set.empty)).map(new LiveEditorSessionManager(_, lease))
 
-  final private class LiveEditorSessionManager[F[_]: Async: IdGenerator: Mutex](state: SignallingRef[F, EditorSessionState], lease: SessionLease)
-      extends EditorSessionManager[F]:
+  final private class LiveEditorSessionManager[F[_]: Async: IdGenerator: Mutex](state: SignallingRef[F, EditorSessionState], lease: LeaseSeconds)
+      extends EditorSessionManager[F]
+      with Authorizer[F]:
     override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[F, OwnershipChangeResult] =
       val changes = state.discrete.map { current =>
         findConnection(current, connection).map { _ =>
           current.locks.map { lock =>
-            (lock.target, lock.grant, current.sessions.values.find(_.id.value === lock.session.value).map(_.alias))
+            (lock.target, lock.grant, current.sessions.values.find(_.id.value === lock.session.value).map(_.editor.alias))
           }
         }
       }.changes(using Eq.fromUniversalEquals).map[OwnershipChangeResult] {
@@ -58,13 +57,13 @@ object EditorSessionManager:
         case _: OwnershipChangeResult.Rejected => false
       }
 
-    override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): F[RegisterResult] =
+    override def register(editor: Editor, maybeSession: Option[SessionId]): F[RegisterResult] =
       summon[Mutex[F]].lock.surround {
         runAfterExpiry: (current, now) =>
-          current.sessions.get(owner) match
+          current.sessions.get(editor.id) match
             case Some(session) if maybeSession.contains(session.id) => RegisterResult.Ready(session).pure[F]
             case Some(_)                                            => RegisterResult.CredentialRequired.pure[F]
-            case None                                               => registerNewSession(owner, alias, now)
+            case None                                               => registerNewSession(editor, now)
       }
 
     override def bind(session: SessionId, tab: TabId): F[BindResult] =
@@ -73,7 +72,7 @@ object EditorSessionManager:
           current.sessions.values.find(_.id.value === session.value) match
             case None                                                                                          => BindResult.StaleSession.pure[F]
             case Some(existing) if existing.maybeConnection.exists(binding => binding.tab.value =!= tab.value) =>
-              BindResult.Blocked(existing.owner, existing.alias).pure[F]
+              BindResult.Blocked(existing.editor).pure[F]
             case Some(existing) => connect(existing, tab)
       }
 
@@ -106,7 +105,7 @@ object EditorSessionManager:
         expireAndFindSession(connection).flatMap {
           case Left(failure)  => RenameResult.Rejected(failure).pure[F]
           case Right(session) =>
-            val renamed = session.copy(alias = alias)
+            val renamed = session.copy(editor = session.editor.copy(alias = alias))
             updateSession(renamed).as(RenameResult.Renamed(renamed))
         }
       }
@@ -181,7 +180,7 @@ object EditorSessionManager:
         case Right(maybeLock) =>
           val affected = current.locks.filter(lock => targets.contains(lock.target))
           findOtherOwner(current, session, targets) match
-            case Some((lock, existing)) => AuthorizationResult.Blocked(lock.target, existing.owner, existing.alias)
+            case Some((lock, existing)) => AuthorizationResult.Blocked(lock.target, existing.editor)
             case None                   =>
               val ownsAffected = affected.exists(_.session.value === session.id.value)
               if ownsAffected && maybeLock.isEmpty then AuthorizationResult.Rejected(Failure.StaleGrant)
@@ -200,7 +199,7 @@ object EditorSessionManager:
           changeTarget(
             session,
             maybeLock = None
-          ).as(SelectResult.Blocked(existing.owner, existing.alias, lock.expiresAt, session.targetRevision.next))
+          ).as(SelectResult.Blocked(existing.editor, lock.expiresAt, session.targetRevision.next))
         case None =>
           IdGenerator[F].generateId.flatMap(id => finishAcquisition(session.targetRevision, connection, target, GrantId(id)))
 
@@ -221,7 +220,7 @@ object EditorSessionManager:
 
     private def changeTarget(session: EditorSession, maybeLock: Option[EditingLock]) =
       state.update { current =>
-        val sessions = current.sessions.updated(session.owner, session.copy(targetRevision = session.targetRevision.next))
+        val sessions = current.sessions.updated(session.editor.id, session.copy(targetRevision = session.targetRevision.next))
         val locks    = current.locks.filterNot(_.session.value === session.id.value) ++ maybeLock
         current.copy(sessions = sessions, locks = locks)
       }
@@ -239,9 +238,9 @@ object EditorSessionManager:
     private def findGrant(current: EditorSessionState, session: EditorSession, grant: GrantId) =
       current.locks.find(lock => lock.session.value === session.id.value && lock.grant.value === grant.value).toRight(Failure.StaleGrant)
 
-    private def registerNewSession(owner: EditorId, alias: EditorAlias, now: FiniteDuration) =
+    private def registerNewSession(editor: Editor, now: FiniteDuration) =
       IdGenerator[F].generateId.map: id =>
-        EditorSession(SessionId(id), owner, alias, now, now + lease.seconds, maybeConnection = None, TargetRevision.initial)
+        EditorSession(SessionId(id), editor, SessionLease(now, now + lease.seconds), maybeConnection = None, TargetRevision.initial)
       .flatTap(updateSession).map(RegisterResult.Ready(_))
 
     private def connect(session: EditorSession, tab: TabId) =
@@ -249,7 +248,7 @@ object EditorSessionManager:
         .flatTap(connection => updateSession(session.copy(maybeConnection = connection.some))).map(BindResult.Active(_))
 
     private def renew(session: EditorSession, now: FiniteDuration) =
-      val renewed = session.copy(lastHeartbeat = now, expiresAt = now + lease.seconds)
+      val renewed = session.copy(lease = SessionLease(now, now + lease.seconds))
       updateSession(renewed).as(HeartbeatResult.Alive(renewed))
 
     private def expireAndFindSession(connection: EditorConnection) =
@@ -265,11 +264,11 @@ object EditorSessionManager:
         case Some(session)                                                  => session.asRight[Failure]
 
     private def updateSession(session: EditorSession) =
-      state.update(current => current.copy(sessions = current.sessions.updated(session.owner, session)))
+      state.update(current => current.copy(sessions = current.sessions.updated(session.editor.id, session)))
 
     private def expire(now: FiniteDuration) =
       state.updateAndGet { current =>
-        val liveSessions = current.sessions.filter { case (_, session) => now < session.expiresAt }
+        val liveSessions = current.sessions.filter { case (_, session) => now < session.lease.expiresAt }
         val sessions     = liveSessions.map { case (owner, session) =>
           val expiredTarget = current.locks.exists(lock => lock.session.value === session.id.value && now >= lock.expiresAt)
           owner -> (if expiredTarget then session.copy(targetRevision = session.targetRevision.next) else session)
@@ -284,7 +283,7 @@ object EditorSessionManager:
 
   enum BindResult:
     case Active(connection: EditorConnection)
-    case Blocked(owner: EditorId, alias: EditorAlias)
+    case Blocked(owner: Editor)
     case StaleSession
 
   enum UnbindResult:
@@ -309,7 +308,7 @@ object EditorSessionManager:
 
   enum SelectResult:
     case Owned(lock: EditingLock, revision: TargetRevision)
-    case Blocked(owner: EditorId, alias: EditorAlias, expiresAt: FiniteDuration, revision: TargetRevision)
+    case Blocked(owner: Editor, expiresAt: FiniteDuration, revision: TargetRevision)
     case Rejected(failure: Failure)
 
   enum ReleaseResult:
@@ -330,7 +329,7 @@ object EditorSessionManager:
 
   enum AuthorizationResult:
     case Authorized
-    case Blocked(target: EditingTarget, owner: EditorId, alias: EditorAlias)
+    case Blocked(target: EditingTarget, owner: Editor)
     case Rejected(failure: Failure)
 
   enum Failure:

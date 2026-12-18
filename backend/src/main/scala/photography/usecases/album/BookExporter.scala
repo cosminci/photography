@@ -7,11 +7,8 @@ import io.circe.{Encoder, Json}
 import org.typelevel.log4cats.Logger
 import photography.capabilities.Transaction
 import photography.domain.album.*
-import photography.domain.gear.{GearCatalog, GearSelection}
+import photography.domain.gear.GearCatalog
 import photography.domain.layout.*
-import photography.ports.album.AlbumCompositionRepository.{CompositionResult, Located, SpreadResult}
-import photography.ports.album.{AlbumCompositionRepository, AlbumRepository}
-import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
 import photography.ports.photo.PhotoRepository
 import photography.syntax.EitherSyntax.*
@@ -24,18 +21,14 @@ trait BookExporter[F[_]]:
 
 object BookExporter:
   def make[F[_]: Async: Logger, Db[_]](
-      albums: AlbumRepository.MetadataReader[F] & AlbumRepository.ChapterReader[F],
-      composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipReader[Db],
-      chapters: ChapterRepository[Db],
+      albums: SavedAlbumReader[F],
       covers: CoverManager[F],
       photos: PhotoRepository[Db],
       gear: GearRepository[F]
-  )(using Transaction[Db, F]): F[BookExporter[F]] = Async[F].blocking(new LiveBookExporter(albums, composition, chapters, covers, photos, gear))
+  )(using Transaction[Db, F]): F[BookExporter[F]] = Async[F].blocking(new LiveBookExporter(albums, covers, photos, gear))
 
   final private class LiveBookExporter[F[_]: Async: Logger, Db[_]](
-      albums: AlbumRepository.MetadataReader[F] & AlbumRepository.ChapterReader[F],
-      composition: AlbumCompositionRepository[Db] & AlbumCompositionRepository.MembershipReader[Db],
-      chapters: ChapterRepository[Db],
+      albums: SavedAlbumReader[F],
       covers: CoverManager[F],
       photos: PhotoRepository[Db],
       gear: GearRepository[F]
@@ -56,21 +49,17 @@ object BookExporter:
       }.handleErrorWith(error => Logger[F].error(error)(s"Book export failed for ${album.value}").as(Result.Failed))
 
     private def readBook(id: AlbumId) =
-      for
-        metadata  <- readMetadata(id).eitherT
-        album     <- assembleAlbum(metadata).map(_.asRight[Result]).eitherT
-        cover     <- readCover(id).eitherT
-        inventory <- album.chapters.traverse(chapter => readPhotos(chapter.id).eitherT)
-        catalog   <- readCatalog.eitherT
-      yield
-        val references = (album.collectSpreads.toList.flatMap(_.placements.map(_.photo)) ++ cover.placements.map(_.photo)).toSet
-        SavedBook(album, cover, inventory.flatten.filter(photo => references.contains(photo.id)), catalog)
+      readAlbum(id).eitherT.flatMap: album =>
+        val inventory = album.chapters.traverse(chapter => readPhotos(chapter.metadata.id).eitherT)
+        (readCover(id).eitherT, inventory, readCatalog.eitherT).mapN: (cover, chapterPhotos, catalog) =>
+          val references = (album.collectSpreads.toList.flatMap(_.placements.map(_.photo)) ++ cover.placements.map(_.photo)).toSet
+          SavedBook(album, cover, chapterPhotos.flatten.filter(photo => references.contains(photo.id)), catalog)
 
-    private def readMetadata(id: AlbumId) =
-      albums.readMetadata(id).map:
-        case AlbumRepository.MetadataResult.Found(saved) => saved.asRight[Result]
-        case AlbumRepository.MetadataResult.NotFound     => Result.NotFound.asLeft[AlbumRepository.Metadata]
-        case _: AlbumRepository.MetadataResult.Failed    => Result.Failed.asLeft[AlbumRepository.Metadata]
+    private def readAlbum(id: AlbumId) =
+      albums.read(id).map:
+        case SavedAlbumReader.Result.Found(saved) => saved.asRight[Result]
+        case SavedAlbumReader.Result.NotFound     => Result.NotFound.asLeft[Album]
+        case SavedAlbumReader.Result.Failed       => Result.Failed.asLeft[Album]
 
     private def readCover(id: AlbumId) =
       covers.read(id).map:
@@ -87,65 +76,12 @@ object BookExporter:
         case GearRepository.CatalogReadResult.Found(value) => value.asRight[Result]
         case GearRepository.CatalogReadResult.Failed       => Result.Failed.asLeft[GearCatalog]
 
-    private def assembleAlbum(metadata: AlbumRepository.Metadata) =
-      for
-        saved   <- readChapters(metadata.id)
-        members <- readComposition(metadata.id)
-        opening <- findAlbumOpening(members).liftTo[F]
-        loaded  <- saved.traverse(chapter => assembleChapter(metadata.id, chapter, members))
-      yield Album(metadata.id, metadata.year, metadata.title, metadata.synopsis, metadata.authors, metadata.createdAt, opening, loaded)
-
-    private def readChapters(album: AlbumId) =
-      albums.readChapters(album).flatMap:
-        case AlbumRepository.ChaptersResult.Found(values) => values.pure[F]
-        case _                                            => raiseUnavailable[Vector[AlbumRepository.ChapterMetadata]]("Album chapters unavailable")
-
-    private def readComposition(album: AlbumId) =
-      Transaction[Db, F].run(composition.readComposition(album)).flatMap:
-        case CompositionResult.Found(values) => values.toList.traverse(member => readSpread(album, member.id))
-        case _                               => raiseUnavailable[List[Located]]("Album composition unavailable")
-
-    private def readSpread(album: AlbumId, spread: SpreadId) =
-      Transaction[Db, F].run(composition.findSpread(album, spread)).flatMap:
-        case SpreadResult.Found(value) => value.pure[F]
-        case SpreadResult.NotFound     => raiseUnavailable[Located]("Missing saved spread")
-
-    private def findAlbumOpening(members: List[Located]) = members match
-      case Located.AlbumOpening(value) :: rest if !rest.exists {
-            case _: Located.AlbumOpening => true
-            case _                       => false
-          } => value.asRight[Throwable]
-      case _ => new IllegalStateException("Album must begin with its only opening").asLeft[Spread.AlbumStart]
-
-    private def assembleChapter(album: AlbumId, metadata: AlbumRepository.ChapterMetadata, members: List[Located]) =
-      val owned = members.collect:
-        case Located.ChapterOpening(owner, value) if owner.value === metadata.id.value => value
-        case Located.Photo(owner, value) if owner.value === metadata.id.value          => value
-      for
-        (opening, photos) <- findChapterSpreads(owned).liftTo[F]
-        gear              <- readChapterGear(album, metadata.id)
-      yield Chapter(metadata.id, metadata.destination, metadata.period, metadata.description, gear, metadata.sourceFolder, opening, photos)
-
-    private def findChapterSpreads(members: List[Spread]) = members match
-      case (opening: Spread.ChapterStart) :: rest =>
-        val photos = rest.collect { case photo: Spread.PhotosOnly => photo }.toVector
-        Either.cond(photos.size === rest.size, (opening, photos), new IllegalStateException("Invalid chapter composition"))
-      case _ => new IllegalStateException("Chapter must begin with its opening").asLeft[(Spread.ChapterStart, Vector[Spread.PhotosOnly])]
-
-    private def readChapterGear(album: AlbumId, chapter: ChapterId) =
-      Transaction[Db, F].run(chapters.readGear(album, chapter)).flatMap:
-        case ChapterRepository.GearReadResult.Found(value) => value.pure[F]
-        case _                                             => raiseUnavailable[GearSelection]("Chapter gear unavailable")
-
-    private def raiseUnavailable[A](message: String): F[A] =
-      new IllegalStateException(message).raiseError[F, A]
-
     private def prepareExport(book: SavedBook) =
       val readinessResult = (checkInterior(book), checkCover(book)).mapN(checkContent(book) ++ _ ++ _)
       val encodeResult    = readinessResult.flatMap(issues => InDesignBookEncoder.encode(book, warnings = issues).tupleLeft(issues))
       encodeResult.leftMap(new IllegalStateException(_)).liftTo[F].flatMap: (issues, json) =>
         if issues.exists(_.severity === Severity.Blocking) then Result.Blocked(issues).pure[F]
-        else validateArtifact(json, book.album.year)
+        else validateArtifact(json, book.album.details.year)
 
     private def validateArtifact(json: Json, year: Int) =
       Async[F].blocking:
@@ -155,10 +91,10 @@ object BookExporter:
       .flatMap(_.liftTo[F]).map(json => Result.Ready(json, filename = s"album-$year-indesign.json"))
 
     private def checkContent(book: SavedBook) =
-      val synopsis = Option.when(book.album.synopsis.isBlank)(
+      val synopsis = Option.when(book.album.details.synopsis.isBlank)(
         Issue(Code.EmptySynopsis, Severity.Blocking, Target.Album, "Album synopsis is empty.")
       ).toList.toVector
-      val descriptions = book.album.chapters.filter(_.description.isBlank)
+      val descriptions = book.album.chapters.map(_.metadata).filter(_.description.isBlank)
         .map { chapter =>
           Issue(Code.EmptyDescription, Severity.Blocking, Target.Chapter(chapter.id), s"${chapter.destination.name}: chapter description is empty.")
         }
@@ -166,7 +102,7 @@ object BookExporter:
 
     private def checkInterior(book: SavedBook) =
       val spreads = Vector("Album opening" -> book.album.opening) ++ book.album.chapters.flatMap { chapter =>
-        (chapter.opening +: chapter.spreads).map(spread => chapter.destination.name -> spread)
+        (chapter.opening +: chapter.spreads).map(spread => chapter.metadata.destination.name -> spread)
       }
       spreads.zipWithIndex.flatTraverse { case ((name, spread), spreadIndex) =>
         spread.photos.zipWithIndex.flatTraverse { case (slot, slotIndex) =>
@@ -178,9 +114,7 @@ object BookExporter:
               for
                 box   <- slot.visibleBox
                 photo <- book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable")
-              yield
-                val frame = InteriorDimensions.photoFrame(box, slot.bleed)
-                checkResolution(photo, placement.transform, frame.width, frame.height, target, location)
+              yield checkResolution(photo, placement.transform, InteriorDimensions.photoFrame(box, slot.bleed), target, location)
         }
       }
 
@@ -197,14 +131,15 @@ object BookExporter:
           case None            => Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed.")).asRight[String]
           case Some(placement) =>
             book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable").map { photo =>
-              checkResolution(photo, placement.transform, frame.width, frame.height, target, location)
+              checkResolution(photo, placement.transform, frame, target, location)
             }
       }
 
-    private def checkResolution(photo: Photo, transform: PhotoTransform, width: Double, height: Double, target: Target, location: String) =
-      val scale   = math.max(width / photo.metadata.dimensions.width, height / photo.metadata.dimensions.height) * transform.zoom
-      val dpi     = 72.0 / scale
-      val message = s"$location: ${photo.original.filename} is ${math.floor(dpi).toLong} DPI (recommended 300 DPI)."
+    private def checkResolution(photo: Photo, transform: PhotoTransform, frame: PrintFrame, target: Target, location: String) =
+      val original = photo.original
+      val scale    = math.max(frame.width / original.metadata.dimensions.width, frame.height / original.metadata.dimensions.height) * transform.zoom
+      val dpi      = 72.0 / scale
+      val message  = s"$location: ${original.location.filename} is ${math.floor(dpi).toLong} DPI (recommended 300 DPI)."
       Option.when(dpi < 300.0)(Issue(Code.LowResolution, Severity.Warning, target, message)).toList.toVector
 
   final private[album] case class SavedBook(album: Album, cover: CoverManager.Composition, photos: Vector[Photo], gear: GearCatalog)

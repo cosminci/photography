@@ -17,20 +17,18 @@ object CoverSpecification:
       _          <- Either.cond(horizontal < total, right = (), "Cover spine must be narrower than the artwork")
     yield CoverSpecification(pages, total, vertical, horizontal)
 
-final case class CoverPhotoFrame(x: Double, width: Double, height: Double)
-
 final case class CoverDimensions private (pageCount: Long, width: Double, height: Double, spineStart: Double, spineWidth: Double):
-  def frontFrame(owner: SpineOwner): CoverPhotoFrame =
+  def frontFrame(owner: SpineOwner): PrintFrame =
     val start = owner match
       case SpineOwner.Front => spineStart
       case SpineOwner.Back  => spineStart + spineWidth
-    CoverPhotoFrame(x = start, width = width - start, height = height)
+    PrintFrame(x = start, y = 0.0, width = width - start, height = height)
 
-  def backFrame(owner: SpineOwner): CoverPhotoFrame =
+  def backFrame(owner: SpineOwner): PrintFrame =
     val end = owner match
       case SpineOwner.Front => spineStart
       case SpineOwner.Back  => spineStart + spineWidth
-    CoverPhotoFrame(x = 0.0, width = end, height = height)
+    PrintFrame(x = 0.0, y = 0.0, width = end, height = height)
 
 object CoverDimensions:
   def forSpreads(spreads: InteriorSpreadCount, specifications: NonEmptyVector[CoverSpecification]): CoverDimensions =

@@ -64,7 +64,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val selectionsRead = ChapterRepository.SelectionsReadResult.Found(selections)
 
       for
-        manager       <- buildManager(refs, catalogRead = catalogRead, selections = selectionsRead)
+        manager       <- buildManager(refs, selections = selectionsRead, gear = GearReplies(catalogRead = catalogRead))
         result        <- manager.updateCamera(candidate)
         cameraUpdates <- refs.cameraUpdates.get
       yield
@@ -93,7 +93,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val selectionsRead = ChapterRepository.SelectionsReadResult.Found(selections)
 
       for
-        manager     <- buildManager(refs, catalogRead = catalogRead, selections = selectionsRead)
+        manager     <- buildManager(refs, selections = selectionsRead, gear = GearReplies(catalogRead = catalogRead))
         result      <- manager.updateLens(candidate)
         lensUpdates <- refs.lensUpdates.get
       yield
@@ -121,7 +121,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager       <- buildManager(refs, catalogRead = current.pure[IO], selections = selections)
+        manager       <- buildManager(refs, selections = selections, gear = GearReplies(catalogRead = current.pure[IO]))
         cameraResult  <- manager.updateCamera(camera)
         lensResult    <- manager.updateLens(lens)
         cameraUpdates <- refs.cameraUpdates.get
@@ -150,7 +150,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager         <- buildManager(refs, cameraCreateResult = response)
+        manager         <- buildManager(refs, gear = GearReplies(cameras = CameraReplies(create = response)))
         result          <- manager.createCamera(camera.code, camera.friendlyName, camera.kind)
         cameraCreations <- refs.cameraCreations.get
       yield
@@ -159,7 +159,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager       <- buildManager(refs, generatedId = lens.id.value, lensCreateResult = response)
+        manager       <- buildManager(refs, generatedId = lens.id.value, gear = GearReplies(lenses = LensReplies(create = response)))
         result        <- manager.createLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)
         lensCreations <- refs.lensCreations.get
       yield
@@ -186,7 +186,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager       <- buildManager(refs, cameraUpdateResult = response)
+        manager       <- buildManager(refs, gear = GearReplies(cameras = CameraReplies(update = response)))
         result        <- manager.updateCamera(camera)
         cameraUpdates <- refs.cameraUpdates.get
       yield
@@ -195,7 +195,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager     <- buildManager(refs, lensUpdateResult = response)
+        manager     <- buildManager(refs, gear = GearReplies(lenses = LensReplies(update = response)))
         result      <- manager.updateLens(lens)
         lensUpdates <- refs.lensUpdates.get
       yield
@@ -222,7 +222,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     cameras.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, cameraDeleteResult = response)
+        manager <- buildManager(refs, gear = GearReplies(cameras = CameraReplies(delete = response)))
         result  <- manager.deleteCamera(camera.id)
         writes  <- refs.deletedCameras.get
       yield
@@ -231,7 +231,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     } >> lenses.traverse_ { case (response, expected) =>
       val refs = Refs()
       for
-        manager <- buildManager(refs, lensDeleteResult = response)
+        manager <- buildManager(refs, gear = GearReplies(lenses = LensReplies(delete = response)))
         result  <- manager.deleteLens(lens.id)
         writes  <- refs.deletedLenses.get
       yield
@@ -246,7 +246,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     )
 
     cases.traverse_ { case (response, expected) =>
-      buildManager(Refs(), catalogRead = response.pure[IO]).flatMap(_.readCatalog).map(assertEquals(_, expected))
+      buildManager(Refs(), gear = GearReplies(catalogRead = response.pure[IO])).flatMap(_.readCatalog).map(assertEquals(_, expected))
     }
 
   test("should keep waiting mutations cancelable and finish an acquired catalog decision before cancellation"):
@@ -264,7 +264,7 @@ final class GearManagerComponentTest extends CatsEffectSuite:
         for
           reading       <- Deferred[IO, Unit]
           release       <- Deferred[IO, GearRepository.CatalogReadResult]
-          manager       <- buildManager(refs, catalogRead = reading.complete(()) >> release.get)
+          manager       <- buildManager(refs, gear = GearReplies(catalogRead = reading.complete(()) >> release.get))
           pending       <- manager.updateCamera(camera).start
           _             <- reading.get
           waiting       <- mutate(manager).start
@@ -314,14 +314,8 @@ final class GearManagerComponentTest extends CatsEffectSuite:
   private def buildManager(
       refs: Refs,
       generatedId: UUID = camera.id.value,
-      catalogRead: IO[GearRepository.CatalogReadResult] = GearRepository.CatalogReadResult.Found(catalog).pure[IO],
+      gear: GearReplies = GearReplies(),
       selections: ChapterRepository.SelectionsReadResult = ChapterRepository.SelectionsReadResult.Found(saved),
-      cameraCreateResult: GearRepository.CameraCreateResult = GearRepository.CameraCreateResult.Created,
-      cameraUpdateResult: GearRepository.CameraUpdateResult = GearRepository.CameraUpdateResult.Updated,
-      cameraDeleteResult: GearRepository.CameraDeleteResult = GearRepository.CameraDeleteResult.Deleted,
-      lensCreateResult: GearRepository.LensCreateResult = GearRepository.LensCreateResult.Created,
-      lensUpdateResult: GearRepository.LensUpdateResult = GearRepository.LensUpdateResult.Updated,
-      lensDeleteResult: GearRepository.LensDeleteResult = GearRepository.LensDeleteResult.Deleted,
       transact: [A] => IO[A] => IO[A] = [A] => (program: IO[A]) => program
   ) =
     given Transaction[IO, IO] with
@@ -330,13 +324,14 @@ final class GearManagerComponentTest extends CatsEffectSuite:
     given IdGenerator[IO] with
       override def generateId: IO[UUID] = generatedId.pure[IO]
     val repository = new GearRepository[IO]:
-      override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] = refs.cameraCreations.update(_ :+ value).as(cameraCreateResult)
-      override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = refs.cameraUpdates.update(_ :+ value).as(cameraUpdateResult)
-      override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = refs.deletedCameras.update(_ :+ id).as(cameraDeleteResult)
-      override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = refs.lensCreations.update(_ :+ value).as(lensCreateResult)
-      override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = refs.lensUpdates.update(_ :+ value).as(lensUpdateResult)
-      override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = refs.deletedLenses.update(_ :+ id).as(lensDeleteResult)
-      override def readCatalog: IO[GearRepository.CatalogReadResult]                  = catalogRead
+      override def createCamera(value: Camera): IO[GearRepository.CameraCreateResult] =
+        refs.cameraCreations.update(_ :+ value).as(gear.cameras.create)
+      override def updateCamera(value: Camera): IO[GearRepository.CameraUpdateResult] = refs.cameraUpdates.update(_ :+ value).as(gear.cameras.update)
+      override def deleteCamera(id: CameraId): IO[GearRepository.CameraDeleteResult]  = refs.deletedCameras.update(_ :+ id).as(gear.cameras.delete)
+      override def createLens(value: Lens): IO[GearRepository.LensCreateResult]       = refs.lensCreations.update(_ :+ value).as(gear.lenses.create)
+      override def updateLens(value: Lens): IO[GearRepository.LensUpdateResult]       = refs.lensUpdates.update(_ :+ value).as(gear.lenses.update)
+      override def deleteLens(id: LensId): IO[GearRepository.LensDeleteResult]        = refs.deletedLenses.update(_ :+ id).as(gear.lenses.delete)
+      override def readCatalog: IO[GearRepository.CatalogReadResult]                  = gear.catalogRead
     val chapters = new ChapterRepository[IO]:
       override def readSelections: IO[ChapterRepository.SelectionsReadResult]                                                  = selections.pure[IO]
       override def readGear(album: AlbumId, id: ChapterId): IO[ChapterRepository.GearReadResult]                               = failUnexpected
@@ -350,5 +345,21 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       given Mutex[IO] = mutex
       GearManager.make(repository, chapters)
     }
+
+  final private case class GearReplies(
+      catalogRead: IO[GearRepository.CatalogReadResult] = GearRepository.CatalogReadResult.Found(catalog).pure[IO],
+      cameras: CameraReplies = CameraReplies(),
+      lenses: LensReplies = LensReplies()
+  )
+  final private case class CameraReplies(
+      create: GearRepository.CameraCreateResult = GearRepository.CameraCreateResult.Created,
+      update: GearRepository.CameraUpdateResult = GearRepository.CameraUpdateResult.Updated,
+      delete: GearRepository.CameraDeleteResult = GearRepository.CameraDeleteResult.Deleted
+  )
+  final private case class LensReplies(
+      create: GearRepository.LensCreateResult = GearRepository.LensCreateResult.Created,
+      update: GearRepository.LensUpdateResult = GearRepository.LensUpdateResult.Updated,
+      delete: GearRepository.LensDeleteResult = GearRepository.LensDeleteResult.Deleted
+  )
 
   private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected chapter operation").raiseError[IO, A]

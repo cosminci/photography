@@ -2,17 +2,19 @@ package photography.ports.photo
 
 import photography.domain.album.*
 
-trait PhotoRepository[Db[_]]:
+trait PhotoRepository[Db[_]] extends PhotoRepository.ChapterPhotos[Db]:
   def find(photo: PhotoId): Db[PhotoRepository.FindResult]
   def saveCaption(chapter: ChapterId, photo: PhotoId, text: String): Db[PhotoRepository.SaveCaptionResult]
-  def listChapter(chapter: ChapterId): Db[PhotoRepository.ListResult]
   def save(photo: Photo): Db[PhotoRepository.WriteResult]
-  def remove(photo: PhotoId): Db[PhotoRepository.WriteResult]
-  def recordWrite(intent: PhotoWriteIntent): Db[PhotoRepository.RecordWriteResult]
+  def recordWrite(intent: PhotoWriteIntent.Publication): Db[PhotoRepository.RecordWriteResult]
   def completeWrite(id: PhotoWriteIntentId): Db[PhotoRepository.CompleteWriteResult]
   def listUnfinishedWrites: Db[PhotoRepository.ListUnfinishedWritesResult]
 
 object PhotoRepository:
+  trait ChapterPhotos[Db[_]]:
+    def listChapter(chapter: ChapterId): Db[ListResult]
+    def retire(intent: PhotoWriteIntent.Retirement): Db[WriteResult]
+
   enum FindResult:
     case Found(photo: Photo)
     case NotFound

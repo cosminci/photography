@@ -135,11 +135,11 @@ object AlbumApi:
     private given Encoder[AlbumRepository.Metadata] = Encoder.forProduct6("id", "year", "title", "synopsis", "authors", "createdAt"): album =>
       (
         album.id.value.toString,
-        album.year: Int,
-        album.title: String,
-        album.synopsis,
-        Author.values.toVector.filter(album.authors.contains),
-        album.createdAt.toString
+        album.details.year: Int,
+        album.details.title: String,
+        album.details.synopsis,
+        Author.values.toVector.filter(album.details.authors.contains),
+        album.details.createdAt.toString
       )
 
     private given Decoder[AlbumYear] = Decoder.decodeJsonNumber.emap(_.toInt.toRight("Expected an integer year"))
@@ -148,7 +148,7 @@ object AlbumApi:
     private given Decoder[AlbumTitle] = Decoder.decodeString.emap(_.trim.refineEither[Not[Empty] & Not[Blank]]).prepare(_.downField("title"))
 
     private given Encoder[Album] = Encoder.forProduct4("id", "year", "title", "createdAt"): album =>
-      (album.id.value.toString, album.year: Int, album.title: String, album.createdAt.toString)
+      (album.id.value.toString, album.details.year: Int, album.details.title: String, album.details.createdAt.toString)
 
     private given Encoder[AlbumPage] = Encoder.forProduct5("albums", "page", "pageSize", "totalAlbums", "totalPages"): page =>
       (page.albums.map(encodeSummary), page.page, page.pageSize, page.totalAlbums, page.totalPages)
@@ -156,7 +156,7 @@ object AlbumApi:
     private def encodeSummary(album: AlbumRepository.Metadata) =
       Json.obj(
         "id"        -> Json.fromString(album.id.value.toString),
-        "year"      -> Json.fromInt(album.year),
-        "title"     -> Json.fromString(album.title),
-        "createdAt" -> Json.fromString(album.createdAt.toString)
+        "year"      -> Json.fromInt(album.details.year),
+        "title"     -> Json.fromString(album.details.title),
+        "createdAt" -> Json.fromString(album.details.createdAt.toString)
       )

@@ -23,15 +23,26 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
     val thumbnailMetadataResult = ThumbnailMetadata.from(ThumbnailDimensions(width = 5, height = 5), ThumbnailQuality.Low, bytes = 1)
     Thumbnail(ThumbnailLocation(new UUID(0L, 2L)), version = "v", thumbnailMetadataResult.fold(message => fail(message), identity))
   private val photo =
-    Photo(PhotoId(new UUID(0L, 3L)), chapter, OriginalPhotoLocation(source = "/photos", filename = "z.jpg"), metadata, thumbnail, maybeCaption = None)
+    Photo(
+      PhotoId(new UUID(0L, 3L)),
+      chapter,
+      OriginalPhoto(OriginalPhotoLocation(source = "/photos", filename = "z.jpg"), metadata),
+      thumbnail,
+      maybeCaption = None
+    )
 
   test("should return photos in inventory order with their placements from one snapshot"):
-    val dated     = photo.copy(id = PhotoId(new UUID(0L, 4L)), metadata = metadata.copy(maybeCapturedLocal = LocalDateTime.of(2025, 1, 1, 0, 0).some))
-    val alpha     = photo.copy(id = PhotoId(new UUID(0L, 5L)), original = photo.original.copy(filename = "a.jpg"))
-    val upper     = photo.copy(id = PhotoId(new UUID(0L, 6L)), original = photo.original.copy(filename = "A.jpg"))
-    val inventory = PhotoInventoryReader.Inventory(photos = Vector(dated, upper, alpha, photo), placed = Set(photo.id))
-    val listed    = PhotoRepository.ListResult.Listed(photos = Vector(photo, alpha, dated, upper))
-    val placed    = PhotoPlacementRepository.FindResult.Found(photos = Set(photo.id))
+    val dated = photo.copy(
+      id = PhotoId(new UUID(0L, 4L)),
+      original = photo.original.copy(metadata = metadata.copy(maybeCapturedLocal = LocalDateTime.of(2025, 1, 1, 0, 0).some))
+    )
+    val alpha =
+      photo.copy(id = PhotoId(new UUID(0L, 5L)), original = photo.original.copy(location = photo.original.location.copy(filename = "a.jpg")))
+    val upper =
+      photo.copy(id = PhotoId(new UUID(0L, 6L)), original = photo.original.copy(location = photo.original.location.copy(filename = "A.jpg")))
+    val inventory                     = PhotoInventoryReader.Inventory(photos = Vector(dated, upper, alpha, photo), placed = Set(photo.id))
+    val listed                        = PhotoRepository.ListResult.Listed(photos = Vector(photo, alpha, dated, upper))
+    val placed                        = PhotoPlacementRepository.FindResult.Found(photos = Set(photo.id))
     val snapshotOpened                = Deferred.unsafe[IO, Unit]
     def readSnapshot[A](query: IO[A]) =
       snapshotOpened.complete(()).flatMap: firstSnapshot =>
@@ -84,11 +95,11 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
       override def saveCaption(chapter: ChapterId, id: PhotoId, text: String): IO[PhotoRepository.SaveCaptionResult] = failUnexpected
       override def listChapter(id: ChapterId): IO[PhotoRepository.ListResult]                                        =
         if id.value === chapter.value then listed.pure[IO] else failUnexpected
-      override def save(photo: Photo): IO[PhotoRepository.WriteResult]                            = failUnexpected
-      override def remove(photo: PhotoId): IO[PhotoRepository.WriteResult]                        = failUnexpected
-      override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult]   = failUnexpected
-      override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] = failUnexpected
-      override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult]           = failUnexpected
+      override def save(photo: Photo): IO[PhotoRepository.WriteResult]                                      = failUnexpected
+      override def retire(intent: PhotoWriteIntent.Retirement): IO[PhotoRepository.WriteResult]             = failUnexpected
+      override def recordWrite(intent: PhotoWriteIntent.Publication): IO[PhotoRepository.RecordWriteResult] = failUnexpected
+      override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult]           = failUnexpected
+      override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult]                     = failUnexpected
     val placements = new PhotoPlacementRepository[IO]:
       override def findPlacedPhotos(id: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         if id.value === chapter.value then placed.pure[IO] else failUnexpected

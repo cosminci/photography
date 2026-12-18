@@ -3,18 +3,16 @@ package photography.app.runtime
 import cats.effect.{IO, IOApp}
 import cats.syntax.all.*
 import fs2.io.net.Network
+import org.http4s.HttpApp
 import org.http4s.ember.server.EmberServerBuilder
-import org.http4s.{HttpApp, HttpRoutes}
 import org.typelevel.doobie.ConnectionIO
 import org.typelevel.doobie.implicits.*
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import org.typelevel.log4cats.{Logger, StructuredLogger}
 import photography.adapters.filesystem.FileThumbnailStorage
-import photography.adapters.http.*
 import photography.adapters.sqlite.photo.SqlitePhotoRepository
 import photography.app.config.{AppConfig, HttpServerConfig}
 import photography.capabilities.{Clock, IdGenerator, Transaction}
-import photography.ports.photo.ThumbnailStorage
 import photography.usecases.photo.PhotoWriteReconciler
 
 import scala.concurrent.duration.*
@@ -39,41 +37,14 @@ object Main extends IOApp.Simple:
           case PhotoWriteReconciler.ReconcileResult.Reconciled      => IO.unit
           case failure: PhotoWriteReconciler.ReconcileResult.Failed =>
             new IllegalStateException(s"Photo write reconciliation failed: ${failure.issues}").raiseError[IO, Unit]
-        val pageSize      = config.albums.pageSize
-        val photoRoot     = config.albums.photoRoot
-        val quality       = config.thumbnails.quality
-        val buildPrograms = ProgramsBuilder.make[IO](resources.sqlite, pageSize, photos, thumbnails, quality).build
-        val serve         = buildPrograms.use: programs =>
-          val server = buildHttpApp(programs, thumbnails, photoRoot).flatMap(httpApp => buildHttpServer(config.http, httpApp))
-          server.useForever.void
+        val httpApp = HttpAppBuilder.make[IO](resources.sqlite, config.albums, photos, thumbnails, config.thumbnails.quality).build
+        val serve   = httpApp.use(app => buildHttpServer(config.http, app).useForever.void)
         for
           _ <- resources.flyway.migrate
           _ <- reconcileUnfinishedWrites
           _ <- logger.info(s"Migrations applied; serving on ${config.http.host}:${config.http.port}")
           _ <- serve
         yield ()
-
-  private def buildHttpApp(programs: Programs[IO], thumbnails: ThumbnailStorage[IO], photoRoot: photography.domain.album.PhotoSource) =
-    val definitions: List[Routes[IO]] = List(
-      HealthRoutes.make[IO],
-      EditorSessionApi.make(programs.editorSessions),
-      AlbumApi.make(programs.albums, programs.albumMetadata),
-      BookExportApi.make(programs.exporter),
-      ChapterApi.make(programs.chapters, programs.albumChapters, programs.chapterGear),
-      PhotosApi.make(programs.inventory, programs.photos),
-      ThumbnailApi.make(thumbnails),
-      AlbumPhotoEventsApi.make(programs.eventPublisher),
-      AlbumCompositionApi.make(programs.membership),
-      CountryApi.make(programs.countries),
-      PhotoSourceApi.make(photoRoot),
-      SpreadTemplateApi.make(programs.templates),
-      GearApi.make(programs.gear),
-      ChapterCompositionApi.make(programs.spreads),
-      AlbumSpreadApi.make(programs.spreads),
-      PhotoPlacementApi.make(programs.spreads, programs.coverPlacements)
-    )
-    val api = definitions.map(Routes.make(programs.guard)).foldLeft(HttpRoutes.empty[IO])(_ <+> _)
-    StaticSite.make(api, assetRoot = "frontend").map(_.app)
 
   private def buildHttpServer(config: HttpServerConfig, app: HttpApp[IO]) =
     EmberServerBuilder.default[IO].withHost(config.host).withPort(config.port).withIdleTimeout(60.seconds).withHttpApp(app).build

@@ -18,7 +18,7 @@ import photography.domain.album.*
 import photography.domain.gear.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumCompositionRepository.{Located, SpreadResult}
-import photography.ports.album.AlbumRepository.{ChapterMetadata, ChaptersResult, CreateResult as AlbumCreateResult}
+import photography.ports.album.AlbumRepository.{ChaptersResult, CreateResult as AlbumCreateResult}
 import photography.ports.chapter.ChapterRepository.*
 import photography.ports.spread.SpreadTemplateRepository
 import photography.syntax.SyncSyntax.*
@@ -131,7 +131,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       yield
         assertEquals(failed, GearWriteResult.Failed)
         assertEquals(retained, GearReadResult.Found(selection.take(1)))
-        assertEquals(description, first.description)
+        assertEquals(description, "")
         assert(callerAbortResult.isLeft)
         assertEquals(afterAbort, retained)
         abortedGearResult match
@@ -240,15 +240,8 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       val albums                                             = SqliteAlbumRepository.make[IO](xa)
       val catalog                                            = SqliteGearRepository.make[IO](xa)
       def changeChapter(first: ChapterId, second: ChapterId) =
-        val changes = Update(
-          album,
-          first,
-          "Changed",
-          NonEmptyList.of(otherCountry.id, country.id),
-          period,
-          "/photos/changed",
-          NonEmptyList.of(first, second)
-        )
+        val details = Details("Changed", NonEmptyList.of(otherCountry.id, country.id), period, "/photos/changed")
+        val changes = Update(album, first, details, NonEmptyList.of(first, second))
         chapters.update(changes).transact(xa)
 
       for
@@ -257,6 +250,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         created       <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
         added         <- chapters.create(album, second, NonEmptyList.of(second.id, first.id)).transact(xa)
         initial       <- albums.readChapters(album)
+        _             <- chapters.saveDescription(album, first.id, text = "Retained description").transact(xa)
         _             <- catalog.createCamera(fixedBody)
         _             <- chapters.replaceGear(album, first.id, selection.take(1)).transact(xa)
         updated       <- changeChapter(first.id, second.id)
@@ -267,7 +261,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       yield
         val changedDestination = Destination(name = "Changed", countries = NonEmptyList.of(otherCountry, country))
         val expected           = Vector(
-          buildMetadata(first).copy(destination = changedDestination, sourceFolder = "/photos/changed"),
+          buildMetadata(first).copy(destination = changedDestination, sourceFolder = "/photos/changed", description = "Retained description"),
           buildMetadata(second)
         )
         assertEquals(created, CreateResult.Saved)
@@ -290,8 +284,8 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         absent      <- chapters.create(missingAlbum, first, NonEmptyList.one(first.id)).transact(xa)
         _           <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
         before      <- countRows.transact(xa)
-        created     <- chapters.create(album, second.copy(countries = unknown), NonEmptyList.of(first.id, second.id)).transact(xa)
-        updated     <- chapters.update(buildUpdate(first).copy(countries = unknown)).transact(xa)
+        created     <- chapters.create(album, withCountries(second, unknown), NonEmptyList.of(first.id, second.id)).transact(xa)
+        updated     <- chapters.update(buildUpdate(first).copy(details = first.details.copy(countries = unknown))).transact(xa)
         absentEdit  <- chapters.update(buildUpdate(first).copy(album = missingAlbum)).transact(xa)
         absentChild <- chapters.update(buildUpdate(first).copy(chapter = missingChapter)).transact(xa)
         after       <- countRows.transact(xa)
@@ -347,7 +341,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         rows                <- countRows.transact(xa)
         abortedCreateResult <- abortCreate(first.id, second)
         _                   <- trigger.transact(xa)
-        failedUpdateResult  <- chapters.update(buildUpdate(first).copy(name = "Changed", sourceFolder = "/photos/changed")).transact(xa).attempt
+        failedUpdateResult  <- chapters.update(buildChangedUpdate(first)).transact(xa).attempt
         createResult        <- chapters.create(album, second, NonEmptyList.of(first.id, second.id)).transact(xa).attempt
         retained            <- albums.readChapters(album)
         after               <- countRows.transact(xa)
@@ -368,29 +362,27 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         _                   <- sql"UPDATE chapter SET source_folder = '../invalid'".update.run.transact(xa)
         invalidSourceResult <- chapters.findSource(chapter.id).transact(xa)
       yield
-        assertEquals(found, SourceResult.Found(album, chapter.sourceFolder))
+        assertEquals(found, SourceResult.Found(album, chapter.details.sourceFolder))
         assertEquals(absent, SourceResult.ChapterNotFound)
         assertEquals(invalidSourceResult, SourceResult.Failed)
 
   private def buildMetadata(chapter: NewChapter) =
     ChapterMetadata(
       chapter.id,
-      Destination(chapter.name, NonEmptyList.of(country, otherCountry)),
-      chapter.period,
-      chapter.sourceFolder,
-      chapter.description
+      Destination(chapter.details.name, NonEmptyList.of(country, otherCountry)),
+      chapter.details.period,
+      chapter.details.sourceFolder,
+      description = ""
     )
 
   private def buildUpdate(chapter: NewChapter) =
-    Update(
-      album,
-      chapter.id,
-      chapter.name,
-      chapter.countries,
-      chapter.period,
-      chapter.sourceFolder,
-      NonEmptyList.one(chapter.id)
-    )
+    Update(album, chapter.id, chapter.details, NonEmptyList.one(chapter.id))
+
+  private def buildChangedUpdate(chapter: NewChapter) =
+    buildUpdate(chapter).copy(details = chapter.details.copy(name = "Changed", sourceFolder = "/photos/changed"))
+
+  private def withCountries(chapter: NewChapter, countries: NonEmptyList[CountryId]) =
+    chapter.copy(details = chapter.details.copy(countries = countries))
 
   private def buildTransactor =
     val acquire = Files.createTempFile(Path.of("target"), "chapter-", ".sqlite").blocking[IO]
@@ -410,7 +402,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         }
         val text            = SpreadSlot.Text(TextSpreadSlotId(new UUID(4L, 11L)), template.textSlot)
         val opening         = Spread.AlbumStart(SpreadId(new UUID(4L, 10L)), template.id, slots, text, Vector.empty[SpreadPlacement])
-        val initial         = Album(album, 2026, "Album", synopsis = "", Author.all, Instant.EPOCH, opening, Vector.empty[Chapter])
+        val initial         = Album(album, AlbumDetails(2026, "Album", synopsis = "", Author.all, Instant.EPOCH), opening, Vector.empty[Chapter])
         val cover           = Cover(album, SpineOwner.Front, CoverSlot(CoverSlotId(new UUID(4L, 12L))), CoverSlot(CoverSlotId(new UUID(4L, 13L))))
         val insertCountries = sql"""INSERT INTO country VALUES
           (${country.id.value}, 'XX', 'Test country', '/flags/xx.svg'),
@@ -432,13 +424,6 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         val text    = SpreadSlot.Text(TextSpreadSlotId(new UUID(index.toLong, 101L)), template.textSlot)
         val opening = Spread.ChapterStart(SpreadId(new UUID(index.toLong, 100L)), template.id, slots, text, Vector.empty[SpreadPlacement])
         val folder  = s"/photos/$index".refineUnsafe[PhotoSourceConstraint]
-        NewChapter(
-          ChapterId(new UUID(index.toLong, 102L)),
-          "Trip",
-          NonEmptyList.of(country.id, otherCountry.id),
-          period,
-          "Retained description",
-          folder,
-          opening
-        ).pure[IO]
+        val details = Details("Trip", NonEmptyList.of(country.id, otherCountry.id), period, folder)
+        NewChapter(ChapterId(new UUID(index.toLong, 102L)), details, opening).pure[IO]
       case other => new IllegalStateException(s"Missing chapter templates: $other").raiseError[IO, NewChapter]

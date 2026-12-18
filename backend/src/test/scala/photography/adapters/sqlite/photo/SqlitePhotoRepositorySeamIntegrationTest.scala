@@ -40,11 +40,18 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
     .fold(message => fail(message), identity)
   private val thumbnail = Thumbnail(location, version = "version", thumbnailMetadata)
   private val photo     =
-    Photo(photoId, chapter, OriginalPhotoLocation(source = "/photos", filename = "one.jpg"), metadata, thumbnail, maybeCaption = "caption".some)
-  private val publication = PhotoWriteIntent.Publication(writeId, chapter, photoId, location, maybePrevious = none[ThumbnailLocation])
-  private val retirement  = PhotoWriteIntent.Retirement(writeId, chapter, photoId, location)
-  private val content     = PhotoContent(Vector(1.toByte).refineEither[MinLength[1]].fold(message => fail(message), identity))
-  private val image       = EncodedThumbnail.from(Vector(1.toByte), thumbnail.dimensions, thumbnail.quality).fold(message => fail(message), identity)
+    Photo(
+      photoId,
+      chapter,
+      OriginalPhoto(OriginalPhotoLocation(source = "/photos", filename = "one.jpg"), metadata),
+      thumbnail,
+      maybeCaption = "caption".some
+    )
+  private val publication: PhotoWriteIntent.Publication =
+    PhotoWriteIntent.Publication(writeId, chapter, photoId, location, maybePrevious = none[ThumbnailLocation])
+  private val retirement: PhotoWriteIntent.Retirement = PhotoWriteIntent.Retirement(writeId, chapter, photoId, location)
+  private val content = PhotoContent(Vector(1.toByte).refineEither[MinLength[1]].fold(message => fail(message), identity))
+  private val image   = EncodedThumbnail.from(Vector(1.toByte), thumbnail.dimensions, thumbnail.quality).fold(message => fail(message), identity)
 
   test("should retain current authored captions when a stale import snapshot updates every source and thumbnail field"):
     buildDatabase.use: path =>
@@ -59,11 +66,10 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
         version = "new version",
         metadata = replacementMetadata
       )
-      val replacement = photo.copy(
-        original = photo.original.copy(filename = "changed.jpg"),
-        metadata = metadata.copy(hash = "new hash", maybeCapturedLocal = none[LocalDateTime], dimensions = PhotoDimensions(width = 30, height = 40)),
-        thumbnail = replacedThumbnail
-      )
+      val replacedMetadata =
+        metadata.copy(hash = "new hash", maybeCapturedLocal = none[LocalDateTime], dimensions = PhotoDimensions(width = 30, height = 40))
+      val replacedOriginal = OriginalPhoto(photo.original.location.copy(filename = "changed.jpg"), replacedMetadata)
+      val replacement      = photo.copy(original = replacedOriginal, thumbnail = replacedThumbnail)
 
       val persist = buildTransactor(path).use: xa =>
         val seededPhoto = seed >> repository.save(photo) >> insertCoverPlacement
@@ -181,7 +187,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
       val replacementMetadata = ThumbnailMetadata.from(thumbnail.dimensions, ThumbnailQuality.Low, bytes = thumbnail.bytes)
         .fold(message => fail(message), identity)
       val replacement = photo.copy(
-        metadata = metadata.copy(hash = "edited", maybeCapturedLocal = none[LocalDateTime]),
+        original = photo.original.copy(metadata = metadata.copy(hash = "edited", maybeCapturedLocal = none[LocalDateTime])),
         thumbnail = thumbnail.copy(location = ThumbnailLocation(new UUID(0L, 10L)), metadata = replacementMetadata)
       )
 
@@ -208,9 +214,10 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
   test("should roll back retirement evidence with removal and retain committed evidence after chapter deletion"):
     buildDatabase.use: path =>
       buildTransactor(path).use: xa =>
-        val repository = SqlitePhotoRepository.make
-        val removal    = repository.recordWrite(retirement) >> repository.remove(photoId)
-        val rejected   = removal >> new IllegalStateException("Reject transaction").raiseError[ConnectionIO, Unit]
+        val repository                            = SqlitePhotoRepository.make
+        val repeated: PhotoWriteIntent.Retirement = PhotoWriteIntent.Retirement(PhotoWriteIntentId(new UUID(0L, 8L)), chapter, photoId, location)
+        val removal                               = repository.retire(retirement)
+        val rejected                              = removal >> new IllegalStateException("Reject transaction").raiseError[ConnectionIO, Unit]
 
         for
           _                   <- (seed >> repository.save(photo) >> insertCoverPlacement).transact(xa)
@@ -219,18 +226,18 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           rolledBack          <- repository.listUnfinishedWrites.transact(xa)
           _                   <- removal.transact(xa)
           empty               <- repository.listChapter(chapter).transact(xa)
+          absent              <- repository.retire(repeated).transact(xa)
           placements          <- sql"SELECT count(*) FROM placement".query[Int].unique.transact(xa)
           slots               <- sql"SELECT count(*) FROM cover_slot".query[Int].unique.transact(xa)
           _                   <- sql"DELETE FROM chapter WHERE id = ${chapter.value}".update.run.transact(xa)
           pending             <- repository.listUnfinishedWrites.transact(xa)
-          absent              <- repository.remove(photoId).transact(xa)
         yield
           assert(rejectedWriteResult.isLeft)
           assertEquals(retained, ListResult.Listed(photos = Vector(photo)))
           assertEquals(rolledBack, ListUnfinishedWritesResult.Listed(intents = Vector.empty[PhotoWriteIntent]))
           assertEquals(empty, ListResult.Listed(photos = Vector.empty[Photo]))
           assertEquals((placements, slots), (0, 1))
-          assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector(retirement)))
+          assertEquals(pending, ListUnfinishedWritesResult.Listed(intents = Vector(retirement, repeated)))
           assertEquals(absent, WriteResult.Applied)
 
   test("should round-trip every thumbnail quality and reject moving a photo to another chapter"):
@@ -333,7 +340,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
             val interrupt = buildTransactor(path).use: xa =>
               val storageBoundary = new PhotoStorage[IO]:
                 override def discoverOriginals(source: PhotoSource): IO[PhotoStorage.DiscoveryResult] =
-                  val originals = if retiring then Vector.empty[OriginalPhotoLocation] else Vector(photo.original)
+                  val originals = if retiring then Vector.empty[OriginalPhotoLocation] else Vector(photo.original.location)
                   PhotoStorage.DiscoveryResult.Complete(originals = originals, unsupportedCount = 0).pure[IO]
                 override def readOriginal(original: OriginalPhotoLocation): IO[PhotoStorage.ReadResult] =
                   PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
@@ -376,7 +383,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
                 _       <- (seed >> repository.save(photo)).transact(xa)
                 _       <- storage.store(location, image)
                 _       <- Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)).blocking[IO]
-                result  <- manager.refresh(chapter, photo.original.source)
+                result  <- manager.refresh(chapter, photo.original.location.source)
                 pending <- repository.listUnfinishedWrites.transact(xa)
                 before  <- Files.exists(root.resolve(s"${location.value}.jpg")).blocking[IO]
               yield
@@ -433,7 +440,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           override def resolve[A](program: ConnectionIO[A]): IO[A] = program.transact(xa)
         val source = new PhotoStorage[IO]:
           override def discoverOriginals(value: PhotoSource): IO[PhotoStorage.DiscoveryResult] =
-            PhotoStorage.DiscoveryResult.Complete(originals = Vector(photo.original), unsupportedCount = 0).pure[IO]
+            PhotoStorage.DiscoveryResult.Complete(originals = Vector(photo.original.location), unsupportedCount = 0).pure[IO]
           override def readOriginal(original: OriginalPhotoLocation): IO[PhotoStorage.ReadResult] =
             PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
         val interruptedStorage = new ThumbnailStorage[IO]:
@@ -454,7 +461,7 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
           _       <- (seed >> repository.save(photo)).transact(xa)
           _       <- storage.store(location, image)
           _       <- Files.write(root.resolve("unrelated.jpg"), Array(7.toByte)).blocking[IO]
-          worker  <- manager.refresh(chapter, photo.original.source).start
+          worker  <- manager.refresh(chapter, photo.original.location.source).start
           outcome <- worker.join
           pending <- repository.listUnfinishedWrites.transact(xa)
           listed  <- repository.listChapter(chapter).transact(xa)

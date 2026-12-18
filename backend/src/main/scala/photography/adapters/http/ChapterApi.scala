@@ -15,7 +15,7 @@ import photography.domain.album.*
 import photography.domain.gear.*
 import photography.ports.album.AlbumRepository
 import photography.usecases.chapter.ChapterGearManager.{GearReadResult, GearReplaceResult}
-import photography.usecases.chapter.ChapterMetadataManager.{CreateResult, Period, UpdateResult}
+import photography.usecases.chapter.ChapterMetadataManager.*
 import photography.usecases.chapter.{ChapterGearManager, ChapterMetadataManager}
 import photography.usecases.editing.EditingGuard.Protection
 import photography.usecases.photo.ChapterPhotoImporter.Scheduling
@@ -144,7 +144,7 @@ object ChapterApi:
         case AlbumRepository.ChaptersResult.AlbumNotFound          => respondAlbumNotFound
         case _: AlbumRepository.ChaptersResult.Failed              => respondServiceFailure
 
-    private def encodeChapter(value: AlbumRepository.ChapterMetadata) =
+    private def encodeChapter(value: ChapterMetadata) =
       val destination = value.destination
       val period      = value.period
       Json.obj(
@@ -159,10 +159,10 @@ object ChapterApi:
       )
 
     private def handleChapterCreation(id: AlbumId, request: Request[F]) =
-      decodeChapterBody(request, creationDecoder).flatMap {
-        case Left(message)                            => BadRequest(Map("message" -> message))
-        case Right((name, countries, period, folder)) =>
-          chapters.create(id, name, countries, period, folder).flatMap:
+      decodeChapterBody(request, detailsDecoder).flatMap {
+        case Left(message)  => BadRequest(Map("message" -> message))
+        case Right(details) =>
+          chapters.create(id, details).flatMap:
             case created: CreateResult.Created =>
               Created(Map("id" -> created.id.value.toString, "scheduling" -> encodeScheduling(created.scheduling)))
             case CreateResult.Rejected(reason) => BadRequest(Map("message" -> describeChapterConflict(reason)))
@@ -171,10 +171,10 @@ object ChapterApi:
       }
 
     private def handleChapterUpdate(id: AlbumId, target: ChapterId, request: Request[F]) =
-      decodeChapterBody(request, creationDecoder).flatMap {
-        case Left(message)                            => BadRequest(Map("message" -> message))
-        case Right((name, countries, period, folder)) =>
-          chapters.update(id, target, name, countries, period, folder).flatMap:
+      decodeChapterBody(request, detailsDecoder).flatMap {
+        case Left(message)  => BadRequest(Map("message" -> message))
+        case Right(details) =>
+          chapters.update(id, target, details).flatMap:
             case updated: UpdateResult.Updated => Ok(Map("id" -> target.value.toString, "scheduling" -> encodeScheduling(updated.scheduling)))
             case UpdateResult.Rejected(reason) => BadRequest(Map("message" -> describeChapterConflict(reason)))
             case UpdateResult.ChapterNotFound  => respondChapterNotFound
@@ -234,20 +234,20 @@ object ChapterApi:
     private val folderDecoder = Decoder.decodeString.emap: value =>
       value.refineEither[PhotoSourceConstraint].leftMap(_ => "Supply an absolute source folder without traversal")
 
-    private val creationDecoder = Decoder.instance: cursor =>
+    private val detailsDecoder = Decoder.instance: cursor =>
       cursor.get[String]("kind").flatMap:
         case "home"     => buildDetailsDecoder(isHome = true)(cursor)
         case "vacation" => buildDetailsDecoder(isHome = false)(cursor)
-        case _ => DecodingFailure("Choose vacation or home", cursor.history).asLeft[(DestinationName, NonEmptyList[CountryId], Period, PhotoSource)]
+        case _          => DecodingFailure("Choose vacation or home", cursor.history).asLeft[Details]
 
     private def buildDetailsDecoder(isHome: Boolean) =
-      Decoder.instance[(DestinationName, NonEmptyList[CountryId], Period, PhotoSource)]: cursor =>
+      Decoder.instance[Details]: cursor =>
         for
           name      <- decodeName(cursor, isHome)
           countries <- cursor.get[NonEmptyList[CountryId]]("countries")(using countryDecoder)
           period    <- if isHome then Period.AlbumYear.asRight else periodDecoder(cursor)
           folder    <- cursor.get[PhotoSource]("sourceFolder")(using folderDecoder)
-        yield (name, countries, period, folder)
+        yield Details(name, countries, period, folder)
 
     private def decodeName(cursor: HCursor, isHome: Boolean) =
       val readNameResult = if isHome then "Home".asRight[DecodingFailure] else cursor.get[String]("name").map(_.trim)

@@ -20,13 +20,13 @@ trait EditingGuard[F[_]]:
 
 object EditingGuard:
   def make[F[_]: MonadCancelThrow: Mutex](
-      sessions: EditorSessionManager[F],
+      sessions: EditorSessionManager.Authorizer[F],
       membership: AlbumCompositionRepository.MembershipReader[F],
       placementTargets: PhotoPlacementRepository.TargetReader[F]
   ): EditingGuard[F] = new LiveEditingGuard(sessions, membership, placementTargets)
 
   final private class LiveEditingGuard[F[_]: MonadCancelThrow: Mutex](
-      sessions: EditorSessionManager[F],
+      sessions: EditorSessionManager.Authorizer[F],
       membership: AlbumCompositionRepository.MembershipReader[F],
       placementTargets: PhotoPlacementRepository.TargetReader[F]
   ) extends EditingGuard[F]:
@@ -80,7 +80,7 @@ object EditingGuard:
       authorization.flatMap:
         case AuthorizationResult.Authorized       => write.map(Result.Completed(_))
         case AuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
-        case blocked: AuthorizationResult.Blocked => Result.Blocked[A](blocked.owner, blocked.alias).pure[F]
+        case blocked: AuthorizationResult.Blocked => Result.Blocked[A](blocked.owner).pure[F]
 
   enum Protection:
     case ActiveTab
@@ -93,7 +93,7 @@ object EditingGuard:
   enum Result[A]:
     case Completed(value: A)
     case Rejected(reason: EditorSessionManager.Failure)
-    case Blocked(owner: EditorId, alias: EditorAlias)
+    case Blocked(owner: Editor)
     case AlbumNotFound()
     case ChapterNotFound()
     case PhotoNotFound()

@@ -34,7 +34,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
         val code: LensExifCode = s"lens-${mount.ordinal}-${coverage.ordinal}".refineUnsafe
         lens.copy(id = id, code = code, mount = mount, coverage = coverage)
     val catalog  = GearCatalog(cameras = cameras, lenses = lenses)
-    val routes   = buildApi(Refs(), catalogResult = CatalogResult.Found(catalog))
+    val routes   = buildApi(Refs(), GearReplies(catalog = CatalogResult.Found(catalog)))
     val expected = Json.obj("cameras" -> Json.arr(cameras.map(encodeCamera)*), "lenses" -> Json.arr(lenses.map(encodeLens)*))
 
     for
@@ -52,7 +52,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
     val checkCameras = cameras.traverse_ { value =>
       val refs           = Refs()
-      val routes         = buildApi(refs, cameraCreateResult = CameraCreateResult.Created(value))
+      val routes         = buildApi(refs, GearReplies(cameras = CameraReplies(create = CameraCreateResult.Created(value))))
       val expectedCamera = encodeCamera(value)
       val creationInput  = expectedCamera.mapObject(_.remove(key = "id"))
       val updateInput    = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
@@ -70,7 +70,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     }
     val checkLenses = lenses.traverse_ { value =>
       val refs          = Refs()
-      val routes        = buildApi(refs, lensCreateResult = LensCreateResult.Created(value))
+      val routes        = buildApi(refs, GearReplies(lenses = LensReplies(create = LensCreateResult.Created(value))))
       val expectedLens  = encodeLens(value)
       val creationInput = expectedLens.mapObject(_.remove(key = "id"))
       val updateInput   = creationInput.deepMerge(Json.obj("id" -> Json.fromString(value = new UUID(0L, 99L).toString)))
@@ -89,32 +89,14 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
     checkCameras >> checkLenses
 
-  private def creationConflict = CreationScenario(
-    cameraResult = CameraCreateResult.Conflict,
-    lensResult = LensCreateResult.Conflict,
-    status = Status.Conflict,
-    code = "catalog_conflict"
-  )
-  private def creationFailure = CreationScenario(
-    cameraResult = CameraCreateResult.Failed,
-    lensResult = LensCreateResult.Failed,
-    status = Status.InternalServerError,
-    code = "service_failure"
-  )
-  private def uncertainCreation = CreationScenario(
-    cameraResult = CameraCreateResult.Uncertain,
-    lensResult = LensCreateResult.Uncertain,
-    status = Status.InternalServerError,
-    code = "mutation_uncertain"
-  )
   Vector(
-    creationConflict,
-    creationFailure,
-    uncertainCreation
+    CreationScenario(CameraCreateResult.Conflict, LensCreateResult.Conflict, Status.Conflict, code = "catalog_conflict"),
+    CreationScenario(CameraCreateResult.Failed, LensCreateResult.Failed, Status.InternalServerError, code = "service_failure"),
+    CreationScenario(CameraCreateResult.Uncertain, LensCreateResult.Uncertain, Status.InternalServerError, code = "mutation_uncertain")
   ).foreach { case CreationScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera creation $cameraResult and lens creation $lensResult"):
       val refs   = Refs()
-      val routes = buildApi(refs, cameraCreateResult = cameraResult, lensCreateResult = lensResult)
+      val routes = buildApi(refs, GearReplies(cameras = CameraReplies(create = cameraResult), lenses = LensReplies(create = lensResult)))
 
       for
         cameraResponse <- send(routes, Method.POST, path = "/api/cameras", body = fixedInput)
@@ -127,41 +109,17 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(cameras, Vector(CreateCamera(camera.code, camera.friendlyName, camera.kind)))
         assertEquals(lenses, Vector(CreateLens(lens.code, lens.friendlyName, lens.mount, lens.coverage)))
   }
-  private def updateConflict = UpdateScenario(
-    cameraResult = CameraUpdateResult.Conflict,
-    lensResult = LensUpdateResult.Conflict,
-    status = Status.Conflict,
-    code = "catalog_conflict"
-  )
-  private def invalidatedSelection = UpdateScenario(
-    cameraResult = CameraUpdateResult.InvalidatesSelection,
-    lensResult = LensUpdateResult.InvalidatesSelection,
-    status = Status.Conflict,
-    code = "invalidates_selection"
-  )
-  private def updateFailure = UpdateScenario(
-    cameraResult = CameraUpdateResult.Failed,
-    lensResult = LensUpdateResult.Failed,
-    status = Status.InternalServerError,
-    code = "service_failure"
-  )
-  private def uncertainUpdate = UpdateScenario(
-    cameraResult = CameraUpdateResult.Uncertain,
-    lensResult = LensUpdateResult.Uncertain,
-    status = Status.InternalServerError,
-    code = "mutation_uncertain"
-  )
   Vector(
-    UpdateScenario(cameraResult = CameraUpdateResult.Updated, lensResult = LensUpdateResult.Updated, status = Status.NoContent, code = ""),
-    UpdateScenario(cameraResult = CameraUpdateResult.NotFound, lensResult = LensUpdateResult.NotFound, status = Status.NotFound, code = "not_found"),
-    updateConflict,
-    invalidatedSelection,
-    updateFailure,
-    uncertainUpdate
+    UpdateScenario(CameraUpdateResult.Updated, LensUpdateResult.Updated, Status.NoContent, code = ""),
+    UpdateScenario(CameraUpdateResult.NotFound, LensUpdateResult.NotFound, Status.NotFound, code = "not_found"),
+    UpdateScenario(CameraUpdateResult.Conflict, LensUpdateResult.Conflict, Status.Conflict, code = "catalog_conflict"),
+    UpdateScenario(CameraUpdateResult.InvalidatesSelection, LensUpdateResult.InvalidatesSelection, Status.Conflict, code = "invalidates_selection"),
+    UpdateScenario(CameraUpdateResult.Failed, LensUpdateResult.Failed, Status.InternalServerError, code = "service_failure"),
+    UpdateScenario(CameraUpdateResult.Uncertain, LensUpdateResult.Uncertain, Status.InternalServerError, code = "mutation_uncertain")
   ).foreach { case UpdateScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera update $cameraResult and lens update $lensResult"):
       val refs   = Refs()
-      val routes = buildApi(refs, cameraUpdateResult = cameraResult, lensUpdateResult = lensResult)
+      val routes = buildApi(refs, GearReplies(cameras = CameraReplies(update = cameraResult), lenses = LensReplies(update = lensResult)))
 
       for
         cameraResponse <- send(routes, Method.PUT, path = cameraPath, body = fixedInput)
@@ -174,34 +132,16 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
         assertEquals(cameras, Vector(camera))
         assertEquals(lenses, Vector(lens))
   }
-  private def missingGear = DeletionScenario(
-    cameraResult = CameraDeleteResult.NotFound,
-    lensResult = LensDeleteResult.NotFound,
-    status = Status.NotFound,
-    code = "not_found"
-  )
-  private def deletionFailure = DeletionScenario(
-    cameraResult = CameraDeleteResult.Failed,
-    lensResult = LensDeleteResult.Failed,
-    status = Status.InternalServerError,
-    code = "service_failure"
-  )
-  private def uncertainDeletion = DeletionScenario(
-    cameraResult = CameraDeleteResult.Uncertain,
-    lensResult = LensDeleteResult.Uncertain,
-    status = Status.InternalServerError,
-    code = "mutation_uncertain"
-  )
   Vector(
-    DeletionScenario(cameraResult = CameraDeleteResult.Deleted, lensResult = LensDeleteResult.Deleted, status = Status.NoContent, code = ""),
-    missingGear,
-    DeletionScenario(cameraResult = CameraDeleteResult.Used, lensResult = LensDeleteResult.Used, status = Status.Conflict, code = "used"),
-    deletionFailure,
-    uncertainDeletion
+    DeletionScenario(CameraDeleteResult.Deleted, LensDeleteResult.Deleted, Status.NoContent, code = ""),
+    DeletionScenario(CameraDeleteResult.NotFound, LensDeleteResult.NotFound, Status.NotFound, code = "not_found"),
+    DeletionScenario(CameraDeleteResult.Used, LensDeleteResult.Used, Status.Conflict, code = "used"),
+    DeletionScenario(CameraDeleteResult.Failed, LensDeleteResult.Failed, Status.InternalServerError, code = "service_failure"),
+    DeletionScenario(CameraDeleteResult.Uncertain, LensDeleteResult.Uncertain, Status.InternalServerError, code = "mutation_uncertain")
   ).foreach { case DeletionScenario(cameraResult, lensResult, status, code) =>
     test(s"should translate camera deletion $cameraResult and lens deletion $lensResult"):
       val refs   = Refs()
-      val routes = buildApi(refs, cameraDeleteResult = cameraResult, lensDeleteResult = lensResult)
+      val routes = buildApi(refs, GearReplies(cameras = CameraReplies(delete = cameraResult), lenses = LensReplies(delete = lensResult)))
 
       for
         cameraResponse <- send(routes, Method.DELETE, path = cameraPath, body = "")
@@ -361,7 +301,7 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should reject noncanonical route identities and keep read failure distinct from empty success"):
     val refs     = Refs()
-    val routes   = buildApi(refs, catalogResult = CatalogResult.Failed)
+    val routes   = buildApi(refs, GearReplies(catalog = CatalogResult.Failed))
     val ids      = Vector("bad", "1-1-1-1-1", "00000000-0000-0000-0000-00000000000A")
     val requests = Vector(Method.PUT, Method.DELETE).flatMap { method =>
       ids.flatMap: id =>
@@ -424,27 +364,34 @@ final class GearApiSeamIntegrationTest extends CatsEffectSuite:
     val lensUpdates: Ref[IO, Vector[Lens]]             = Ref.unsafe(Vector.empty)
     val lensDeletions: Ref[IO, Vector[LensId]]         = Ref.unsafe(Vector.empty)
 
-  private def buildApi(
-      refs: Refs,
-      catalogResult: CatalogResult = CatalogResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
-      cameraCreateResult: CameraCreateResult = CameraCreateResult.Created(camera),
-      cameraUpdateResult: CameraUpdateResult = CameraUpdateResult.Updated,
-      cameraDeleteResult: CameraDeleteResult = CameraDeleteResult.Deleted,
-      lensCreateResult: LensCreateResult = LensCreateResult.Created(lens),
-      lensUpdateResult: LensUpdateResult = LensUpdateResult.Updated,
-      lensDeleteResult: LensDeleteResult = LensDeleteResult.Deleted
-  ) =
+  private def buildApi(refs: Refs, gear: GearReplies = GearReplies()) =
     val manager = new GearManager[IO]:
-      override def readCatalog: IO[CatalogResult]                                                                 = catalogResult.pure[IO]
+      override def readCatalog: IO[CatalogResult]                                                                 = gear.catalog.pure[IO]
       override def createCamera(code: CameraExifCode, name: CameraName, kind: CameraKind): IO[CameraCreateResult] =
-        refs.cameraCreations.update(_ :+ CreateCamera(code, name, kind)).as(cameraCreateResult)
-      override def updateCamera(camera: Camera): IO[CameraUpdateResult] = refs.cameraUpdates.update(_ :+ camera).as(cameraUpdateResult)
-      override def deleteCamera(id: CameraId): IO[CameraDeleteResult]   = refs.cameraDeletions.update(_ :+ id).as(cameraDeleteResult)
+        refs.cameraCreations.update(_ :+ CreateCamera(code, name, kind)).as(gear.cameras.create)
+      override def updateCamera(camera: Camera): IO[CameraUpdateResult] = refs.cameraUpdates.update(_ :+ camera).as(gear.cameras.update)
+      override def deleteCamera(id: CameraId): IO[CameraDeleteResult]   = refs.cameraDeletions.update(_ :+ id).as(gear.cameras.delete)
       override def createLens(code: LensExifCode, name: LensName, mount: LensMount, coverage: SensorFormat): IO[LensCreateResult] =
-        refs.lensCreations.update(_ :+ CreateLens(code, name, mount, coverage)).as(lensCreateResult)
-      override def updateLens(lens: Lens): IO[LensUpdateResult] = refs.lensUpdates.update(_ :+ lens).as(lensUpdateResult)
-      override def deleteLens(id: LensId): IO[LensDeleteResult] = refs.lensDeletions.update(_ :+ id).as(lensDeleteResult)
+        refs.lensCreations.update(_ :+ CreateLens(code, name, mount, coverage)).as(gear.lenses.create)
+      override def updateLens(lens: Lens): IO[LensUpdateResult] = refs.lensUpdates.update(_ :+ lens).as(gear.lenses.update)
+      override def deleteLens(id: LensId): IO[LensDeleteResult] = refs.lensDeletions.update(_ :+ id).as(gear.lenses.delete)
     GearApi.make(manager)
+
+  final private case class GearReplies(
+      catalog: CatalogResult = CatalogResult.Found(GearCatalog(cameras = Vector.empty[Camera], lenses = Vector.empty[Lens])),
+      cameras: CameraReplies = CameraReplies(),
+      lenses: LensReplies = LensReplies()
+  )
+  final private case class CameraReplies(
+      create: CameraCreateResult = CameraCreateResult.Created(camera),
+      update: CameraUpdateResult = CameraUpdateResult.Updated,
+      delete: CameraDeleteResult = CameraDeleteResult.Deleted
+  )
+  final private case class LensReplies(
+      create: LensCreateResult = LensCreateResult.Created(lens),
+      update: LensUpdateResult = LensUpdateResult.Updated,
+      delete: LensDeleteResult = LensDeleteResult.Deleted
+  )
 
   private def send(routes: GearApi[IO], method: Method, path: String, body: String) =
     val request = Request[IO](method, Uri.unsafeFromString(s = path)).withEntity(b = body).putHeaders(`Content-Type`(MediaType.application.json))

@@ -28,7 +28,6 @@ object ChapterPhotoInventoryReader:
           case ChapterPhotoImporter.Status.Idle             => ProcessingState.Idle
           case ChapterPhotoImporter.Status.Queued           => ProcessingState.Queued
           case ChapterPhotoImporter.Status.Running          => ProcessingState.Running
-          case ChapterPhotoImporter.Status.LaunchFailed     => ProcessingState.Failed
           case ChapterPhotoImporter.Status.Uncertain        => ProcessingState.Failed
           case ChapterPhotoImporter.Status.Finished(result) =>
             if result.issues.exists(issue => !isSkipped(issue)) then ProcessingState.Failed else ProcessingState.Completed

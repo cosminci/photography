@@ -69,29 +69,28 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     index = 40L,
     placements = targetPlacements
   )
-  private val chapter = Chapter(
+  private val chapterMetadata = ChapterMetadata(
     ChapterId(buildUuid(index = 20L)),
     Destination(name = "Asian capitals", countries = NonEmptyList.one(country)),
     VisitPeriod(firstDay = LocalDate.of(2026, 5, 1), days = 2),
-    description = "",
-    gear = Vector.empty[CameraSelection],
     sourceFolder = "/photos/capitals",
+    description = ""
+  )
+  private val chapter = Chapter(
+    chapterMetadata,
+    gear = Vector.empty[CameraSelection],
     chapterOpening,
     spreads = Vector(first, second)
   )
   private val foreign      = buildPhotoSpread(index = 90L, placements = Vector.empty[SpreadPlacement])
   private val otherChapter = chapter.copy(
-    id = ChapterId(buildUuid(index = 50L)),
+    metadata = chapter.metadata.copy(id = ChapterId(buildUuid(index = 50L))),
     opening = chapterOpening.copy(id = SpreadId(buildUuid(index = 60L))),
     spreads = Vector(foreign)
   )
   private val album = Album(
     AlbumId(buildUuid(index = 1L)),
-    year = 2026,
-    title = "A year abroad",
-    synopsis = "",
-    authors = Author.all,
-    Instant.EPOCH,
+    AlbumDetails(year = 2026, title = "A year abroad", synopsis = "", authors = Author.all, Instant.EPOCH),
     albumOpening,
     chapters = Vector(chapter, otherChapter)
   )
@@ -105,21 +104,18 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       val slots           = NonEmptyList.of(buildPhotoSlot(index = 1001L, box), buildPhotoSlot(index = 1002L, wideBox))
       val ids             = newId.value +: slots.toList.map(_.id.value)
       val insertedSpread  = Spread.PhotosOnly(newId, defaultLayout, photoSlots = slots, placements = Vector.empty[SpreadPlacement])
-      val expectedInserts = Vector((chapter = chapter.id, spread = insertedSpread))
+      val expectedInserts = Vector((chapter = chapter.metadata.id, spread = insertedSpread))
 
-      Queue.unbounded[IO, UUID].flatMap: spreadAndSlotIds =>
-        val generatedId = spreadAndSlotIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged spread or slot ID")))
-
-        for
-          _       <- ids.traverse_(spreadAndSlotIds.offer)
-          manager <- buildManager(refs, generatedId = generatedId)
-          result  <- manager.add(album.id, chapter.id, after)
-          inserts <- refs.inserts.get
-          orders  <- refs.orders.get
-        yield
-          assertEquals(result, AddResult.Added(newId))
-          assertEquals(inserts, expectedInserts)
-          assertEquals(orders, Vector((chapter.id, expectedOrder)))
+      for
+        generatedId <- scripted(ids)
+        manager     <- buildManager(refs)(using idsFrom(generatedId))
+        result      <- manager.add(album.id, chapter.metadata.id, after)
+        inserts     <- refs.inserts.get
+        orders      <- refs.orders.get
+      yield
+        assertEquals(result, AddResult.Added(newId))
+        assertEquals(inserts, expectedInserts)
+        assertEquals(orders, Vector((chapter.metadata.id, expectedOrder)))
   }
 
   test("should reject adding after the album opening without changing the album"):
@@ -127,7 +123,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
     for
       manager <- buildManager(refs)
-      result  <- manager.add(album.id, chapter.id, after = albumOpening.id)
+      result  <- manager.add(album.id, chapter.metadata.id, after = albumOpening.id)
       inserts <- refs.inserts.get
       orders  <- refs.orders.get
     yield
@@ -147,29 +143,27 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     cases.traverse_ { case (count, expected, maybeInserted) =>
       val refs = Refs()
 
-      Queue.unbounded[IO, UUID].flatMap: spreadAndSlotIds =>
-        val generatedId = spreadAndSlotIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged spread or slot ID")))
-
-        for
-          _       <- ids.traverse_(spreadAndSlotIds.offer)
-          manager <- buildManager(refs, interiorCount = count, generatedId = generatedId)
-          result  <- manager.add(album.id, chapter.id, after = chapterOpening.id)
-          inserts <- refs.inserts.get
-          orders  <- refs.orders.get
-        yield
-          assertEquals(result, expected)
-          assertEquals(inserts.toList, maybeInserted.toList.map(spread => (chapter = chapter.id, spread = spread)))
-          assertEquals(orders.toList, maybeInserted.toList.map(_ => (chapter = chapter.id, order = order)))
+      for
+        generatedId <- scripted(ids)
+        manager     <- buildManager(refs, CompositionReplies(interiorCount = count))(using idsFrom(generatedId))
+        result      <- manager.add(album.id, chapter.metadata.id, after = chapterOpening.id)
+        inserts     <- refs.inserts.get
+        orders      <- refs.orders.get
+      yield
+        assertEquals(result, expected)
+        assertEquals(inserts.toList, maybeInserted.toList.map(spread => (chapter = chapter.metadata.id, spread = spread)))
+        assertEquals(orders.toList, maybeInserted.toList.map(_ => (chapter = chapter.metadata.id, order = order)))
     }
 
   test("should report unknown album, chapter, or foreign and unknown spread targets when adding"):
-    val refs = Refs()
+    val refs      = Refs()
+    val albumless = CompositionReplies(albumExists = false.pure[IO])
 
     for
-      missingAlbum   <- buildManager(refs, albumExists = false.pure[IO]).flatMap(_.add(album.id, chapter.id, after = chapterOpening.id))
+      missingAlbum   <- buildManager(refs, albumless).flatMap(_.add(album.id, chapter.metadata.id, after = chapterOpening.id))
       missingChapter <- buildManager(refs).flatMap(_.add(album.id, ChapterId(buildUuid(index = 999L)), after = chapterOpening.id))
-      unknownSpread  <- buildManager(refs).flatMap(_.add(album.id, chapter.id, after = SpreadId(buildUuid(index = 999L))))
-      foreignSpread  <- buildManager(refs).flatMap(_.add(album.id, chapter.id, after = foreign.id))
+      unknownSpread  <- buildManager(refs).flatMap(_.add(album.id, chapter.metadata.id, after = SpreadId(buildUuid(index = 999L))))
+      foreignSpread  <- buildManager(refs).flatMap(_.add(album.id, chapter.metadata.id, after = foreign.id))
     yield
       assertEquals(missingAlbum, AddResult.AlbumNotFound)
       assertEquals(missingChapter, AddResult.ChapterNotFound)
@@ -180,10 +174,11 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val refs          = Refs()
     val wrongKind     = FindTemplateResult.Found(SpreadTemplate.ChapterStart(chapterLayout, name = "Text", photoSlots = Vector(box), textSlot = box))
     val missingLayout = buildManager(refs, templateReplies = Map.empty[SpreadTemplateId, FindTemplateResult])
+    val wrongLayout   = buildManager(refs, templateReplies = Map(defaultLayout -> wrongKind))
 
     for
-      unavailable <- missingLayout.flatMap(_.add(album.id, chapter.id, after = chapterOpening.id))
-      wrong <- buildManager(refs, templateReplies = Map(defaultLayout -> wrongKind)).flatMap(_.add(album.id, chapter.id, after = chapterOpening.id))
+      unavailable <- missingLayout.flatMap(_.add(album.id, chapter.metadata.id, after = chapterOpening.id))
+      wrong       <- wrongLayout.flatMap(_.add(album.id, chapter.metadata.id, after = chapterOpening.id))
     yield
       assertEquals(unavailable, AddResult.Failed)
       assertEquals(wrong, AddResult.Failed)
@@ -199,7 +194,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       val expected = firstOccupied.copy(placements = expectedPlacements)
 
       for
-        manager      <- buildManager(refs, spreadReplies = spreadRepliesFor(occupied))
+        manager      <- buildManager(refs, CompositionReplies(spreads = spreadRepliesFor(occupied)))
         result       <- manager.editPlacements(album.id, first.id, Edit.SetCaptionCorner(selected.id, corner))
         replacements <- refs.placementWrites.get
         layouts      <- refs.replacements.get
@@ -231,7 +226,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val occupied = buildAlbumWithSpreads(spreads = Vector(firstOccupied, second))
 
     for
-      manager  <- buildManager(refs, spreadReplies = spreadRepliesFor(occupied))
+      manager  <- buildManager(refs, CompositionReplies(spreads = spreadRepliesFor(occupied)))
       result   <- manager.changeTemplate(occupied.id, first.id, singleLayout, confirmPlacements = false)
       replaced <- refs.replacements.get
     yield
@@ -243,7 +238,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val occupied = buildAlbumWithSpreads(spreads = Vector(firstOccupied, second))
 
     for
-      manager  <- buildManager(refs, spreadReplies = spreadRepliesFor(occupied))
+      manager  <- buildManager(refs, CompositionReplies(spreads = spreadRepliesFor(occupied)))
       result   <- manager.changeTemplate(occupied.id, first.id, singleLayout, confirmPlacements = true)
       replaced <- refs.replacements.get
     yield
@@ -279,7 +274,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val refs                = Refs()
     val unknown             = SpreadId(buildUuid(index = 999L))
     val missingTemplate     = buildManager(refs, templateReplies = Map.empty[SpreadTemplateId, FindTemplateResult])
-    val missingAlbum        = buildManager(refs, albumExists = false.pure[IO])
+    val missingAlbum        = buildManager(refs, CompositionReplies(albumExists = false.pure[IO]))
     val changeUnknownSpread = buildManager(refs).flatMap(_.changeTemplate(album.id, unknown, singleLayout, confirmPlacements = false))
 
     for
@@ -335,13 +330,16 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     yield
       assertEquals(result, DeleteResult.Deleted)
       assertEquals(removed, Vector(first.id))
-      assertEquals(orders, Vector((chapter.id, NonEmptyList.of(chapterOpening.id, second.id))))
+      assertEquals(orders, Vector((chapter.metadata.id, NonEmptyList.of(chapterOpening.id, second.id))))
 
   test("should warn with the placement count and delete nothing until an occupied delete is confirmed"):
     val refs                             = Refs()
     val occupied                         = buildAlbumWithSpreads(spreads = Vector(firstOccupied, second))
     def deleteOccupied(confirm: Boolean) =
-      buildManager(refs, spreadReplies = spreadRepliesFor(occupied)).flatMap(_.delete(occupied.id, first.id, confirmPlacements = confirm))
+      buildManager(
+        refs,
+        CompositionReplies(spreads = spreadRepliesFor(occupied))
+      ).flatMap(_.delete(occupied.id, first.id, confirmPlacements = confirm))
 
     for
       unconfirmed   <- deleteOccupied(confirm = false)
@@ -371,7 +369,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
   test("should report an unknown album when deleting"):
     val refs         = Refs()
-    val missingAlbum = buildManager(refs, albumExists = false.pure[IO])
+    val missingAlbum = buildManager(refs, CompositionReplies(albumExists = false.pure[IO]))
 
     for
       missing <- missingAlbum.flatMap(_.delete(album.id, first.id, confirmPlacements = false))
@@ -383,8 +381,8 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
   test("should report album read and write failures as Failed"):
     val refs       = Refs()
     val failure    = new IllegalStateException("Spread store unavailable")
-    val unreadable = buildManager(refs, albumExists = failure.raiseError[IO, Boolean])
-    val unwritable = buildManager(refs, removal = failure.raiseError[IO, Unit])
+    val unreadable = buildManager(refs, CompositionReplies(albumExists = failure.raiseError[IO, Boolean]))
+    val unwritable = buildManager(refs, writes = WriteReplies(removal = failure.raiseError[IO, Unit]))
 
     for
       readFailed  <- unreadable.flatMap(_.delete(album.id, first.id, confirmPlacements = false))
@@ -414,37 +412,32 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
         AlbumCompositionRepository.SpreadResult.Found {
           spread match
             case value: Spread.AlbumStart   => Located.AlbumOpening(value)
-            case value: Spread.ChapterStart => Located.ChapterOpening(chapter.id, value)
-            case value: Spread.PhotosOnly   => Located.Photo(chapter.id, value)
+            case value: Spread.ChapterStart => Located.ChapterOpening(chapter.metadata.id, value)
+            case value: Spread.PhotosOnly   => Located.Photo(chapter.metadata.id, value)
         }
       val nextPlacement = expected.copy(id = SpreadPlacementId(buildUuid(index = 1001L)))
       val ids           = Vector(expected.id.value, nextPlacement.id.value)
 
-      Queue.unbounded[IO, AlbumCompositionRepository.SpreadResult].flatMap: savedSpreads =>
-        Queue.unbounded[IO, UUID].flatMap: placementIds =>
-          val spreadRead  = savedSpreads.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged spread read")))
-          val generatedId = placementIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged placement ID")))
-
-          for
-            _       <- placementSnapshots.traverse_(savedSpreads.offer)
-            _       <- ids.traverse_(placementIds.offer)
-            manager <- buildManager(refs, spreadReplies = Map(target.id -> spreadRead), generatedId = generatedId)
-            placed  <- manager.editPlacements(album.id, target.id, Edit.Place(slot, photo))
-            read    <- manager.readPlacements(album.id, target.id)
-            removed <- manager.editPlacements(album.id, target.id, Edit.Remove(expected.id))
-            fresh   <- manager.editPlacements(album.id, target.id, Edit.Place(slot, photo))
-            writes  <- refs.placementWrites.get
-          yield
-            assertEquals(extractSavedPlacements(placed), Vector(expected))
-            assertEquals(read, PlacementReadResult.Found(populated))
-            assertEquals(removed, PlacementResult.Saved(target))
-            assertEquals(extractSavedPlacements(fresh), Vector(nextPlacement))
-            val expectedWrites = Vector(
-              target.id -> Vector(expected),
-              target.id -> Vector.empty[SpreadPlacement],
-              target.id -> Vector(nextPlacement)
-            )
-            assertEquals(writes, expectedWrites)
+      for
+        spreadRead  <- scripted(placementSnapshots)
+        generatedId <- scripted(ids)
+        manager     <- buildManager(refs, CompositionReplies(spreads = Map(target.id -> spreadRead)))(using idsFrom(generatedId))
+        placed      <- manager.editPlacements(album.id, target.id, Edit.Place(slot, photo))
+        read        <- manager.readPlacements(album.id, target.id)
+        removed     <- manager.editPlacements(album.id, target.id, Edit.Remove(expected.id))
+        fresh       <- manager.editPlacements(album.id, target.id, Edit.Place(slot, photo))
+        writes      <- refs.placementWrites.get
+      yield
+        assertEquals(extractSavedPlacements(placed), Vector(expected))
+        assertEquals(read, PlacementReadResult.Found(populated))
+        assertEquals(removed, PlacementResult.Saved(target))
+        assertEquals(extractSavedPlacements(fresh), Vector(nextPlacement))
+        val expectedWrites = Vector(
+          target.id -> Vector(expected),
+          target.id -> Vector.empty[SpreadPlacement],
+          target.id -> Vector(nextPlacement)
+        )
+        assertEquals(writes, expectedWrites)
     }
 
   test("should adjust, move, swap and replace while retaining slot geometry and photo transforms"):
@@ -465,37 +458,34 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       firstOccupied.copy(placements = Vector(movedSource, incoming)),
       firstOccupied.copy(placements = Vector(movedSource))
     )
-    val savedSpreads = snapshots.map(spread => AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, spread)))
+    val savedSpreads = snapshots.map(spread => AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.metadata.id, spread)))
 
-    Queue.unbounded[IO, AlbumCompositionRepository.SpreadResult].flatMap: spreads =>
-      val spreadRead = spreads.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged spread read")))
-
-      for
-        _            <- savedSpreads.traverse_(spreads.offer)
-        manager      <- buildManager(refs, spreadReplies = Map(first.id -> spreadRead), generatedId = incoming.id.value.pure[IO])
-        saved        <- manager.editPlacements(album.id, first.id, Edit.Adjust(source.id, adjusted))
-        moved        <- manager.editPlacements(album.id, first.id, Edit.Move(source.id, destination.slot))
-        same         <- manager.editPlacements(album.id, first.id, Edit.Move(source.id, destination.slot))
-        replaced     <- manager.editPlacements(album.id, first.id, Edit.Place(source.slot, replacement))
-        removed      <- manager.editPlacements(album.id, first.id, Edit.Remove(incoming.id))
-        movedToEmpty <- manager.editPlacements(album.id, first.id, Edit.Move(source.id, source.slot))
-        writes       <- refs.placementWrites.get
-      yield
-        assertEquals(saved, PlacementResult.Saved(firstOccupied.copy(placements = changed)))
-        assertEquals(moved, PlacementResult.Saved(firstOccupied.copy(placements = swapped)))
-        assertEquals(same, moved)
-        assertEquals(replaced, PlacementResult.Saved(firstOccupied.copy(placements = Vector(movedSource, incoming))))
-        assertEquals(removed, PlacementResult.Saved(firstOccupied.copy(placements = Vector(movedSource))))
-        assertEquals(movedToEmpty, PlacementResult.Saved(firstOccupied.copy(placements = Vector(source.copy(transform = adjusted)))))
-        val expectedWrites = Vector(
-          changed,
-          swapped,
-          swapped,
-          Vector(movedSource, incoming),
-          Vector(movedSource),
-          Vector(source.copy(transform = adjusted))
-        ).map(first.id -> _)
-        assertEquals(writes, expectedWrites)
+    for
+      spreadRead   <- scripted(savedSpreads)
+      manager      <- buildManager(refs, CompositionReplies(spreads = Map(first.id -> spreadRead)))(using idsFrom(incoming.id.value.pure[IO]))
+      saved        <- manager.editPlacements(album.id, first.id, Edit.Adjust(source.id, adjusted))
+      moved        <- manager.editPlacements(album.id, first.id, Edit.Move(source.id, destination.slot))
+      same         <- manager.editPlacements(album.id, first.id, Edit.Move(source.id, destination.slot))
+      replaced     <- manager.editPlacements(album.id, first.id, Edit.Place(source.slot, replacement))
+      removed      <- manager.editPlacements(album.id, first.id, Edit.Remove(incoming.id))
+      movedToEmpty <- manager.editPlacements(album.id, first.id, Edit.Move(source.id, source.slot))
+      writes       <- refs.placementWrites.get
+    yield
+      assertEquals(saved, PlacementResult.Saved(firstOccupied.copy(placements = changed)))
+      assertEquals(moved, PlacementResult.Saved(firstOccupied.copy(placements = swapped)))
+      assertEquals(same, moved)
+      assertEquals(replaced, PlacementResult.Saved(firstOccupied.copy(placements = Vector(movedSource, incoming))))
+      assertEquals(removed, PlacementResult.Saved(firstOccupied.copy(placements = Vector(movedSource))))
+      assertEquals(movedToEmpty, PlacementResult.Saved(firstOccupied.copy(placements = Vector(source.copy(transform = adjusted)))))
+      val expectedWrites = Vector(
+        changed,
+        swapped,
+        swapped,
+        Vector(movedSource, incoming),
+        Vector(movedSource),
+        Vector(source.copy(transform = adjusted))
+      ).map(first.id -> _)
+      assertEquals(writes, expectedWrites)
 
   test("should reject stale placement targets and invalid zoom without replacing a spread"):
     val occupied  = buildAlbumWithSpreads(spreads = Vector(firstOccupied))
@@ -517,7 +507,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        manager <- buildManager(refs, spreadReplies = spreadRepliesFor(occupied))
+        manager <- buildManager(refs, CompositionReplies(spreads = spreadRepliesFor(occupied)))
         result  <- manager.editPlacements(album.id, first.id, request)
         writes  <- refs.placementWrites.get
       yield
@@ -532,7 +522,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val missing      = PhotoId(buildUuid(index = 9999L))
 
     def inspectPlacement(request: Inspection) =
-      if request.album.value =!= album.id.value || !request.maybeChapter.exists(_.value === chapter.id.value) then
+      if request.album.value =!= album.id.value || !request.maybeChapter.exists(_.value === chapter.metadata.id.value) then
         PhotoPlacementRepository.InspectResult.NotFound.pure[IO]
       else if request.photo.value === foreignPhoto.value then
         PhotoPlacementRepository.InspectResult.Found(inCollection = false, placed = false).pure[IO]
@@ -583,10 +573,10 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     for
       manager          <- buildManager(refs)
       absentManager    <- buildManager(refs)
-      missingAlbum     <- buildManager(refs, albumExists = false.pure[IO])
-      broken           <- buildManager(refs, albumExists = error.raiseError[IO, Boolean])
-      uninspectable    <- buildManager(refs, inspection = error.raiseError[IO, PhotoPlacementRepository.InspectResult])
-      unwritable       <- buildManager(refs, placementWrite = error.raiseError[IO, Unit])
+      missingAlbum     <- buildManager(refs, CompositionReplies(albumExists = false.pure[IO]))
+      broken           <- buildManager(refs, CompositionReplies(albumExists = error.raiseError[IO, Boolean]))
+      uninspectable    <- buildManager(refs, inspection = _ => error.raiseError[IO, PhotoPlacementRepository.InspectResult])
+      unwritable       <- buildManager(refs, writes = WriteReplies(placementWrite = error.raiseError[IO, Unit]))
       absentRead       <- manager.readPlacements(album.id, absent)
       absentWrite      <- absentManager.editPlacements(album.id, absent, request)
       noAlbumRead      <- missingAlbum.readPlacements(album.id, first.id)
@@ -611,19 +601,16 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val proposed = NonEmptyList.of(chapterOpening.id, second.id, first.id)
     val orders   = Vector(observed.toList, proposed.toList)
 
-    Queue.unbounded[IO, List[SpreadId]].flatMap: savedOrders =>
-      val orderRead = savedOrders.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged chapter order read")))
-
-      for
-        _       <- orders.traverse_(savedOrders.offer)
-        manager <- buildManager(refs, orderResult = orderRead)
-        saved   <- manager.replaceChapterOrder(album.id, chapter.id, observed, proposed)
-        stale   <- manager.replaceChapterOrder(album.id, chapter.id, observed, proposed)
-        orders  <- refs.orders.get
-      yield
-        assertEquals(saved, ReplacementResult.Saved)
-        assertEquals(stale, ReplacementResult.Stale)
-        assertEquals(orders, Vector((chapter.id, proposed)))
+    for
+      orderRead <- scripted(orders)
+      manager   <- buildManager(refs, CompositionReplies(chapterOrder = orderRead))
+      saved     <- manager.replaceChapterOrder(album.id, chapter.metadata.id, observed, proposed)
+      stale     <- manager.replaceChapterOrder(album.id, chapter.metadata.id, observed, proposed)
+      orders    <- refs.orders.get
+    yield
+      assertEquals(saved, ReplacementResult.Saved)
+      assertEquals(stale, ReplacementResult.Stale)
+      assertEquals(orders, Vector((chapter.metadata.id, proposed)))
 
   test("should preserve the opening and every observed spread exactly once before reading or writing"):
     val refs     = Refs()
@@ -637,8 +624,8 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val unexpected = new AssertionError("Unexpected order read").raiseError[IO, List[SpreadId]]
 
     for
-      manager <- buildManager(refs, orderResult = unexpected)
-      results <- invalid.traverse(order => manager.replaceChapterOrder(album.id, chapter.id, observed, order))
+      manager <- buildManager(refs, CompositionReplies(chapterOrder = unexpected))
+      results <- invalid.traverse(order => manager.replaceChapterOrder(album.id, chapter.metadata.id, observed, order))
       orders  <- refs.orders.get
     yield
       assertEquals(results, Vector.fill(invalid.size)(ReplacementResult.Invalid))
@@ -649,8 +636,8 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val observed = NonEmptyList.of(chapterOpening.id, first.id, second.id)
 
     for
-      manager <- buildManager(refs, orderResult = List.empty[SpreadId].pure[IO])
-      result  <- manager.replaceChapterOrder(album.id, chapter.id, observed, observed)
+      manager <- buildManager(refs, CompositionReplies(chapterOrder = List.empty[SpreadId].pure[IO]))
+      result  <- manager.replaceChapterOrder(album.id, chapter.metadata.id, observed, observed)
       orders  <- refs.orders.get
     yield
       assertEquals(result, ReplacementResult.NotFound)
@@ -664,17 +651,17 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     val failedOrder = unavailable.raiseError[IO, List[SpreadId]]
 
     for
-      unreadable <- buildManager(refs, orderResult = failedOrder)
-      failed     <- unreadable.replaceChapterOrder(album.id, chapter.id, observed, proposed)
+      unreadable <- buildManager(refs, CompositionReplies(chapterOrder = failedOrder))
+      failed     <- unreadable.replaceChapterOrder(album.id, chapter.metadata.id, observed, proposed)
       before     <- refs.orders.get
-      unwritable <- buildManager(refs, orderWrite = unavailable.raiseError[IO, Unit])
-      uncertain  <- unwritable.replaceChapterOrder(album.id, chapter.id, observed, proposed)
+      unwritable <- buildManager(refs, writes = WriteReplies(orderWrite = unavailable.raiseError[IO, Unit]))
+      uncertain  <- unwritable.replaceChapterOrder(album.id, chapter.metadata.id, observed, proposed)
       after      <- refs.orders.get
     yield
       assertEquals(failed, ReplacementResult.Failed)
       assertEquals(before, Vector.empty[(ChapterId, NonEmptyList[SpreadId])])
       assertEquals(uncertain, ReplacementResult.Uncertain)
-      assertEquals(after, Vector((chapter.id, proposed)))
+      assertEquals(after, Vector((chapter.metadata.id, proposed)))
 
   test("should commit spread bleed atomically while retaining geometry and placements and reject empty eligibility"):
     val refs       = Refs()
@@ -684,32 +671,29 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
     )
     val expected       = firstOccupied.copy(photoSlots = bleedSlots)
     val bleedReadbacks = Vector(
-      AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, firstOccupied)),
-      AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.id, expected)),
+      AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.metadata.id, firstOccupied)),
+      AlbumCompositionRepository.SpreadResult.Found(Located.Photo(chapter.metadata.id, expected)),
       AlbumCompositionRepository.SpreadResult.Found(Located.AlbumOpening(albumOpening))
     )
 
-    Queue.unbounded[IO, AlbumCompositionRepository.SpreadResult].flatMap: spreads =>
-      val spreadRead = spreads.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unarranged spread read")))
-
-      for
-        _            <- bleedReadbacks.traverse_(spreads.offer)
-        manager      <- buildManager(refs, spreadReplies = Map(firstOccupied.id -> spreadRead, albumOpening.id -> spreadRead))
-        enabled      <- manager.setBleed(album.id, firstOccupied.id, enabled = true)
-        disabled     <- manager.setBleed(album.id, firstOccupied.id, enabled = false)
-        rejected     <- manager.setBleed(album.id, albumOpening.id, enabled = true)
-        replacements <- refs.bleedWrites.get
-        layouts      <- refs.replacements.get
-      yield
-        assertEquals(enabled, SetBleedResult.Saved(expected))
-        assertEquals(disabled, SetBleedResult.Saved(firstOccupied))
-        assertEquals(rejected, SetBleedResult.Rejected)
-        val expectedReplacements = Vector(
-          firstOccupied.id -> expected.photoSlots.toList.map(slot => slot.id -> slot.bleed).toMap,
-          firstOccupied.id -> firstOccupied.photoSlots.toList.map(slot => slot.id -> slot.bleed).toMap
-        )
-        assertEquals(replacements, expectedReplacements)
-        assertEquals(layouts, Vector.empty[Spread])
+    for
+      spreadRead   <- scripted(bleedReadbacks)
+      manager      <- buildManager(refs, CompositionReplies(spreads = Map(firstOccupied.id -> spreadRead, albumOpening.id -> spreadRead)))
+      enabled      <- manager.setBleed(album.id, firstOccupied.id, enabled = true)
+      disabled     <- manager.setBleed(album.id, firstOccupied.id, enabled = false)
+      rejected     <- manager.setBleed(album.id, albumOpening.id, enabled = true)
+      replacements <- refs.bleedWrites.get
+      layouts      <- refs.replacements.get
+    yield
+      assertEquals(enabled, SetBleedResult.Saved(expected))
+      assertEquals(disabled, SetBleedResult.Saved(firstOccupied))
+      assertEquals(rejected, SetBleedResult.Rejected)
+      val expectedReplacements = Vector(
+        firstOccupied.id -> expected.photoSlots.toList.map(slot => slot.id -> slot.bleed).toMap,
+        firstOccupied.id -> firstOccupied.photoSlots.toList.map(slot => slot.id -> slot.bleed).toMap
+      )
+      assertEquals(replacements, expectedReplacements)
+      assertEquals(layouts, Vector.empty[Spread])
 
   test("should expose missing and failed bleed writes without changing another spread"):
     val refs        = Refs()
@@ -717,9 +701,9 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
     for
       manager      <- buildManager(refs)
-      missingAlbum <- buildManager(refs, albumExists = false.pure[IO])
-      broken       <- buildManager(refs, albumExists = unavailable.raiseError[IO, Boolean])
-      unwritable   <- buildManager(refs, bleedWrite = unavailable.raiseError[IO, Unit])
+      missingAlbum <- buildManager(refs, CompositionReplies(albumExists = false.pure[IO]))
+      broken       <- buildManager(refs, CompositionReplies(albumExists = unavailable.raiseError[IO, Boolean]))
+      unwritable   <- buildManager(refs, writes = WriteReplies(bleedWrite = unavailable.raiseError[IO, Unit]))
       absent       <- manager.setBleed(album.id, newId, enabled = true)
       noAlbum      <- missingAlbum.setBleed(album.id, first.id, enabled = true)
       failedRead   <- broken.setBleed(album.id, first.id, enabled = true)
@@ -770,7 +754,7 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
   private def spreadRepliesFor(saved: Album): Map[SpreadId, IO[AlbumCompositionRepository.SpreadResult]] =
     val located = Vector[Located](Located.AlbumOpening(saved.opening)) ++ saved.chapters.flatMap: chapter =>
-      Vector[Located](Located.ChapterOpening(chapter.id, chapter.opening)) ++ chapter.spreads.map(Located.Photo(chapter.id, _))
+      Vector[Located](Located.ChapterOpening(chapter.metadata.id, chapter.opening)) ++ chapter.spreads.map(Located.Photo(chapter.metadata.id, _))
     located.iterator.map { value =>
       val result: AlbumCompositionRepository.SpreadResult = AlbumCompositionRepository.SpreadResult.Found(value)
       value.spread.id -> result.pure[IO]
@@ -780,22 +764,12 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
 
   private def buildManager(
       refs: Refs,
-      albumExists: IO[Boolean] = true.pure[IO],
-      interiorCount: Int = album.collectSpreads.length,
+      composition: CompositionReplies = CompositionReplies(),
+      writes: WriteReplies = WriteReplies(),
       templateReplies: Map[SpreadTemplateId, FindTemplateResult] =
         catalog.iterator.map(template => template.id -> FindTemplateResult.Found(template)).toMap,
-      spreadReplies: Map[SpreadId, IO[AlbumCompositionRepository.SpreadResult]] = spreadRepliesFor(album),
-      orderResult: IO[List[SpreadId]] = (chapter.opening.id :: chapter.spreads.map(_.id).toList).pure[IO],
-      removal: IO[Unit] = IO.unit,
-      placementWrite: IO[Unit] = IO.unit,
-      orderWrite: IO[Unit] = IO.unit,
-      bleedWrite: IO[Unit] = IO.unit,
-      inspection: IO[PhotoPlacementRepository.InspectResult] | (Inspection => IO[PhotoPlacementRepository.InspectResult]) =
-        PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = false).pure[IO],
-      generatedId: IO[UUID] = IdGenerator.make[IO].generateId
-  ) =
-    given ids: IdGenerator[IO] with
-      override def generateId: IO[UUID] = generatedId
+      inspection: Inspection => IO[PhotoPlacementRepository.InspectResult] = Function.const(unplaced)
+  )(using IdGenerator[IO]) =
     val templates = new SpreadTemplateRepository[IO]:
       override def listAlbumStartTemplates: IO[SpreadTemplateRepository.ListAlbumStartTemplatesResult] =
         new AssertionError("Unexpected album templates").raiseError[IO, SpreadTemplateRepository.ListAlbumStartTemplatesResult]
@@ -804,19 +778,19 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
       override def listPhotosOnlyTemplates: IO[SpreadTemplateRepository.ListPhotosOnlyTemplatesResult] =
         new AssertionError("Unexpected photo templates").raiseError[IO, SpreadTemplateRepository.ListPhotosOnlyTemplatesResult]
       override def findTemplate(id: SpreadTemplateId): IO[FindTemplateResult] = templateReplies.getOrElse(id, FindTemplateResult.NotFound).pure[IO]
-    val composition = new AlbumCompositionRepository[IO]:
+    val albums = new AlbumCompositionRepository[IO]:
       override def hasAlbum(value: AlbumId): IO[Boolean] =
-        if value.value === album.id.value then albumExists else false.pure[IO]
+        if value.value === album.id.value then composition.albumExists else false.pure[IO]
       override def countInteriorSpreads(value: AlbumId): IO[Int] =
-        if value.value === album.id.value then interiorCount.pure[IO] else 0.pure[IO]
+        if value.value === album.id.value then composition.interiorCount.pure[IO] else 0.pure[IO]
       override def findChapterOrder(value: AlbumId, chapterId: ChapterId): IO[List[SpreadId]] =
         if value.value =!= album.id.value then List.empty[SpreadId].pure[IO]
-        else if chapterId.value === chapter.id.value then orderResult
-        else if chapterId.value === otherChapter.id.value then (otherChapter.opening.id :: otherChapter.spreads.map(_.id).toList).pure[IO]
+        else if chapterId.value === chapter.metadata.id.value then composition.chapterOrder
+        else if chapterId.value === otherChapter.metadata.id.value then (otherChapter.opening.id :: otherChapter.spreads.map(_.id).toList).pure[IO]
         else List.empty[SpreadId].pure[IO]
       override def findSpread(value: AlbumId, id: SpreadId): IO[AlbumCompositionRepository.SpreadResult] =
         val notFound: AlbumCompositionRepository.SpreadResult = AlbumCompositionRepository.SpreadResult.NotFound
-        if value.value === album.id.value then spreadReplies.getOrElse(id, notFound.pure[IO]) else notFound.pure[IO]
+        if value.value === album.id.value then composition.spreads.getOrElse(id, notFound.pure[IO]) else notFound.pure[IO]
     val repository = new SpreadRepository[IO]:
       override def insert(chapterId: ChapterId, spread: Spread.PhotosOnly): IO[Unit] =
         val request = (chapter = chapterId, spread = spread)
@@ -825,24 +799,48 @@ final class SpreadManagerComponentTest extends CatsEffectSuite:
         refs.replacements.update(_ :+ spread)
       override def replacePlacements(spread: SpreadId, placements: Vector[SpreadPlacement]): IO[Unit] =
         val request = (spread = spread, placements = placements)
-        refs.placementWrites.update(_ :+ request) >> placementWrite
+        refs.placementWrites.update(_ :+ request) >> writes.placementWrite
       override def replaceBleed(spread: SpreadId, edges: Map[PhotoSpreadSlotId, Set[SpreadEdge]]): IO[Unit] =
         val request = (spread = spread, edges = edges)
-        refs.bleedWrites.update(_ :+ request) >> bleedWrite
+        refs.bleedWrites.update(_ :+ request) >> writes.bleedWrite
       override def reorder(chapterId: ChapterId, order: NonEmptyList[SpreadId]): IO[Unit] =
         val request = (chapter = chapterId, order = order)
-        refs.orders.update(_ :+ request) >> orderWrite
-      override def remove(spread: SpreadId): IO[Unit] = refs.removals.update(_ :+ spread) >> removal
+        refs.orders.update(_ :+ request) >> writes.orderWrite
+      override def remove(spread: SpreadId): IO[Unit] = refs.removals.update(_ :+ spread) >> writes.removal
     val placements = new PhotoPlacementRepository[IO]:
       override def findPlacedPhotos(id: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         new AssertionError("Unexpected inventory").raiseError[IO, PhotoPlacementRepository.FindResult]
       override def inspect(owner: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
-        inspection match
-          case result: IO[PhotoPlacementRepository.InspectResult]                  => result
-          case respond: (Inspection => IO[PhotoPlacementRepository.InspectResult]) => respond(Inspection(owner, maybeChapter, photo))
+        inspection(Inspection(owner, maybeChapter, photo))
     given transaction: Transaction[IO, IO] with
       override def run[A](program: IO[A]): IO[A]     = program
       override def resolve[A](program: IO[A]): IO[A] = program
-    SpreadManager.make(templates, composition, repository, placements, defaultLayout).pure[IO]
+    SpreadManager.make(templates, albums, repository, placements, defaultLayout).pure[IO]
+
+  final private case class CompositionReplies(
+      albumExists: IO[Boolean] = true.pure[IO],
+      interiorCount: Int = album.collectSpreads.length,
+      spreads: Map[SpreadId, IO[AlbumCompositionRepository.SpreadResult]] = spreadRepliesFor(album),
+      chapterOrder: IO[List[SpreadId]] = (chapter.opening.id :: chapter.spreads.map(_.id).toList).pure[IO]
+  )
+  final private case class WriteReplies(
+      removal: IO[Unit] = IO.unit,
+      placementWrite: IO[Unit] = IO.unit,
+      orderWrite: IO[Unit] = IO.unit,
+      bleedWrite: IO[Unit] = IO.unit
+  )
+
+  private given IdGenerator[IO] = IdGenerator.make[IO]
+
+  private lazy val unplaced = PhotoPlacementRepository.InspectResult.Found(inCollection = true, placed = false).pure[IO]
+
+  private def scripted[A](replies: Seq[A]): IO[IO[A]] =
+    Queue.unbounded[
+      IO,
+      A
+    ].flatTap(queue => replies.traverse_(queue.offer)).map(_.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unscripted reply"))))
+
+  private def idsFrom(next: IO[UUID]): IdGenerator[IO] = new IdGenerator[IO]:
+    override def generateId: IO[UUID] = next
 
   private def buildUuid(index: Long) = new UUID(0L, index)
