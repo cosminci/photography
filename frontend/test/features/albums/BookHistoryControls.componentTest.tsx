@@ -55,9 +55,13 @@ describe("book history controls", () => {
     const undoButton = screen.getByRole("button", { name: "Undo: Edit caption" });
     undoButton.focus();
     fireEvent.click(undoButton);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Redo: Edit caption" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Redo: Edit caption" })).toBeEnabled();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Redo: Edit caption" }));
-    await waitFor(() => expect(undoButton).toBeEnabled());
+    await waitFor(() => {
+      expect(undoButton).toBeEnabled();
+    });
     expect(screen.getByRole("group", { name: "Book edit history" })).toBeInTheDocument();
   });
 
@@ -131,7 +135,9 @@ describe("book history controls", () => {
     await waitFor(() => {
       expect(built.reconcile).toHaveBeenCalledOnce();
     });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Redo: Edit caption" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Redo: Edit caption" })).toBeEnabled();
+    });
   });
 
   it.each(["conflict", "blocked"] as const)("should keep the current book only after explicit recovery from %s", async (kind) => {

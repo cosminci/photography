@@ -48,7 +48,9 @@ describe("saved-book InDesign export", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Validating saved book and preparing export.");
     finish({ content: '{"formatVersion":1,"interior":{},"cover":{}}', warnings: [] });
 
-    await waitFor(() => expect(screen.getByRole("button")).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button")).toBeEnabled();
+    });
     expect(screen.getByRole("button")).toHaveAttribute("aria-busy", "false");
     expect(screen.queryByRole("img", { name: "Export in progress" })).not.toBeInTheDocument();
     expect(screen.getByText("Id")).toBeInTheDocument();
@@ -207,7 +209,9 @@ describe("saved-book InDesign export", () => {
     expect(exportBook).toHaveBeenCalledTimes(2);
     finish({ content: '{"saved":"fresh after reviewing photographs"}', warnings });
 
-    await waitFor(() => expect(button).toBeEnabled());
+    await waitFor(() => {
+      expect(button).toBeEnabled();
+    });
     expect(click).toHaveBeenCalledOnce();
     const download = createObjectURL.mock.calls[0]?.[0];
     if (!(download instanceof DownloadBlob)) throw new Error("Expected the exported JSON as a Blob.");
