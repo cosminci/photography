@@ -4,13 +4,15 @@ import cats.data.NonEmptyList
 import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.{Spread, SpreadId}
 
-trait AlbumCompositionRepository[Db[_]]:
-  def findSpread(album: AlbumId, spread: SpreadId): Db[AlbumCompositionRepository.SpreadResult]
+trait AlbumCompositionRepository[Db[_]] extends AlbumCompositionRepository.SpreadReader[Db]:
   def hasAlbum(album: AlbumId): Db[Boolean]
   def countInteriorSpreads(album: AlbumId): Db[Int]
   def findChapterOrder(album: AlbumId, chapter: ChapterId): Db[List[SpreadId]]
 
 object AlbumCompositionRepository:
+  trait SpreadReader[Db[_]]:
+    def findSpread(album: AlbumId, spread: SpreadId): Db[SpreadResult]
+
   trait MembershipReader[Db[_]]:
     def readComposition(album: AlbumId): Db[CompositionResult]
     def readOpening(album: AlbumId, maybeChapter: Option[ChapterId]): Db[OpeningResult]

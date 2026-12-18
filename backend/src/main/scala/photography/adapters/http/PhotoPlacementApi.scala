@@ -287,7 +287,7 @@ object PhotoPlacementApi:
         "back"       -> encodeCoverFrame(dimensions.backFrame(owner))
       )
 
-    private def encodeCoverFrame(frame: CoverPhotoFrame) =
+    private def encodeCoverFrame(frame: PrintFrame) =
       Json.obj(
         "x"      -> Json.fromDoubleOrNull(frame.x),
         "width"  -> Json.fromDoubleOrNull(frame.width),

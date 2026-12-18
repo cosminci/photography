@@ -12,16 +12,9 @@ type AlbumYearConstraint = GreaterEqual[1900] & LessEqual[2100]
 type AlbumYear           = Int :| AlbumYearConstraint
 type AlbumTitle          = String :| (Not[Empty] & Not[Blank])
 
-final case class Album(
-    id: AlbumId,
-    year: AlbumYear,
-    title: AlbumTitle,
-    synopsis: String,
-    authors: AlbumAuthors,
-    createdAt: Instant,
-    opening: Spread.AlbumStart,
-    chapters: Vector[Chapter]
-):
+final case class AlbumDetails(year: AlbumYear, title: AlbumTitle, synopsis: String, authors: AlbumAuthors, createdAt: Instant)
+
+final case class Album(id: AlbumId, details: AlbumDetails, opening: Spread.AlbumStart, chapters: Vector[Chapter]):
   def collectSpreads: NonEmptyList[Spread] = NonEmptyList(opening, chapters.flatMap(chapter => chapter.opening +: chapter.spreads).toList)
 
 opaque type AlbumId = UUID

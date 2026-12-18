@@ -16,14 +16,7 @@ type PixelCount = Int :| Positive
 
 final case class PhotoDimensions(width: PixelCount, height: PixelCount)
 
-final case class Photo(
-    id: PhotoId,
-    chapter: ChapterId,
-    original: OriginalPhotoLocation,
-    metadata: PhotoMetadata,
-    thumbnail: Thumbnail,
-    maybeCaption: Option[String]
-)
+final case class Photo(id: PhotoId, chapter: ChapterId, original: OriginalPhoto, thumbnail: Thumbnail, maybeCaption: Option[String])
 
 type PhotoFilenameConstraint       = Not[Blank] & Match["(?!\\.{1,2}$)[^/\\\\\\x00:]+"]
 type PhotoFilename                 = String :| PhotoFilenameConstraint
@@ -40,6 +33,7 @@ object OriginalPhotoLocation:
   given Eq[OriginalPhotoLocation] = Eq.by(original => (original.source: String, original.filename: String))
 
 final case class PhotoMetadata(hash: String :| Not[Blank], maybeCapturedLocal: Option[LocalDateTime], dimensions: PhotoDimensions)
+final case class OriginalPhoto(location: OriginalPhotoLocation, metadata: PhotoMetadata)
 final case class PhotoContent(bytes: PhotoBytes)
 
 opaque type ThumbnailLocation = UUID

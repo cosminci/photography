@@ -39,10 +39,11 @@ object PhotoInventoryReader:
       Transaction[Db, F].run(read).handleErrorWith(error => Logger[F].error(error)("Photo inventory read failed").as(ListResult.Failed))
 
     private def deriveOrder(photo: Photo) =
-      val filename: String = photo.original.filename
+      val filename: String   = photo.original.location.filename
+      val maybeCapturedLocal = photo.original.metadata.maybeCapturedLocal
       (
-        photo.metadata.maybeCapturedLocal.isEmpty,
-        photo.metadata.maybeCapturedLocal.getOrElse(LocalDateTime.MIN),
+        maybeCapturedLocal.isEmpty,
+        maybeCapturedLocal.getOrElse(LocalDateTime.MIN),
         filename.toLowerCase(Locale.ROOT),
         filename,
         photo.chapter.value.toString

@@ -65,9 +65,9 @@ object PhotoManager:
       Transaction[Db, F].run(photos.listChapter(chapter)).flatMap:
         case PhotoRepository.ListResult.Failed           => Vector(Issue.Persistence).pure[F]
         case PhotoRepository.ListResult.Listed(existing) =>
-          val removed = existing.filterNot(photo => discovered.contains(photo.original))
+          val removed = existing.filterNot(photo => discovered.contains(photo.original.location))
           val updates = discovered.traverse: original =>
-            val maybePrevious = existing.find(_.original === original)
+            val maybePrevious = existing.find(_.original.location === original)
             refreshPhoto(chapter, original, maybePrevious = maybePrevious)
           (updates, removed.traverse(retire)).mapN((updated, retired) => updated.flatten ++ retired.flatten)
 
@@ -75,9 +75,9 @@ object PhotoManager:
       val refresh = originals.readOriginal(original).flatMap:
         case PhotoStorage.ReadResult.Read(content, metadata) =>
           val unchanged = maybePrevious.exists: photo =>
-            (photo.metadata.hash: String) === (metadata.hash: String) && photo.thumbnail.quality === generator.quality
+            (photo.original.metadata.hash: String) === (metadata.hash: String) && photo.thumbnail.quality === generator.quality
           if unchanged then Vector.empty[Issue].pure[F]
-          else generateThumbnail(chapter, original, content, metadata, maybePrevious = maybePrevious)
+          else generateThumbnail(chapter, OriginalPhoto(original, metadata), content, maybePrevious = maybePrevious)
         case PhotoStorage.ReadResult.Undecodable   => Vector(Issue.Undecodable(original.filename)).pure[F]
         case PhotoStorage.ReadResult.Unstable      => Vector(Issue.Unstable(original.filename)).pure[F]
         case PhotoStorage.ReadResult.Failed(cause) =>
@@ -86,22 +86,16 @@ object PhotoManager:
         Logger[F].error(error)(s"Photo reconciliation failed for chapter ${chapter.value}: ${original.filename}").as(Vector(Issue.Unexpected))
       }
 
-    private def generateThumbnail(
-        chapter: ChapterId,
-        original: OriginalPhotoLocation,
-        content: PhotoContent,
-        metadata: PhotoMetadata,
-        maybePrevious: Option[Photo]
-    ) =
+    private def generateThumbnail(chapter: ChapterId, original: OriginalPhoto, content: PhotoContent, maybePrevious: Option[Photo]) =
       generator.generate(content).flatMap:
         case PhotoThumbnailGenerator.GenerationResult.Failed(cause) =>
           Logger[F].error(cause)(
-            s"Photo generation failed for chapter ${chapter.value}: ${original.filename}"
-          ).as(Vector(Issue.Generation(original.filename)))
+            s"Photo generation failed for chapter ${chapter.value}: ${original.location.filename}"
+          ).as(Vector(Issue.Generation(original.location.filename)))
         case PhotoThumbnailGenerator.GenerationResult.Generated(image) =>
           allocatePublication(chapter, maybePrevious = maybePrevious).flatMap: intent =>
             val photo = (thumbnail: Thumbnail) =>
-              Photo(intent.photo, chapter, original, metadata, thumbnail, maybeCaption = maybePrevious.flatMap(_.maybeCaption))
+              Photo(intent.photo, chapter, original, thumbnail, maybeCaption = maybePrevious.flatMap(_.maybeCaption))
             publish(intent, photo, image)
 
     private def allocatePublication(chapter: ChapterId, maybePrevious: Option[Photo]) =
@@ -137,7 +131,7 @@ object PhotoManager:
       Async[F].uncancelable: _ =>
         IdGenerator[F].generateId.map(PhotoWriteIntentId(_)).flatMap: id =>
           val intent: PhotoWriteIntent.Retirement = PhotoWriteIntent.Retirement(id, photo.chapter, photo.id, photo.thumbnail.location)
-          val remove                              = recordWrite(intent) >> photos.remove(photo.id).flatMap:
+          val remove                              = photos.retire(intent).flatMap:
             case PhotoRepository.WriteResult.Applied => ().pure[Db]
             case PhotoRepository.WriteResult.Failed  => new IllegalStateException("Photo removal rejected").raiseError[Db, Unit]
           Transaction[Db, F].run(remove).attempt.flatMap:
@@ -147,7 +141,7 @@ object PhotoManager:
                 finishWrite(intent).map(Issue.Persistence +: _)
       .handleErrorWith(error => Logger[F].error(error)("Photo reconciliation failed").as(Vector(Issue.Persistence)))
 
-    private def recordWrite(intent: PhotoWriteIntent) =
+    private def recordWrite(intent: PhotoWriteIntent.Publication) =
       photos.recordWrite(intent).flatMap:
         case PhotoRepository.RecordWriteResult.Recorded => ().pure[Db]
         case PhotoRepository.RecordWriteResult.Failed   => new IllegalStateException("Photo write evidence rejected").raiseError[Db, Unit]

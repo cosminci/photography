@@ -36,7 +36,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val expectedFirstPage = ListAlbumsResult.Listed(AlbumPage(thirteenAlbums.take(6), page = 1, pageSize = 6, totalAlbums = 13, totalPages = 3))
     val firstSlice        = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.take(6)))
     val lastSlice         = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.drop(12)))
-    val manager           = buildManager(Refs(), pagesByOffset = Map(0 -> firstSlice, 12 -> lastSlice))
+    val manager           = buildManager(Refs(), AlbumReplies(pagesByOffset = Map(0 -> firstSlice, 12 -> lastSlice)))
 
     for
       clampedResult   <- manager.list(page = 99)
@@ -55,8 +55,8 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val firstSlice = AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 13, albums = thirteenAlbums.take(6)))
 
     for
-      firstPageResult <- buildManager(Refs(), pagesByOffset = Map(0 -> failure)).list(page = 1)
-      lastPageResult  <- buildManager(Refs(), pagesByOffset = Map(0 -> firstSlice, 12 -> failure)).list(page = 99)
+      firstPageResult <- buildManager(Refs(), AlbumReplies(pagesByOffset = Map(0 -> failure))).list(page = 1)
+      lastPageResult  <- buildManager(Refs(), AlbumReplies(pagesByOffset = Map(0 -> firstSlice, 12 -> failure))).list(page = 99)
     yield
       assertEquals(firstPageResult, ListAlbumsResult.Failed)
       assertEquals(lastPageResult, ListAlbumsResult.Failed)
@@ -83,14 +83,15 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val expectedCreatedAt         = Instant.parse("2026-10-07T12:00:00.123Z")
       val emptyChapters             = Vector.empty[Chapter]
       val expectedTitle: AlbumTitle = s"Journey of the Shepherds $year".refineUnsafe
-      val expectedAlbum = Album(expectedAlbumId, year, expectedTitle, synopsis = "", Author.all, expectedCreatedAt, expectedStart, emptyChapters)
-      val front         = CoverSlot(CoverSlotId(frontId))
-      val back          = CoverSlot(CoverSlotId(backId))
-      val expectedCover = Cover(expectedAlbumId, SpineOwner.Front, front, back)
+      val expectedDetails           = AlbumDetails(year, expectedTitle, synopsis = "", Author.all, expectedCreatedAt)
+      val expectedAlbum             = Album(expectedAlbumId, expectedDetails, expectedStart, emptyChapters)
+      val front                     = CoverSlot(CoverSlotId(frontId))
+      val back                      = CoverSlot(CoverSlotId(backId))
+      val expectedCover             = Cover(expectedAlbumId, SpineOwner.Front, front, back)
 
       Queue.unbounded[IO, UUID].flatMap: pendingIds =>
         val generatedId = pendingIds.tryTake.flatMap(_.liftTo[IO](new AssertionError("No ID arranged for album creation")))
-        val manager     = buildManager(refs, startTemplates = startTemplates, currentTime = suppliedTime, generatedId = generatedId)
+        val manager     = buildManager(refs, startTemplates = startTemplates)(using clockAt(suppliedTime), idsFrom(generatedId))
 
         for
           _         <- ids.traverse_(pendingIds.offer)
@@ -102,7 +103,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should report failure when the atomic creation write fails"):
-    buildManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.DatabaseFailure))
+    buildManager(Refs(), AlbumReplies(create = AlbumRepository.CreateResult.Failed(Failure.DatabaseFailure)))
       .create(year = selectedYear)
       .map(assertEquals(_, CreateAlbumResult.Failed))
 
@@ -118,12 +119,13 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       assertEquals(creations, Vector.empty)
 
   test("should report an occupied year as a creation conflict rather than a service failure"):
-    buildManager(Refs(), createResult = AlbumRepository.CreateResult.Failed(Failure.YearAlreadyUsed))
+    buildManager(Refs(), AlbumReplies(create = AlbumRepository.CreateResult.Failed(Failure.YearAlreadyUsed)))
       .create(year = selectedYear)
       .map(assertEquals(_, CreateAlbumResult.YearAlreadyUsed))
 
   test("should rename an album and preserve missing and failed write outcomes"):
-    val album = buildMetadata(index = 1).copy(title = "Asian capitals")
+    val initial = buildMetadata(index = 1)
+    val album   = initial.copy(details = initial.details.copy(title = "Asian capitals"))
 
     val cases: Vector[(response: AlbumRepository.RenameResult, expected: RenameResult)] = Vector(
       AlbumRepository.RenameResult.Renamed(album)                                                -> RenameResult.Renamed(album),
@@ -135,17 +137,17 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        result  <- buildManager(refs, renameResult = response).rename(album.id, title = album.title)
+        result  <- buildManager(refs, AlbumReplies(rename = response)).rename(album.id, title = album.details.title)
         renames <- refs.renames.get
       yield
         assertEquals(result, expected)
-        assertEquals(renames, Vector((album = album.id, title = album.title)))
+        assertEquals(renames, Vector((album = album.id, title = album.details.title)))
     }
 
   test("should save synopsis and authors once and preserve every repository outcome"):
     val album             = buildMetadata(index = 1)
     val text              = "Șir 日本語\n🙂"
-    val albumWithSynopsis = album.copy(synopsis = text)
+    val albumWithSynopsis = album.copy(details = album.details.copy(synopsis = text))
     val error             = new IllegalStateException("Album persistence failed")
     val synopsisCases     = Vector(
       AlbumRepository.SaveSynopsisResult.Saved(albumWithSynopsis) -> SaveSynopsisResult.Saved(albumWithSynopsis),
@@ -164,7 +166,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        result   <- buildManager(refs, synopsisResult = response).saveSynopsis(album.id, text = text)
+        result   <- buildManager(refs, AlbumReplies(synopsis = response)).saveSynopsis(album.id, text = text)
         synopses <- refs.synopses.get
       yield
         assertEquals(synopses, Vector((album = album.id, text = text)))
@@ -174,7 +176,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       val refs = Refs()
 
       for
-        result  <- buildManager(refs, authorsResult = response).saveAuthors(album.id, Author.all)
+        result  <- buildManager(refs, AlbumReplies(authors = response)).saveAuthors(album.id, Author.all)
         authors <- refs.authors.get
       yield
         assertEquals(authors, Vector((album = album.id, authors = Author.all)))
@@ -192,7 +194,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val year              = (1900 + index).refineUnsafe[AlbumYearConstraint]
     val title: AlbumTitle = s"Album $index".refineUnsafe
     val albumCreatedAt    = createdAt.plusSeconds(index.toLong)
-    AlbumRepository.Metadata(albumId, year, title, synopsis = s"Synopsis $index", Author.all, albumCreatedAt)
+    AlbumRepository.Metadata(albumId, AlbumDetails(year, title, synopsis = s"Synopsis $index", Author.all, albumCreatedAt))
 
   private def buildUuid(index: Int) =
     val suffix = index.toString.reverse.padTo(12, '0').reverse
@@ -206,21 +208,10 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
 
   private def buildManager(
       refs: Refs,
-      pagesByOffset: Map[Int, AlbumRepository.ListResult] =
-        Map(0 -> AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 0, albums = Vector.empty[AlbumRepository.Metadata]))),
-      createResult: AlbumRepository.CreateResult = AlbumRepository.CreateResult.Created,
-      renameResult: AlbumRepository.RenameResult = AlbumRepository.RenameResult.NotFound,
-      synopsisResult: AlbumRepository.SaveSynopsisResult = AlbumRepository.SaveSynopsisResult.NotFound,
-      authorsResult: AlbumRepository.SaveAuthorsResult = AlbumRepository.SaveAuthorsResult.NotFound,
+      albums: AlbumReplies = AlbumReplies(),
       startTemplates: ListAlbumStartTemplatesResult =
-        ListAlbumStartTemplatesResult.Listed(NonEmptyList.of(buildAlbumStartTemplate(index = 20), buildAlbumStartTemplate(index = 21))),
-      currentTime: Instant = createdAt,
-      generatedId: IO[UUID] = IdGenerator.make[IO].generateId
-  ) =
-    given IdGenerator[IO] with
-      override def generateId: IO[UUID] = generatedId
-    given Clock[IO] with
-      override def readInstant: IO[Instant] = currentTime.pure[IO]
+        ListAlbumStartTemplatesResult.Listed(NonEmptyList.of(buildAlbumStartTemplate(index = 20), buildAlbumStartTemplate(index = 21)))
+  )(using Clock[IO], IdGenerator[IO]) =
     val templates = new SpreadTemplateRepository[IO]:
       override def listPhotosOnlyTemplates: IO[SpreadTemplateRepository.ListPhotosOnlyTemplatesResult] =
         new AssertionError("Unexpected photo templates").raiseError[IO, SpreadTemplateRepository.ListPhotosOnlyTemplatesResult]
@@ -230,21 +221,39 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
       override def listChapterStartTemplates: IO[SpreadTemplateRepository.ListChapterStartTemplatesResult] =
         SpreadTemplateRepository.ListChapterStartTemplatesResult.Failed(SpreadTemplateRepository.Failure.DatabaseFailure).pure[IO]
 
-    val albums = new AlbumRepository[IO]:
+    val repository = new AlbumRepository[IO]:
       override def saveSynopsis(album: AlbumId, text: String): IO[AlbumRepository.SaveSynopsisResult] =
-        refs.synopses.update(_.appended((album = album, text = text))).as(synopsisResult)
+        refs.synopses.update(_.appended((album = album, text = text))).as(albums.synopsis)
       override def saveAuthors(album: AlbumId, authors: AlbumAuthors): IO[AlbumRepository.SaveAuthorsResult] =
-        refs.authors.update(_.appended((album = album, authors = authors))).as(authorsResult)
+        refs.authors.update(_.appended((album = album, authors = authors))).as(albums.authors)
       override def list(offset: Int, limit: Int): IO[AlbumRepository.ListResult] =
-        val maybeResponse = if limit === (pageSize: Int) then pagesByOffset.get(offset) else None
+        val maybeResponse = if limit === (pageSize: Int) then albums.pagesByOffset.get(offset) else None
         maybeResponse.liftTo[IO](new AssertionError("Unarranged album page"))
 
       override def create(album: Album, cover: Cover): IO[AlbumRepository.CreateResult] =
-        refs.creations.update(_.appended((album = album, cover = cover))).as(createResult)
+        refs.creations.update(_.appended((album = album, cover = cover))).as(albums.create)
 
       override def readPlanning(id: AlbumId): IO[AlbumRepository.PlanningResult] =
         new AssertionError("Unexpected planning read").raiseError[IO, AlbumRepository.PlanningResult]
 
       override def rename(id: AlbumId, title: AlbumTitle): IO[AlbumRepository.RenameResult] =
-        refs.renames.update(_.appended((album = id, title = title))).as(renameResult)
-    AlbumManager.make(albums, templates, pageSize)
+        refs.renames.update(_.appended((album = id, title = title))).as(albums.rename)
+    AlbumManager.make(repository, templates, pageSize)
+
+  final private case class AlbumReplies(
+      pagesByOffset: Map[Int, AlbumRepository.ListResult] =
+        Map(0 -> AlbumRepository.ListResult.Listed(AlbumPageSlice(totalAlbums = 0, albums = Vector.empty[AlbumRepository.Metadata]))),
+      create: AlbumRepository.CreateResult = AlbumRepository.CreateResult.Created,
+      rename: AlbumRepository.RenameResult = AlbumRepository.RenameResult.NotFound,
+      synopsis: AlbumRepository.SaveSynopsisResult = AlbumRepository.SaveSynopsisResult.NotFound,
+      authors: AlbumRepository.SaveAuthorsResult = AlbumRepository.SaveAuthorsResult.NotFound
+  )
+
+  private given Clock[IO]       = clockAt(createdAt)
+  private given IdGenerator[IO] = IdGenerator.make[IO]
+
+  private def clockAt(instant: Instant): Clock[IO] = new Clock[IO]:
+    override def readInstant: IO[Instant] = instant.pure[IO]
+
+  private def idsFrom(next: IO[UUID]): IdGenerator[IO] = new IdGenerator[IO]:
+    override def generateId: IO[UUID] = next

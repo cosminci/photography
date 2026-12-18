@@ -16,10 +16,10 @@ private[album] object InDesignBookEncoder:
         "formatVersion" -> Json.fromInt(1),
         "album"         -> Json.obj(
           "id"       -> encodeText(book.album.id.value.toString),
-          "title"    -> encodeText(book.album.title),
-          "year"     -> Json.fromInt(book.album.year),
-          "synopsis" -> encodeText(book.album.synopsis),
-          "authors"  -> Json.fromValues(Author.values.toVector.filter(book.album.authors.contains).map(encodeAuthor))
+          "title"    -> encodeText(book.album.details.title),
+          "year"     -> Json.fromInt(book.album.details.year),
+          "synopsis" -> encodeText(book.album.details.synopsis),
+          "authors"  -> Json.fromValues(Author.values.toVector.filter(book.album.details.authors.contains).map(encodeAuthor))
         ),
         "sources"  -> Json.fromValues(book.photos.map(encodePhoto)),
         "interior" -> Json.obj(
@@ -37,15 +37,17 @@ private[album] object InDesignBookEncoder:
         "warnings" -> Json.fromValues(warnings.map(encodeIssue))
       )
 
-  private def encodePhoto(photo: Photo) = Json.obj(
-    "id"       -> encodeText(photo.id.value.toString),
-    "source"   -> encodeText(photo.original.source),
-    "filename" -> encodeText(photo.original.filename),
-    "hash"     -> encodeText(photo.metadata.hash),
-    "width"    -> Json.fromInt(photo.metadata.dimensions.width),
-    "height"   -> Json.fromInt(photo.metadata.dimensions.height),
-    "caption"  -> photo.maybeCaption.fold(Json.Null)(encodeText)
-  )
+  private def encodePhoto(photo: Photo) =
+    val original = photo.original
+    Json.obj(
+      "id"       -> encodeText(photo.id.value.toString),
+      "source"   -> encodeText(original.location.source),
+      "filename" -> encodeText(original.location.filename),
+      "hash"     -> encodeText(original.metadata.hash),
+      "width"    -> Json.fromInt(original.metadata.dimensions.width),
+      "height"   -> Json.fromInt(original.metadata.dimensions.height),
+      "caption"  -> photo.maybeCaption.fold(Json.Null)(encodeText)
+    )
 
   private def encodeSpread(spread: Spread) =
     val (kind, maybeTextBox) = spread match
@@ -91,7 +93,8 @@ private[album] object InDesignBookEncoder:
   )
 
   private def encodeChapter(chapter: Chapter) =
-    val countries = chapter.destination.countries.toList.map: country =>
+    val metadata  = chapter.metadata
+    val countries = metadata.destination.countries.toList.map: country =>
       Json.obj(
         "code" -> encodeText(country.code),
         "name" -> encodeText(country.name),
@@ -106,12 +109,12 @@ private[album] object InDesignBookEncoder:
         "lensIds"  -> Json.fromValues(lenses.map(id => encodeText(id.value.toString)))
       )
     Json.obj(
-      "id"          -> encodeText(chapter.id.value.toString),
-      "name"        -> encodeText(chapter.destination.name),
-      "description" -> encodeText(chapter.description),
+      "id"          -> encodeText(metadata.id.value.toString),
+      "name"        -> encodeText(metadata.destination.name),
+      "description" -> encodeText(metadata.description),
       "opening"     -> encodeText(chapter.opening.id.value.toString),
-      "firstDay"    -> encodeText(chapter.period.firstDay.toString),
-      "days"        -> Json.fromLong(chapter.period.days),
+      "firstDay"    -> encodeText(metadata.period.firstDay.toString),
+      "days"        -> Json.fromLong(metadata.period.days),
       "countries"   -> Json.fromValues(countries),
       "gear"        -> Json.fromValues(gear)
     )
@@ -138,8 +141,8 @@ private[album] object InDesignBookEncoder:
       "spineOwner"   -> encodeText(spineOwner),
       "frontSlot"    -> encodeText(composition.cover.front.id.value.toString),
       "backSlot"     -> encodeText(composition.cover.back.id.value.toString),
-      "frontFrame"   -> encodeFrame(PrintFrame(front.x, y = 0.0, front.width, front.height)),
-      "backFrame"    -> encodeFrame(PrintFrame(back.x, y = 0.0, back.width, back.height)),
+      "frontFrame"   -> encodeFrame(front),
+      "backFrame"    -> encodeFrame(back),
       "placements"   -> Json.fromValues(placements)
     )
 

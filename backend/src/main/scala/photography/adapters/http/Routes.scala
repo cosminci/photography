@@ -56,12 +56,12 @@ object Routes:
                       Response[F](Status.NotFound).withEntity(Map("code" -> "photo_not_found"))
                     case EditingGuard.Result.Failed() =>
                       Response[F](Status.InternalServerError).withEntity(Map("code" -> "service_failure"))
-                    case EditingGuard.Result.Blocked(owner, alias) =>
+                    case EditingGuard.Result.Blocked(owner) =>
                       Response[F](Status.Conflict).withEntity {
                         Map[String, String](
                           "code"    -> "target_locked",
-                          "ownerId" -> owner.value.toString,
-                          "alias"   -> alias
+                          "ownerId" -> owner.id.value.toString,
+                          "alias"   -> owner.alias
                         )
                       }
     val routes: HttpRoutes[F] = Kleisli(request => OptionT(definitions.routes.lift(request).traverse(route => serve(request, route))))

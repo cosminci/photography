@@ -152,9 +152,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
     val empty          = PhotoInventoryReader.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId])
     val completed      = PhotoManager.RefreshResult(unsupportedCount = 2, issues = Vector(PhotoManager.Issue.Undecodable(filename = "bad.jpg")))
     val idleProcessing = parseJson("""{"state":"idle","unsupportedCount":0,"skippedCount":0,"issues":[]}""")
-    val launchFailed   = parseJson("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
-      "issues":[{"stage":"scheduling","code":"scheduling_failed","filename":null}]}""")
-    val uncertain = parseJson("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
+    val uncertain      = parseJson("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
       "issues":[{"stage":"persistence","code":"persistence_failed","filename":null}]}""")
     val skipped = parseJson("""{"state":"completed","unsupportedCount":2,"skippedCount":1,
       "issues":[{"stage":"read","code":"undecodable","filename":"bad.jpg"}]}""")
@@ -162,7 +160,6 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       (ImportStatus.Idle, idleProcessing),
       (ImportStatus.Queued, idleProcessing.deepMerge(parseJson("""{"state":"queued"}"""))),
       (ImportStatus.Running, idleProcessing.deepMerge(parseJson("""{"state":"running"}"""))),
-      (ImportStatus.LaunchFailed, launchFailed),
       (ImportStatus.Uncertain, uncertain),
       (ImportStatus.Finished(completed), skipped)
     )
@@ -234,8 +231,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
       val photo                   = Photo(
         PhotoId(new UUID(0L, 82L)),
         chapter,
-        OriginalPhotoLocation(source = "/private/originals", filename = "one.jpg"),
-        metadata,
+        OriginalPhoto(OriginalPhotoLocation(source = "/private/originals", filename = "one.jpg"), metadata),
         thumbnail,
         maybeCaption = maybeCaption
       )

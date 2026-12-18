@@ -105,10 +105,10 @@ object AlbumManager:
         backId    <- IdGenerator[F].generateId.map(CoverSlotId(_))
         createdAt <- Clock[F].readInstant.map(_.truncatedTo(ChronoUnit.MILLIS))
       yield
-        val start = Spread.AlbumStart(spreadId, template.id, photoSlots = photos, textSlot = text, placements = Vector.empty[SpreadPlacement])
-        val album =
-          Album(albumId, year = year, title = title, synopsis = "", Author.all, createdAt = createdAt, start, chapters = Vector.empty[Chapter])
-        val cover = Cover(albumId, SpineOwner.Front, front = CoverSlot(frontId), back = CoverSlot(backId))
+        val start   = Spread.AlbumStart(spreadId, template.id, photoSlots = photos, textSlot = text, placements = Vector.empty[SpreadPlacement])
+        val details = AlbumDetails(year, title, synopsis = "", Author.all, createdAt)
+        val album   = Album(albumId, details, start, chapters = Vector.empty[Chapter])
+        val cover   = Cover(albumId, SpineOwner.Front, front = CoverSlot(frontId), back = CoverSlot(backId))
         (album, cover)
 
   final case class AlbumPage(albums: Vector[AlbumRepository.Metadata], page: Int, pageSize: Int, totalAlbums: Long, totalPages: Int)

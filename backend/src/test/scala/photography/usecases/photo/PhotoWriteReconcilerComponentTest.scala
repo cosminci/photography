@@ -34,7 +34,7 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
     .fold(message => fail(message), identity)
   private val thumbnail = Thumbnail(fresh, version = "v", thumbnailMetadata)
   private val photo     =
-    Photo(photoId, chapter, OriginalPhotoLocation(source = "/photos", filename = "one.jpg"), metadata, thumbnail, maybeCaption = None)
+    Photo(photoId, chapter, OriginalPhoto(OriginalPhotoLocation(source = "/photos", filename = "one.jpg"), metadata), thumbnail, maybeCaption = None)
   private val error = new RuntimeException("boundary failed")
 
   test("should resolve only known unused locations and preserve every current chapter reference"):
@@ -187,9 +187,9 @@ final class PhotoWriteReconcilerComponentTest extends CatsEffectSuite:
         else new AssertionError(s"Unexpected reconciliation chapter $id").raiseError[IO, PhotoRepository.ListResult]
       override def save(value: Photo): IO[PhotoRepository.WriteResult] =
         new AssertionError("Unexpected publication").raiseError[IO, PhotoRepository.WriteResult]
-      override def remove(id: PhotoId): IO[PhotoRepository.WriteResult] =
-        new AssertionError("Unexpected photo removal").raiseError[IO, PhotoRepository.WriteResult]
-      override def recordWrite(intent: PhotoWriteIntent): IO[PhotoRepository.RecordWriteResult] =
+      override def retire(intent: PhotoWriteIntent.Retirement): IO[PhotoRepository.WriteResult] =
+        new AssertionError("Unexpected photo retirement").raiseError[IO, PhotoRepository.WriteResult]
+      override def recordWrite(intent: PhotoWriteIntent.Publication): IO[PhotoRepository.RecordWriteResult] =
         new AssertionError("Unexpected evidence creation").raiseError[IO, PhotoRepository.RecordWriteResult]
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult] =
         refs.journalCompletions.update(_ :+ id).as(completing)

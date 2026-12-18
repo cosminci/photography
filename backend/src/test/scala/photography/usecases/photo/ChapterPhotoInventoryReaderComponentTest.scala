@@ -22,7 +22,6 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
       (status = Status.Idle, state = ChapterPhotoInventoryReader.ProcessingState.Idle, unsupported = 0, skipped = 0),
       (status = Status.Queued, state = ChapterPhotoInventoryReader.ProcessingState.Queued, unsupported = 0, skipped = 0),
       (status = Status.Running, state = ChapterPhotoInventoryReader.ProcessingState.Running, unsupported = 0, skipped = 0),
-      (status = Status.LaunchFailed, state = ChapterPhotoInventoryReader.ProcessingState.Failed, unsupported = 0, skipped = 0),
       (status = Status.Uncertain, state = ChapterPhotoInventoryReader.ProcessingState.Failed, unsupported = 0, skipped = 0),
       (status = completed, state = ChapterPhotoInventoryReader.ProcessingState.Completed, unsupported = 3, skipped = 2),
       (status = failed, state = ChapterPhotoInventoryReader.ProcessingState.Failed, unsupported = 3, skipped = 2)

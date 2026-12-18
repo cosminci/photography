@@ -2364,8 +2364,7 @@
                     "generation",
                     "storage",
                     "persistence",
-                    "cleanup",
-                    "scheduling"
+                    "cleanup"
                   ]
                 },
                 "code": {
@@ -2376,8 +2375,7 @@
                     "encoding_failed",
                     "storage_failed",
                     "persistence_failed",
-                    "cleanup_failed",
-                    "scheduling_failed"
+                    "cleanup_failed"
                   ]
                 },
                 "filename": {

@@ -84,10 +84,10 @@ object PhotosApi:
       val url       = s"/thumbnails/${thumbnail.location.value}/${thumbnail.version}.jpg"
       Json.obj(
         "id"            -> Json.fromString(photo.id.value.toString),
-        "filename"      -> Json.fromString(photo.original.filename),
-        "capturedLocal" -> photo.metadata.maybeCapturedLocal.fold(Json.Null)(value => Json.fromString(value.toString)),
-        "width"         -> Json.fromInt(photo.metadata.dimensions.width),
-        "height"        -> Json.fromInt(photo.metadata.dimensions.height),
+        "filename"      -> Json.fromString(photo.original.location.filename),
+        "capturedLocal" -> photo.original.metadata.maybeCapturedLocal.fold(Json.Null)(value => Json.fromString(value.toString)),
+        "width"         -> Json.fromInt(photo.original.metadata.dimensions.width),
+        "height"        -> Json.fromInt(photo.original.metadata.dimensions.height),
         "caption"       -> photo.maybeCaption.fold(Json.Null)(Json.fromString),
         "thumbnail"     -> Json.obj(
           "url"    -> Json.fromString(url),
@@ -107,11 +107,10 @@ object PhotosApi:
       val issues = execution.status match
         case ChapterPhotoImporter.Status.Finished(result) => result.issues
         case _                                            => Vector.empty[PhotoManager.Issue]
-      val scheduling = execution.status match
-        case ChapterPhotoImporter.Status.LaunchFailed => Vector(encodeIssue(stage = "scheduling", code = "scheduling_failed", maybeFilename = None))
-        case ChapterPhotoImporter.Status.Uncertain    => Vector(encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None))
-        case _                                        => Vector.empty[Json]
-      val failures = issues.map(encodeImportIssue) ++ execution.retirementIssues.map(encodeRetirementIssue) ++ scheduling
+      val uncertainty = execution.status match
+        case ChapterPhotoImporter.Status.Uncertain => Vector(encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None))
+        case _                                     => Vector.empty[Json]
+      val failures = issues.map(encodeImportIssue) ++ execution.retirementIssues.map(encodeRetirementIssue) ++ uncertainty
       Json.obj(
         "state"            -> Json.fromString(state),
         "unsupportedCount" -> Json.fromInt(snapshot.unsupportedCount),

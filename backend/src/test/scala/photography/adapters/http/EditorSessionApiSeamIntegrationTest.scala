@@ -27,18 +27,20 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   private val activeConnection  = EditorConnection(SessionId(new UUID(0L, 10L)), TabId(UUID.fromString(tab)), ConnectionGeneration(new UUID(0L, 11L)))
   private val registeredSession = EditorSession(
     activeConnection.session,
-    EditorId(UUID.fromString(owner)),
-    "Cosmin",
-    0.seconds,
-    30.seconds,
+    Editor(EditorId(UUID.fromString(owner)), "Cosmin"),
+    SessionLease(0.seconds, 30.seconds),
     activeConnection.some,
     TargetRevision.initial
   )
 
   test("should encode registration contention and binding rejection from the session port"):
     val refs   = Refs()
-    val routes = buildApi(refs, registration = RegisterResult.CredentialRequired, binding = BindResult.StaleSession)
-    val app    = PublicRoutes(routes).orNotFound
+    val routes = buildApi(
+      refs,
+      profile = ProfileReplies(registration = RegisterResult.CredentialRequired),
+      connections = ConnectionReplies(binding = BindResult.StaleSession)
+    )
+    val app = PublicRoutes(routes).orNotFound
 
     val expectedEvents = Vector(ServerSentEvent(data = """{"code":"stale_session"}""".some, eventType = "session_lost".some))
     for
@@ -47,9 +49,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     yield assertEquals(events, expectedEvents)
 
   test("should encode a blocked binding without exposing credentials or acquiring a stream"):
-    val blocked = BindResult.Blocked(registeredSession.owner, registeredSession.alias)
+    val blocked = BindResult.Blocked(registeredSession.editor)
     val refs    = Refs()
-    val app     = PublicRoutes(buildApi(refs, binding = blocked)).orNotFound
+    val app     = PublicRoutes(buildApi(refs, connections = ConnectionReplies(binding = blocked))).orNotFound
 
     for
       events     <- readTypedBindingEvents(app)
@@ -104,18 +106,19 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { case (failure, code) =>
     test(s"should preserve $failure across session and target requests and stream loss"):
       TestControl.executeEmbed {
-        val routes = buildApi(
-          Refs(),
-          sessionRead = ReadResult.Rejected(failure),
+        val profile     = ProfileReplies(read = ReadResult.Rejected(failure), rename = RenameResult.Rejected(failure))
+        val connections = ConnectionReplies(
           heartbeat = HeartbeatResult.Rejected(failure),
-          renameResult = RenameResult.Rejected(failure),
           unbinding = UnbindResult.Rejected(failure),
-          ownershipChanges = Stream.emit(OwnershipChangeResult.Rejected(failure)),
-          selection = SelectResult.Rejected(failure),
-          targetRead = ReadTargetResult.Rejected(failure),
-          renewal = RenewTargetResult.Rejected(failure),
-          releaseResult = ReleaseResult.Rejected(failure)
+          ownershipChanges = Stream.emit(OwnershipChangeResult.Rejected(failure))
         )
+        val grants = GrantReplies(
+          selection = SelectResult.Rejected(failure),
+          read = ReadTargetResult.Rejected(failure),
+          renewal = RenewTargetResult.Rejected(failure),
+          release = ReleaseResult.Rejected(failure)
+        )
+        val routes   = buildApi(Refs(), profile, connections, grants)
         val app      = PublicRoutes(routes).orNotFound
         val requests = Vector(
           buildConnectedRequest(Method.GET, suffix = ""),
@@ -140,8 +143,8 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   test("should translate requests and scope exact-generation cleanup through the substituted session port"):
     TestControl.executeEmbed {
       val refs           = Refs()
-      val renameResult   = RenameResult.Renamed(registeredSession.copy(alias = "Mara"))
-      val app            = PublicRoutes(buildApi(refs, renameResult = renameResult)).orNotFound
+      val renameResult   = RenameResult.Renamed(registeredSession.copy(editor = registeredSession.editor.copy(alias = "Mara")))
+      val app            = PublicRoutes(buildApi(refs, profile = ProfileReplies(rename = renameResult))).orNotFound
       val registration   = buildRegistrationRequest("Cosmin").putHeaders("X-Editor-Session" -> registeredSession.id.value.toString)
       val invalidAliases = Vector(
         buildRenameRequest(" "),
@@ -152,7 +155,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       for
         registered           <- app.run(registration)
         registeredBody       <- registered.as[Json]
-        response             <- app.run(buildBindingRequest(registeredSession.id, tab))
+        response             <- app.run(bindingRequest)
         before               <- refs.bindings.get
         events               <- response.body.through(ServerSentEvent.decoder[IO]).take(3).compile.toVector
         elapsed              <- IO.monotonic
@@ -169,25 +172,21 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
         aliases              <- refs.renames.get
         unbindings           <- refs.unbindings.get
       yield
-        assertEquals(registered.status, Status.Ok)
+        val operationStatuses = Vector(registered.status, read.status, heartbeat.status, renamed.status, departure.status)
+        val noStoreResponses  = Vector(renamed, departure, response).map(_.headers.get(CIString("Cache-Control")).map(_.head.value))
+        assertEquals(operationStatuses, Vector.fill(5)(Status.Ok))
+        assertEquals(noStoreResponses, Vector.fill(3)("no-store".some))
         assertEquals(before, Vector.empty)
-        assertEquals(registrations, Vector(Registration(registeredSession.owner, registeredSession.alias, registeredSession.id.some)))
+        assertEquals(registrations, Vector(Registration(registeredSession.editor, registeredSession.id.some)))
         assertEquals(bindings, Vector(Binding(registeredSession.id, activeConnection.tab)))
         assertEquals(heartbeats, Vector(activeConnection))
         assertEquals(aliases, Vector(Rename(activeConnection, alias = "Mara")))
         assertEquals(unbindings, Vector(activeConnection, activeConnection))
-        assertEquals(read.status, Status.Ok)
-        assertEquals(heartbeat.status, Status.Ok)
-        assertEquals(renamed.status, Status.Ok)
         assertEquals(renamedBody, registeredBody.deepMerge(Json.obj("alias" -> Json.fromString("Mara"))))
-        assertEquals(renamed.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
         assertEquals(invalidAliasStatuses, Vector.fill(3)(Status.BadRequest))
-        assertEquals(departure.status, Status.Ok)
         assertEquals(departureBody, Json.obj("released" -> Json.True))
-        assertEquals(departure.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
         assertEquals(elapsed, 1.second)
         assertEquals(response.contentType.map(_.mediaType), MediaType.`text/event-stream`.some)
-        assertEquals(response.headers.get(CIString("Cache-Control")).map(_.head.value), "no-store".some)
         assertEquals(response.headers.get(CIString("X-Accel-Buffering")).map(_.head.value), "no".some)
         val expectedEvents = Vector(
           boundEvent,
@@ -217,14 +216,14 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
 
       TestControl.executeEmbed {
         val refs   = Refs()
-        val routes = buildApi(
-          refs,
+        val grants = GrantReplies(
           selection = SelectResult.Owned(lock, revision),
-          targetRead = ReadTargetResult.Current(revision, lock.some),
+          read = ReadTargetResult.Current(revision, lock.some),
           renewal = RenewTargetResult.Renewed(lock),
-          releaseResult = ReleaseResult.Released(revision.next)
+          release = ReleaseResult.Released(revision.next)
         )
-        val app = PublicRoutes(routes).orNotFound
+        val routes = buildApi(refs, grants = grants)
+        val app    = PublicRoutes(routes).orNotFound
 
         for
           selectionResponse <- app.run(buildTargetRequest(Method.PUT).withEntity(encodeSelection(kind, revision = "0")))
@@ -255,13 +254,10 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
   test("should expose public contention and the advanced transition without another owner's private grant"):
     val revision = TargetRevision.initial.next
     TestControl.executeEmbed {
-      val refs   = Refs()
-      val routes = buildApi(
-        refs,
-        selection = SelectResult.Blocked(blockingOwner, alias = "Other browser", 12.seconds, revision),
-        targetRead = ReadTargetResult.Current(revision, maybeLock = None)
-      )
-      val app = PublicRoutes(routes).orNotFound
+      val refs    = Refs()
+      val blocked = SelectResult.Blocked(Editor(blockingOwner, "Other browser"), 12.seconds, revision)
+      val routes  = buildApi(refs, grants = GrantReplies(selection = blocked, read = ReadTargetResult.Current(revision, maybeLock = None)))
+      val app     = PublicRoutes(routes).orNotFound
 
       for
         selectionResponse <- app.run(buildTargetRequest(Method.PUT).withEntity(encodeSelection("spread", revision = "0")))
@@ -330,7 +326,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     TestControl.executeEmbed {
       val refs = Refs()
       TargetRevision.from(BigInt(decimal)).liftTo[IO](new AssertionError("Expected valid revision")).flatMap { revision =>
-        val app = PublicRoutes(buildApi(refs, selection = SelectResult.Owned(lock, revision.next))).orNotFound
+        val app = PublicRoutes(buildApi(refs, grants = GrantReplies(selection = SelectResult.Owned(lock, revision.next)))).orNotFound
 
         for
           _                 <- IO.sleep(2.seconds)
@@ -348,7 +344,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
       }
     }
 
-  final private case class Registration(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId])
+  final private case class Registration(editor: Editor, maybeSession: Option[SessionId])
   final private case class Binding(session: SessionId, tab: TabId)
   final private case class Rename(connection: EditorConnection, alias: EditorAlias)
   final private case class Selection(connection: EditorConnection, revision: TargetRevision, target: EditingTarget)
@@ -371,9 +367,9 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     Request[IO](Method.POST, Uri.unsafeFromString(base))
       .withEntity(Json.obj("editorId" -> Json.fromString(owner), "alias" -> Json.fromString(alias)))
 
-  private def buildBindingRequest(session: SessionId, tabId: String) =
-    Request[IO](uri = Uri.unsafeFromString(s"$base/events"))
-      .putHeaders("X-Editor-Session" -> session.value.toString, "X-Editor-Tab" -> tabId)
+  private def bindingRequest =
+    val events = Uri.unsafeFromString(s"$base/events")
+    Request[IO](uri = events).putHeaders("X-Editor-Session" -> registeredSession.id.value.toString, "X-Editor-Tab" -> tab)
 
   private def buildConnectedRequest(method: Method, suffix: String) =
     Request[IO](method, Uri.unsafeFromString(base + suffix)).putHeaders(
@@ -386,8 +382,7 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
     buildConnectedRequest(Method.PATCH, suffix = "").withEntity(Json.obj("alias" -> Json.fromString(alias)))
 
   private def readTypedBindingEvents(app: HttpApp[IO]) =
-    val request = buildBindingRequest(registeredSession.id, tab)
-    app.run(request).flatMap(_.body.through(ServerSentEvent.decoder[IO]).filter(_.eventType.nonEmpty).compile.toVector)
+    app.run(bindingRequest).flatMap(_.body.through(ServerSentEvent.decoder[IO]).filter(_.eventType.nonEmpty).compile.toVector)
 
   private def boundEvent =
     val connection = Json.obj(
@@ -430,49 +425,49 @@ final class EditorSessionApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildApi(
       refs: Refs,
-      registration: RegisterResult = RegisterResult.Ready(registeredSession),
-      binding: BindResult = BindResult.Active(activeConnection),
-      sessionRead: ReadResult = ReadResult.Current(registeredSession),
-      heartbeat: HeartbeatResult = HeartbeatResult.Alive(registeredSession),
-      renameResult: RenameResult = RenameResult.Renamed(registeredSession),
-      unbinding: UnbindResult = UnbindResult.Released,
-      ownershipChanges: Stream[IO, OwnershipChangeResult] = Stream.emit(OwnershipChangeResult.Changed) ++ Stream.never[IO],
-      selection: SelectResult = SelectResult.Owned(defaultLock, TargetRevision.initial.next),
-      targetRead: ReadTargetResult = ReadTargetResult.Current(TargetRevision.initial, maybeLock = None),
-      renewal: RenewTargetResult = RenewTargetResult.Renewed(defaultLock),
-      releaseResult: ReleaseResult = ReleaseResult.Released(TargetRevision.initial.next)
+      profile: ProfileReplies = ProfileReplies(),
+      connections: ConnectionReplies = ConnectionReplies(),
+      grants: GrantReplies = GrantReplies()
   ) =
-    val sessions = new EditorSessionManager[IO]:
+    val manager = new EditorSessionManager[IO]:
       override def rename(connection: EditorConnection, alias: EditorAlias): IO[RenameResult] =
-        refs.renames.update(_ :+ Rename(connection, alias)).as(renameResult)
-      override def authorizeConnection(connection: EditorConnection): IO[ConnectionAuthorizationResult] =
-        new AssertionError("Unexpected connection admission").raiseError[IO, ConnectionAuthorizationResult]
-      override def register(owner: EditorId, alias: EditorAlias, maybeSession: Option[SessionId]): IO[RegisterResult] =
-        refs.registrations.update(_ :+ Registration(owner, alias, maybeSession)).as(registration)
+        refs.renames.update(_ :+ Rename(connection, alias)).as(profile.rename)
+      override def register(editor: Editor, maybeSession: Option[SessionId]): IO[RegisterResult] =
+        refs.registrations.update(_ :+ Registration(editor, maybeSession)).as(profile.registration)
       override def bind(session: SessionId, tab: TabId): IO[BindResult] =
-        refs.bindings.update(_ :+ Binding(session, tab)).as(binding)
+        refs.bindings.update(_ :+ Binding(session, tab)).as(connections.binding)
       override def unbind(connection: EditorConnection): IO[UnbindResult] =
-        refs.unbindings.update(_ :+ connection).as(unbinding)
+        refs.unbindings.update(_ :+ connection).as(connections.unbinding)
       override def recordHeartbeat(connection: EditorConnection): IO[HeartbeatResult] =
-        refs.heartbeats.update(_ :+ connection).as(heartbeat)
+        refs.heartbeats.update(_ :+ connection).as(connections.heartbeat)
       override def read(connection: EditorConnection): IO[ReadResult] =
-        if connection === activeConnection then sessionRead.pure[IO] else rejectUnexpectedSessionOperation
+        if connection === activeConnection then profile.read.pure[IO] else rejectUnexpectedSessionOperation
       override def subscribeToOwnershipChanges(connection: EditorConnection): Stream[IO, OwnershipChangeResult] =
-        if connection === activeConnection then ownershipChanges else Stream.eval(rejectUnexpectedSessionOperation[OwnershipChangeResult])
+        if connection === activeConnection then connections.ownershipChanges else Stream.eval(rejectUnexpectedSessionOperation[OwnershipChangeResult])
       override def select(connection: EditorConnection, revision: TargetRevision, target: EditingTarget): IO[SelectResult] =
-        refs.selections.update(_ :+ Selection(connection, revision, target)).as(selection)
+        refs.selections.update(_ :+ Selection(connection, revision, target)).as(grants.selection)
       override def release(connection: EditorConnection, revision: TargetRevision, grant: GrantId): IO[ReleaseResult] =
-        refs.releases.update(_ :+ Release(connection, revision, grant)).as(releaseResult)
+        refs.releases.update(_ :+ Release(connection, revision, grant)).as(grants.release)
       override def renewTarget(connection: EditorConnection, grant: GrantId): IO[RenewTargetResult] =
-        refs.renewals.update(_ :+ Renewal(connection, grant)).as(renewal)
+        refs.renewals.update(_ :+ Renewal(connection, grant)).as(grants.renewal)
       override def readTarget(connection: EditorConnection): IO[ReadTargetResult] =
-        if connection === activeConnection then targetRead.pure[IO]
-        else rejectUnexpectedSessionOperation
-      override def authorizeTarget(connection: EditorConnection, target: EditingTarget, grant: GrantId): IO[AuthorizationResult] =
-        new AssertionError("Unexpected target admission").raiseError[IO, AuthorizationResult]
-      override def authorizeAffected(
-          connection: EditorConnection,
-          targets: Set[EditingTarget],
-          maybeGrant: Option[GrantId]
-      ): IO[AuthorizationResult] = new AssertionError("Unexpected shared admission").raiseError[IO, AuthorizationResult]
-    EditorSessionApi.make(sessions)
+        if connection === activeConnection then grants.read.pure[IO] else rejectUnexpectedSessionOperation
+    EditorSessionApi.make(manager)
+
+  final private case class ProfileReplies(
+      registration: RegisterResult = RegisterResult.Ready(registeredSession),
+      read: ReadResult = ReadResult.Current(registeredSession),
+      rename: RenameResult = RenameResult.Renamed(registeredSession)
+  )
+  final private case class ConnectionReplies(
+      binding: BindResult = BindResult.Active(activeConnection),
+      heartbeat: HeartbeatResult = HeartbeatResult.Alive(registeredSession),
+      unbinding: UnbindResult = UnbindResult.Released,
+      ownershipChanges: Stream[IO, OwnershipChangeResult] = Stream.emit(OwnershipChangeResult.Changed) ++ Stream.never[IO]
+  )
+  final private case class GrantReplies(
+      selection: SelectResult = SelectResult.Owned(defaultLock, TargetRevision.initial.next),
+      read: ReadTargetResult = ReadTargetResult.Current(TargetRevision.initial, maybeLock = None),
+      renewal: RenewTargetResult = RenewTargetResult.Renewed(defaultLock),
+      release: ReleaseResult = ReleaseResult.Released(TargetRevision.initial.next)
+  )

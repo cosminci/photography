@@ -33,10 +33,10 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
       placements = Vector.empty[SpreadPlacement]
     )
   private val album =
-    val createdAt         = Instant.parse("2026-10-24T10:00:00.123Z")
-    val title: AlbumTitle = "Journey of the Shepherds 2026"
-    Album(id, year = 2026, title, synopsis = "A synopsis", authors = Author.all, createdAt, albumStart, chapters = Vector.empty[Chapter])
-  private val albumMetadata = AlbumRepository.Metadata(album.id, album.year, album.title, album.synopsis, album.authors, album.createdAt)
+    val createdAt = Instant.parse("2026-10-24T10:00:00.123Z")
+    val details   = AlbumDetails(year = 2026, title = "Journey of the Shepherds 2026", synopsis = "A synopsis", authors = Author.all, createdAt)
+    Album(id, details, albumStart, chapters = Vector.empty[Chapter])
+  private val albumMetadata = AlbumRepository.Metadata(album.id, album.details)
   private val metadata      = s"""{"id":"${id.value}","year":2026,"title":"Journey of the Shepherds 2026","createdAt":"2026-10-24T10:00:00.123Z"}"""
   private val albumPath     = s"/api/albums/${id.value}"
   private val maybeJsonMediaType = MediaType.application.json.some
@@ -49,11 +49,11 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   private val grant = GrantId(new UUID(0L, 13L))
 
   Vector("Cluj — 山\nSecond line", "", " \t\n ").foreach { text =>
-    val savedAlbum = albumMetadata.copy(synopsis = text)
+    val savedAlbum = albumMetadata.copy(details = albumMetadata.details.copy(synopsis = text))
     val result     = SaveSynopsisResult.Saved(savedAlbum)
     test(s"should deliver ${result.productPrefix} synopsis with exact text ${Json.fromString(text).noSpaces}"):
       val refs          = Refs()
-      val routes        = buildApi(refs, synopsisResult = result)
+      val routes        = buildApi(refs, albums = AlbumReplies(synopsis = result))
       val authors       = Json.arr(Json.fromString("Cosmin"), Json.fromString("Mara"), Json.fromString("Iacob"))
       val updatedFields = Json.obj("synopsis" -> Json.fromString(text), "authors" -> authors)
       val expected      = parseJson(metadata).deepMerge(updatedFields)
@@ -71,12 +71,12 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val selected              = Author.values.toVector.filter(selection.contains)
     val encodedAuthors        = Json.arr(selected.map(encodeAuthor)*)
     val authors: AlbumAuthors = selection.refineUnsafe
-    val result                = SaveAuthorsResult.Saved(albumMetadata.copy(authors = authors))
+    val result                = SaveAuthorsResult.Saved(albumMetadata.copy(details = albumMetadata.details.copy(authors = authors)))
     test(s"should deliver ${result.productPrefix} authors ${encodedAuthors.noSpaces} in canonical display order"):
       val refs        = Refs()
-      val routes      = buildApi(refs, authorsResult = result)
+      val routes      = buildApi(refs, albums = AlbumReplies(authors = result))
       val requestBody = Json.obj("authors" -> Json.arr(selected.reverse.map(encodeAuthor)*))
-      val expected    = parseJson(metadata).deepMerge(Json.obj("synopsis" -> Json.fromString(album.synopsis), "authors" -> encodedAuthors))
+      val expected    = parseJson(metadata).deepMerge(Json.obj("synopsis" -> Json.fromString(album.details.synopsis), "authors" -> encodedAuthors))
 
       for
         response <- send(routes, Method.PUT, path = s"$albumPath/authors", body = requestBody.noSpaces)
@@ -93,7 +93,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   ).foreach { scenario =>
     test(s"should deliver synopsis ${scenario.result} without retry"):
       val refs   = Refs()
-      val routes = buildApi(refs, synopsisResult = scenario.result)
+      val routes = buildApi(refs, albums = AlbumReplies(synopsis = scenario.result))
 
       for
         response <- send(routes, Method.PUT, path = s"$albumPath/synopsis", body = """{"text":"once"}""")
@@ -112,7 +112,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     test(s"should deliver authors ${scenario.result} without retry"):
       val refs                   = Refs()
       val selected: AlbumAuthors = Set(Author.Mara).refineUnsafe
-      val routes                 = buildApi(refs, authorsResult = scenario.result)
+      val routes                 = buildApi(refs, albums = AlbumReplies(authors = scenario.result))
 
       for
         response <- send(routes, Method.PUT, path = s"$albumPath/authors", body = """{"authors":["Mara"]}""")
@@ -170,8 +170,8 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   test("should read complete lightweight album metadata without invoking an aggregate operation"):
     val savedSynopsis                 = "Ș 日本語\nSecond line"
     val selectedAuthors: AlbumAuthors = Set(Author.Mara).refineUnsafe
-    val savedMetadata                 = AlbumRepository.Metadata(album.id, album.year, album.title, savedSynopsis, selectedAuthors, album.createdAt)
-    val routes                        = buildApi(Refs(), metadataResult = AlbumRepository.MetadataResult.Found(savedMetadata))
+    val savedMetadata                 = AlbumRepository.Metadata(album.id, album.details.copy(synopsis = savedSynopsis, authors = selectedAuthors))
+    val routes                        = buildApi(Refs(), metadata = AlbumRepository.MetadataResult.Found(savedMetadata))
     val encodedSynopsis               = Json.fromString(value = savedSynopsis).noSpaces
     val expected                      = parseJson(
       s"""{"id":"${id.value}","year":2026,"title":"Journey of the Shepherds 2026",
@@ -190,14 +190,14 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     val expected = ApiResponse(Status.NotFound, maybeJsonMediaType, parseJson("""{"code":"album_not_found"}""").some)
 
     for
-      missingResponse <- send(buildApi(Refs(), metadataResult = AlbumRepository.MetadataResult.NotFound), Method.GET, albumPath, body = "")
+      missingResponse <- send(buildApi(Refs(), metadata = AlbumRepository.MetadataResult.NotFound), Method.GET, albumPath, body = "")
       invalidResponse <- send(buildApi(Refs()), Method.GET, "/api/albums/1-1-1-1-1", body = "")
     yield
       assertEquals(missingResponse, expected)
       assertEquals(invalidResponse, expected)
 
   test("should expose metadata database failures rather than empty successful responses"):
-    val routes = buildApi(Refs(), metadataResult = AlbumRepository.MetadataResult.Failed(AlbumRepository.Failure.DatabaseFailure))
+    val routes = buildApi(Refs(), metadata = AlbumRepository.MetadataResult.Failed(AlbumRepository.Failure.DatabaseFailure))
 
     send(routes, Method.GET, albumPath, body = "").map: response =>
       assertEquals(response, ApiResponse(Status.InternalServerError, maybeJsonMediaType, parseJson("""{"code":"service_failure"}""").some))
@@ -211,7 +211,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
 
     cases.traverse_ { case (path, requested) =>
       val routes =
-        buildApi(Refs(), listResult = ListAlbumsResult.Listed(pageResult), expectedPageNumber = requested)
+        buildApi(Refs(), albums = AlbumReplies(pages = Map(requested -> ListAlbumsResult.Listed(pageResult))))
       send(routes, Method.GET, path = path, body = "").map { response =>
         assertEquals(response, ApiResponse(Status.Ok, maybeJsonMediaType, expectedPage.some))
       }
@@ -272,11 +272,8 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
     mount(routes).run(Request[IO](Method.DELETE, Uri.unsafeFromString(albumPath))).map(deleted => assertEquals(deleted.status, Status.NotFound))
 
   test("should give malformed and unknown album IDs the same missing-resource response"):
-    val refs   = Refs()
-    val routes = buildApi(
-      refs,
-      renameResult = RenameResult.NotFound
-    )
+    val refs         = Refs()
+    val routes       = buildApi(refs, albums = AlbumReplies(rename = RenameResult.NotFound))
     val paths        = Vector(albumPath, "/api/albums/not-a-uuid", "/api/albums/1-1-1-1-1")
     val requests     = paths.map(Method.PATCH -> _)
     val expectedBody = parse("""{"code":"album_not_found"}""").fold(error => fail(error.message), identity)
@@ -295,9 +292,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   test("should translate every application's service failure to the same JSON error"):
     val routes = buildApi(
       Refs(),
-      listResult = ListAlbumsResult.Failed,
-      createAlbumResult = CreateAlbumResult.Failed,
-      renameResult = RenameResult.Failed
+      albums = AlbumReplies(pages = Map(1 -> ListAlbumsResult.Failed), create = CreateAlbumResult.Failed, rename = RenameResult.Failed)
     )
     val operations = Vector(
       Method.GET   -> "/api/albums",
@@ -315,7 +310,7 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
   test("should reject duplicate years and expose no year-edit operation"):
     val refs     = Refs()
     val routes   = buildApi(refs)
-    val taken    = buildApi(Refs(), createAlbumResult = CreateAlbumResult.YearAlreadyUsed)
+    val taken    = buildApi(Refs(), albums = AlbumReplies(create = CreateAlbumResult.YearAlreadyUsed))
     val yearEdit = Request[IO](Method.PUT, Uri.unsafeFromString(s"$albumPath/year")).withEntity("""{"year":2027}""")
 
     for
@@ -400,27 +395,30 @@ final class AlbumApiSeamIntegrationTest extends CatsEffectSuite:
 
   private def buildApi(
       refs: Refs,
-      listResult: ListAlbumsResult = ListAlbumsResult.Listed(emptyPage),
-      createAlbumResult: CreateAlbumResult = CreateAlbumResult.Created(album),
-      renameResult: RenameResult = RenameResult.Renamed(albumMetadata),
-      metadataResult: AlbumRepository.MetadataResult = AlbumRepository.MetadataResult.Found(albumMetadata),
-      synopsisResult: SaveSynopsisResult = SaveSynopsisResult.Saved(albumMetadata),
-      authorsResult: SaveAuthorsResult = SaveAuthorsResult.Saved(albumMetadata),
-      expectedPageNumber: Int = 1
+      albums: AlbumReplies = AlbumReplies(),
+      metadata: AlbumRepository.MetadataResult = AlbumRepository.MetadataResult.Found(albumMetadata)
   ) =
-    val albums = new AlbumManager[IO]:
+    val manager = new AlbumManager[IO]:
       override def saveSynopsis(id: AlbumId, text: String): IO[AlbumManager.SaveSynopsisResult] =
-        refs.synopses.update(_ :+ Synopsis(id, text = text)).as(synopsisResult)
+        refs.synopses.update(_ :+ Synopsis(id, text = text)).as(albums.synopsis)
       override def saveAuthors(id: AlbumId, authors: AlbumAuthors): IO[AlbumManager.SaveAuthorsResult] =
-        refs.authors.update(_ :+ Authors(id, authors)).as(authorsResult)
+        refs.authors.update(_ :+ Authors(id, authors)).as(albums.authors)
       override def list(page: Int): IO[ListAlbumsResult] =
-        (if page === expectedPageNumber then listResult else ListAlbumsResult.Failed).pure[IO]
+        albums.pages.get(page).fold(new AssertionError(s"Unexpected page $page").raiseError[IO, ListAlbumsResult])(_.pure[IO])
       override def create(year: AlbumYear): IO[CreateAlbumResult] =
-        refs.creations.update(_ :+ year).as(createAlbumResult)
+        refs.creations.update(_ :+ year).as(albums.create)
       override def rename(albumId: AlbumId, title: AlbumTitle): IO[RenameResult] =
-        refs.renames.update(_ :+ Rename(albumId, title)).as(renameResult)
-    val metadata = new AlbumRepository.MetadataReader[IO]:
+        refs.renames.update(_ :+ Rename(albumId, title)).as(albums.rename)
+    val reader = new AlbumRepository.MetadataReader[IO]:
       override def readMetadata(album: AlbumId): IO[AlbumRepository.MetadataResult] =
-        if album.value === id.value then metadataResult.pure[IO]
+        if album.value === id.value then metadata.pure[IO]
         else new AssertionError(s"Unexpected metadata read for ${album.value}").raiseError[IO, AlbumRepository.MetadataResult]
-    AlbumApi.make(albums, metadata)
+    AlbumApi.make(manager, reader)
+
+  final private case class AlbumReplies(
+      pages: Map[Int, ListAlbumsResult] = Map(1 -> ListAlbumsResult.Listed(emptyPage)),
+      create: CreateAlbumResult = CreateAlbumResult.Created(album),
+      rename: RenameResult = RenameResult.Renamed(albumMetadata),
+      synopsis: SaveSynopsisResult = SaveSynopsisResult.Saved(albumMetadata),
+      authors: SaveAuthorsResult = SaveAuthorsResult.Saved(albumMetadata)
+  )

@@ -3,8 +3,6 @@ package photography.ports.album
 import photography.domain.album.*
 import photography.domain.layout.Cover
 
-import java.time.Instant
-
 trait AlbumRepository[F[_]]:
   def list(offset: Int, limit: Int): F[AlbumRepository.ListResult]
   def create(album: Album, cover: Cover): F[AlbumRepository.CreateResult]
@@ -30,15 +28,8 @@ object AlbumRepository:
     case AlbumNotFound
     case Failed(reason: Failure)
 
-  final case class Metadata(id: AlbumId, year: AlbumYear, title: AlbumTitle, synopsis: String, authors: AlbumAuthors, createdAt: Instant)
+  final case class Metadata(id: AlbumId, details: AlbumDetails)
   final case class PlanningSnapshot(year: AlbumYear, chapters: Vector[ChapterMetadata], spreadCount: InteriorSpreadCount)
-  final case class ChapterMetadata(
-      id: ChapterId,
-      destination: Destination,
-      period: VisitPeriod,
-      sourceFolder: PhotoSource,
-      description: String
-  )
 
   enum SaveSynopsisResult derives CanEqual:
     case Saved(album: Metadata)

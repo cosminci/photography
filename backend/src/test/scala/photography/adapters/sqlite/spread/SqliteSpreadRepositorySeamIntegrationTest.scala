@@ -187,15 +187,13 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
     val repository    = SqliteAlbumRepository.make[IO](xa)
     val cover         = Cover(albumId, SpineOwner.Front, CoverSlot(CoverSlotId(new UUID(1L, 12L))), CoverSlot(CoverSlotId(new UUID(1L, 13L))))
     def createChapter(opening: Spread.ChapterStart) =
-      val newChapter = ChapterRepository.NewChapter(
-        chapterId,
+      val details = ChapterRepository.Details(
         name = "Trip",
         countries = NonEmptyList.one(country.id),
         VisitPeriod(firstDay = LocalDate.of(2026, 6, 1), days = 3L),
-        description = "Retained description",
-        sourceFolder = "/photos/trip",
-        opening
+        sourceFolder = "/photos/trip"
       )
+      val newChapter = ChapterRepository.NewChapter(chapterId, details, opening)
       SqliteChapterRepository.make.create(albumId, newChapter, order = NonEmptyList.one(chapterId)).transact(xa).as(opening)
 
     for
@@ -228,7 +226,8 @@ final class SqliteSpreadRepositorySeamIntegrationTest extends CatsEffectSuite:
       textSlot = SpreadSlot.Text(TextSpreadSlotId(new UUID(1L, 11L)), template.textSlot),
       placements = Vector.empty[SpreadPlacement]
     )
-    Album(albumId, year = 2026, title = "Album", synopsis = "", authors = Author.all, Instant.EPOCH, opening, chapters = Vector.empty[Chapter])
+    val details = AlbumDetails(year = 2026, title = "Album", synopsis = "", authors = Author.all, Instant.EPOCH)
+    Album(albumId, details, opening, chapters = Vector.empty[Chapter])
 
   private def buildOpening(template: SpreadTemplate.ChapterStart) =
     val photos = template.photoSlots.zipWithIndex.map { case (box, index) =>
