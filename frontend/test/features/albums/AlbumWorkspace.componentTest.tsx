@@ -682,7 +682,9 @@ describe("AlbumWorkspace", () => {
     const retryButton = await screen.findByRole("button", { name: "Read chapter gear" });
 
     fireEvent.click(retryButton);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Read chapter gear" })).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Read chapter gear" })).not.toBeInTheDocument();
+    });
     refs.setLiveStatus("interrupted");
     refs.setLiveStatus("live");
     await settle();

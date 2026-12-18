@@ -76,7 +76,9 @@ describe("fullscreen reader browser boundary", () => {
 
     fireEvent.click(reader);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Exit reader" })).toHaveFocus());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Exit reader" })).toHaveFocus();
+    });
 
     expect(screen.getByRole("dialog", { name: "Fullscreen reader" })).toBeInTheDocument();
 
@@ -119,14 +121,18 @@ describe("fullscreen reader browser boundary", () => {
     await screen.findByRole("button", { name: "Exit reader" });
     fireEvent.click(screen.getByRole("button", { name: "Exit reader" }));
 
-    await waitFor(() => expect(reader).toHaveFocus());
+    await waitFor(() => {
+      expect(reader).toHaveFocus();
+    });
     expect(exit).toHaveBeenCalledOnce();
 
     fireEvent.click(reader);
     await screen.findByRole("button", { name: "Exit reader" });
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
-    await waitFor(() => expect(reader).toHaveFocus());
+    await waitFor(() => {
+      expect(reader).toHaveFocus();
+    });
     expect(exit).toHaveBeenCalledTimes(2);
   });
 
@@ -205,12 +211,16 @@ describe("fullscreen reader browser boundary", () => {
     await screen.findByRole("button", { name: "Exit reader" });
     change("Loading saved content.");
     fireEvent.click(screen.getByRole("button", { name: "Exit reader" }));
-    await waitFor(() => expect(screen.getByText("Loading saved content.")).toHaveFocus());
+    await waitFor(() => {
+      expect(screen.getByText("Loading saved content.")).toHaveFocus();
+    });
     const other = screen.getByRole("button", { name: "Other control" });
     if (!retainedFocus) other.focus();
     change(undefined);
 
-    await waitFor(() => expect(retainedFocus ? reader : other).toHaveFocus());
+    await waitFor(() => {
+      expect(retainedFocus ? reader : other).toHaveFocus();
+    });
     expect(reader).toBeEnabled();
     expect(screen.getByRole("img", { name: "Saved book" })).toBeInTheDocument();
   });
@@ -236,6 +246,8 @@ describe("fullscreen reader browser boundary", () => {
 
     finish();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Reader mode" })).toBeEnabled();
+    });
   });
 });

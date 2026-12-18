@@ -582,7 +582,9 @@ function saveState<T>() {
 }
 
 async function ready(name = "Save chapter") {
-  await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name })).toBeEnabled();
+  });
 }
 
 function required<T>(value: T | undefined): T {

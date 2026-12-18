@@ -63,7 +63,9 @@ describe("AlbumDashboard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Retry albums" }));
 
-    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
     expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Add album" })]);
     expect(screen.queryByRole("navigation", { name: "Album pages" })).not.toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
