@@ -46,7 +46,9 @@ describe("editorial text fitting", () => {
         expect(scale).toBeCloseTo(height <= 100 ? 1 : 100 / height, 4);
       });
       change("Revised text");
-      await waitFor(() => expect(box).toHaveTextContent("Revised text"));
+      await waitFor(() => {
+        expect(box).toHaveTextContent("Revised text");
+      });
       expect(screen.getByRole("group", { name: "Chapter gear" })).toHaveTextContent("Body w/ Lens");
     } finally {
       view.unmount();

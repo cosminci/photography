@@ -65,7 +65,9 @@ describe("App", () => {
     expect(screen.queryByRole("heading", { name: "Album dashboard" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Opened album" })).toBeVisible();
     expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "false");
-    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+    await waitFor(() => {
+      expect(screen.getByRole("main")).toHaveFocus();
+    });
   });
 
   it("should forward the addressed album, collaborators and history limit without exercising editing", async () => {
@@ -105,7 +107,9 @@ describe("App", () => {
 
     window.history.back();
 
-    await waitFor(() => expect(main).toHaveAttribute("aria-busy", "false"));
+    await waitFor(() => {
+      expect(main).toHaveAttribute("aria-busy", "false");
+    });
     expect(window.location.pathname).toBe("/");
     expect(screen.getByRole("heading", { name: "Album dashboard" })).toBeVisible();
     expect(screen.queryByText("Opened album")).not.toBeInTheDocument();

@@ -71,7 +71,9 @@ describe("gear catalog editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Reload saved gear" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(created.name);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("button", { name: "Edit New phone" });
@@ -116,7 +118,9 @@ describe("gear catalog editor", () => {
     const returnFocus = vi.fn();
     const view = render(() => <GearCatalogDialog client={client} onChanged={onChanged} onClose={close} returnFocus={returnFocus} />);
     fireEvent.click(await screen.findByRole("button", { name: `Add ${kind}` }));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus());
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Enter a name.");
     fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: createdName } });
@@ -149,15 +153,21 @@ describe("gear catalog editor", () => {
     const client = buildClient({ readGearCatalog: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValueOnce(saved).mockResolvedValue(empty) });
     render(() => <GearCatalogDialog client={client} onChanged={vi.fn()} onClose={vi.fn()} returnFocus={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: `Edit ${entry.name}` }));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
+    });
     fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: changed.name } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Renamed" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Edit Renamed" })).toBeEnabled();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Edit Renamed" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByText(/Delete Renamed/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add camera" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Add camera" })).toBeEnabled();
+    });
 
     const { id, ...details } = changed;
     expect(kind === "lens" ? client.updateLens : client.updateCamera).toHaveBeenCalledExactlyOnceWith(id, details);
@@ -212,7 +222,9 @@ describe("gear catalog editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Reload saved gear" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The saved catalog entry could not be found"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("The saved catalog entry could not be found");
+    });
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Reload saved gear" }));
     await screen.findByRole("button", { name: "Edit Phone" });

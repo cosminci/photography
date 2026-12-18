@@ -128,7 +128,9 @@ describe("AlbumDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await screen.findByRole("button", { name: "Read saved album" });
     if (outcome === "uncertain") fireEvent.click(screen.getByRole("button", { name: "Read saved album" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Saved content could not be read"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Saved content could not be read");
+    });
     expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Read saved album" }));
 
@@ -237,7 +239,9 @@ describe("AlbumDialog", () => {
     render(() => <AlbumDialog client={buildAlbumClient({ create, list })} onSaved={vi.fn()} onClose={close} returnFocus={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     fireEvent.click(await screen.findByRole("button", { name: "Read saved album" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+    });
     fireEvent.input(screen.getByRole("textbox", { name: "Album year" }), { target: { value: "2040" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 

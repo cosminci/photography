@@ -153,7 +153,9 @@ describe("saved composition controls", () => {
     document.body.removeAttribute("tabindex");
     expect(toggle).not.toHaveFocus();
     acknowledge(saved);
-    await waitFor(() => expect(toggle).toBeEnabled());
+    await waitFor(() => {
+      expect(toggle).toBeEnabled();
+    });
     expect(toggle).toHaveAttribute("aria-checked", String(enabled));
     expect(toggle).toHaveFocus();
   });
@@ -197,8 +199,12 @@ describe("saved composition controls", () => {
       document.body.focus();
       document.body.removeAttribute("tabindex");
       acknowledge(saved);
-      await waitFor(() => expect(owner).toBeEnabled());
-      await waitFor(() => expect(owner).toHaveAttribute("aria-pressed", "true"));
+      await waitFor(() => {
+        expect(owner).toBeEnabled();
+      });
+      await waitFor(() => {
+        expect(owner).toHaveAttribute("aria-pressed", "true");
+      });
       expect(owner).toHaveFocus();
       expect(current).toHaveAttribute("aria-pressed", "false");
       expect(edit).toHaveBeenCalledExactlyOnceWith("album", { kind: "cover" }, { operation: "spineOwner", owner: nextOwner });
