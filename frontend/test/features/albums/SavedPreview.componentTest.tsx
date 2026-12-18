@@ -258,7 +258,9 @@ describe("saved composition previews", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const current = screen.getByRole("link", { name: "Mountains · Photo spread 1" });
     const strip = screen.getByRole("navigation", { name: "Album organization" });
-    await waitFor(() => expect(current).toHaveAttribute("aria-current", "page"));
+    await waitFor(() => {
+      expect(current).toHaveAttribute("aria-current", "page");
+    });
     strip.scrollLeft = 42;
     fireEvent.error(screen.getByAltText(photo.filename));
     fireEvent.error(screen.getByAltText("Recovered.jpg"));
