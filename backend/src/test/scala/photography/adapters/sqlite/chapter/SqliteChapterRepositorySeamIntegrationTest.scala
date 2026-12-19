@@ -113,7 +113,6 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
       val abortFailure = sql"""CREATE TRIGGER abort_gear BEFORE INSERT ON chapter_camera_lens BEGIN
         SELECT RAISE(ROLLBACK, 'Gear transaction aborted'); END""".update.run
       val abortCaller = new IllegalStateException("Abort caller").raiseError[ConnectionIO, Unit]
-      val aborted     = Transactor.oops.set(xa, sql"BEGIN".update.run.void >> xa.strategy.oops)
       for
         first             <- buildChapter(xa, index = 1)
         _                 <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
@@ -128,7 +127,7 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         callerAbortResult <- (chapters.replaceGear(album, first.id, selection) >> abortCaller).transact(xa).attempt
         afterAbort        <- chapters.readGear(album, first.id).transact(xa)
         _                 <- abortFailure.transact(xa)
-        abortedGearResult <- chapters.replaceGear(album, first.id, selection).transact(aborted).attempt
+        abortedGearResult <- chapters.replaceGear(album, first.id, selection).transact(xa).attempt
       yield
         assertEquals(failed, GearWriteResult.Failed)
         assertEquals(retained, GearReadResult.Found(selection.take(1)))
