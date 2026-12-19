@@ -294,7 +294,7 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
           assertEquals(obsoleteConnectionResult, Result.Rejected[Unit](Failure.ObsoleteConnection))
           assertEquals(count, 2)
 
-  private def unexpected[A]: IO[A] = new AssertionError("Unexpected dependency request").raiseError[IO, A]
+  private def unexpected[A] = new AssertionError("Unexpected dependency request").raiseError[IO, A]
 
   private def unexpectedWrite = new AssertionError("Rejected write executed").raiseError[IO, Unit]
 

@@ -122,15 +122,14 @@ object AlbumApi:
     private val invalidYear           = Map("message" -> "Choose a year from 1900 to 2100")
 
     private object Page:
-      def unapply(query: Query): Option[Int] =
+      def unapply(query: Query) =
         query.pairs.collect { case ("page", maybePageValue) => maybePageValue } match
           case Vector()            => 1.some
           case Vector(Some(value)) => QueryParamDecoder[Int].decode(QueryParameterValue(value)).toOption
           case _                   => None
 
     private object AlbumIdVar:
-      def unapply(value: String): Option[AlbumId] =
-        UUIDVar.unapply(value).filter(_.toString.equalsIgnoreCase(value)).map(AlbumId(_))
+      def unapply(value: String) = UUIDVar.unapply(value).filter(_.toString.equalsIgnoreCase(value)).map(AlbumId(_))
 
     private given Encoder[AlbumRepository.Metadata] = Encoder.forProduct6("id", "year", "title", "synopsis", "authors", "createdAt"): album =>
       (

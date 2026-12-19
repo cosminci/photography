@@ -37,7 +37,7 @@ object SqlitePhotoRepository:
       .query[Photo].to[Vector].map[ListResult](photos => ListResult.Listed(photos = photos))
       .recoverWith { case error: SQLException => Logger[ConnectionIO].error(error)("Chapter photo list failed").as(ListResult.Failed) }
 
-    private def selectPhoto: Fragment =
+    private def selectPhoto =
       fr"""
         SELECT
           p.id,

@@ -84,8 +84,7 @@ object SavedAlbumReader:
         case ChapterRepository.GearReadResult.Found(value) => value.pure[F]
         case _                                             => raiseUnavailable[GearSelection]("Chapter gear unavailable")
 
-    private def raiseUnavailable[A](message: String): F[A] =
-      new IllegalStateException(message).raiseError[F, A]
+    private def raiseUnavailable[A](message: String) = new IllegalStateException(message).raiseError[F, A]
 
   enum Result:
     case Found(album: Album)

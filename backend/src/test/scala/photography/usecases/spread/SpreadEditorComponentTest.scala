@@ -501,7 +501,7 @@ final class SpreadEditorComponentTest extends CatsEffectSuite:
 
   private given IdGenerator[IO] = IdGenerator.make[IO]
 
-  private def found(spread: Spread.PhotosOnly): IO[SpreadResult] = SpreadResult.Found(Located.Photo(chapter, spread)).pure[IO]
+  private def found(spread: Spread.PhotosOnly) = SpreadResult.Found(Located.Photo(chapter, spread)).pure[IO]
 
   private def buildPhotoSlot(index: Long, slotBox: SlotBox) =
     SpreadSlot.Photo(PhotoSpreadSlotId(buildUuid(index)), slotBox, bleed = Set.empty[SpreadEdge])
@@ -512,11 +512,11 @@ final class SpreadEditorComponentTest extends CatsEffectSuite:
     }
     Spread.PhotosOnly(SpreadId(buildUuid(index)), defaultLayout, photoSlots = slots, placements = placements)
 
-  private def scripted[A](replies: Seq[A]): IO[IO[A]] =
+  private def scripted[A](replies: Seq[A]) =
     Queue.unbounded[IO, A].flatTap(queue => replies.traverse_(queue.offer)).map: queue =>
       queue.tryTake.flatMap(_.liftTo[IO](new AssertionError("Unscripted reply")))
 
-  private def idsFrom(next: IO[UUID]): IdGenerator[IO] = new IdGenerator[IO]:
+  private def idsFrom(next: IO[UUID]) = new IdGenerator[IO]:
     override def generateId: IO[UUID] = next
 
   private def buildUuid(index: Long) = new UUID(0L, index)

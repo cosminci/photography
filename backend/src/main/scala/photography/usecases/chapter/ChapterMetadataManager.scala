@@ -1,7 +1,6 @@
 package photography.usecases.chapter
 
 import cats.MonadThrow
-import cats.data.EitherT
 import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
@@ -72,7 +71,7 @@ object ChapterMetadataManager:
       val update = summon[Mutex[F]].lock.surround:
         val updatePlan =
           planner.planUpdate(album, chapter, details).map(translateUpdatePlan).eitherT
-        val program: EitherT[F, UpdateFailure, Option[ImportLaunch]] =
+        val program =
           for
             plan        <- updatePlan
             maybeLaunch <- applyPlan(plan)

@@ -29,7 +29,7 @@ object Routes:
       Route(Access.Editor(protection), ().asRight[Response[F]].pure[F], _ => response)
 
   def make[F[_]: Monad](guard: EditingGuard[F])(definitions: Routes[F]): HttpRoutes[F] =
-    def serve[A](request: Request[F], route: Route[F, A]): F[Response[F]] =
+    def serve[A](request: Request[F], route: Route[F, A]) =
       route.access match
         case Access.Public             => route.decode.flatMap(_.fold(_.pure[F], route.handle))
         case Access.Editor(protection) =>

@@ -144,7 +144,7 @@ final class ChapterMetadataManagerComponentTest extends CatsEffectSuite:
     val assigned = Ref.unsafe[IO, Boolean](false)
     val expected = Set(CreateResult.Created(newChapter.id, Scheduling.Queued), CreateResult.Rejected(ChapterConflict.FolderAssigned))
     val plan     = assigned.get.flatMap: taken =>
-      val result: ChapterPlanner.CreationResult =
+      val result =
         if taken then ChapterPlanner.CreationResult.Rejected(ChapterConflict.FolderAssigned)
         else ChapterPlanner.CreationResult.Planned(newChapter, order)
       IO.cede.as(result)

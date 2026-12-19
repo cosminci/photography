@@ -130,8 +130,7 @@ final class SavedAlbumReaderComponentTest extends CatsEffectSuite:
     val members = located.map(value => Member(value.spread.id, maybeChapter = None))
     CompositionResult.Found(NonEmptyList.fromList(members.toList).getOrElse(fail("Expected members")))
 
-  private def spreadReplies(located: Vector[Located]): Map[SpreadId, SpreadResult] =
-    located.iterator.map(value => value.spread.id -> SpreadResult.Found(value)).toMap
+  private def spreadReplies(located: Vector[Located]) = located.iterator.map(value => value.spread.id -> SpreadResult.Found(value)).toMap
 
   private def buildReader(
       metadata: AlbumRepository.MetadataResult = AlbumRepository.MetadataResult.Found(AlbumRepository.Metadata(albumId, savedAlbum.details)),

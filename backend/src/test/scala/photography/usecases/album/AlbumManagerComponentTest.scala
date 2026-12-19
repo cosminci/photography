@@ -127,7 +127,7 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
     val initial = buildMetadata(index = 1)
     val album   = initial.copy(details = initial.details.copy(title = "Asian capitals"))
 
-    val cases: Vector[(response: AlbumRepository.RenameResult, expected: RenameResult)] = Vector(
+    val cases = Vector(
       AlbumRepository.RenameResult.Renamed(album)                                                -> RenameResult.Renamed(album),
       AlbumRepository.RenameResult.NotFound                                                      -> RenameResult.NotFound,
       AlbumRepository.RenameResult.Failed(new IllegalStateException("Album persistence failed")) -> RenameResult.Failed
@@ -252,8 +252,8 @@ final class AlbumManagerComponentTest extends CatsEffectSuite:
   private given Clock[IO]       = clockAt(createdAt)
   private given IdGenerator[IO] = IdGenerator.make[IO]
 
-  private def clockAt(instant: Instant): Clock[IO] = new Clock[IO]:
+  private def clockAt(instant: Instant) = new Clock[IO]:
     override def readInstant: IO[Instant] = instant.pure[IO]
 
-  private def idsFrom(next: IO[UUID]): IdGenerator[IO] = new IdGenerator[IO]:
+  private def idsFrom(next: IO[UUID]) = new IdGenerator[IO]:
     override def generateId: IO[UUID] = next

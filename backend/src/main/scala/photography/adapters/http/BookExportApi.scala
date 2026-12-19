@@ -4,9 +4,9 @@ import cats.effect.Async
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import org.http4s.Request
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
-import org.http4s.{Request, Response}
 import photography.adapters.http.Routes.Route
 import photography.domain.album.AlbumId
 import photography.usecases.album.BookExporter
@@ -21,7 +21,7 @@ object BookExportApi:
         Route.public(NotFound(Json.obj("code" -> Json.fromString("album_not_found"))))
     }
 
-    private def exportBook(album: AlbumId): F[Response[F]] =
+    private def exportBook(album: AlbumId) =
       exporter.exportBook(album).flatMap {
         case BookExporter.Result.Ready(json, filename) =>
           Ok(json).map(_.putHeaders("Content-Disposition" -> s"""attachment; filename="$filename""""))
