@@ -32,7 +32,7 @@ SIGKILL or Docker failure can leave resources behind. Inspect containers labelle
 
 ## Dependency updates
 
-If green Dependabot PRs stop merging, check Actions policies: the auto-merge workflow needs a workflow-scoped `pull_request_target` exception and its pinned `dependabot/fetch-metadata` action allowed. Keep required checks enabled; major and unclassified updates stay manual.
+If green Dependabot PRs stop merging, check Actions policies: the auto-merge workflow needs a workflow-scoped `pull_request_target` exception and its pinned `dependabot/fetch-metadata` action allowed. Do not restrict actors in that policy: GitHub rejects other actors before the job can skip unrelated PRs, including maintainer updates to Dependabot PRs. Keep required checks enabled; major and unclassified updates stay manual.
 
 ## Actions cache
 
