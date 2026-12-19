@@ -12,6 +12,9 @@ RUN set -eu; \
     cd /opt; \
     jar xf /tmp/sbt.zip; \
     chmod +x sbt/bin/sbt; \
+    curl -fsSL "https://repo1.maven.org/maven2/org/slf4j/slf4j-nop/1.7.36/slf4j-nop-1.7.36.jar" -o sbt/slf4j-nop.jar; \
+    echo "c214958b07816cb4412b30c7bdbd4308ffdc6ba2a83767b8f3a9229cbd9274d6  sbt/slf4j-nop.jar" | sha256sum -c -; \
     rm /tmp/build.properties /tmp/sbt.zip
 
+ENV SBT_OPTS=-Dsbt.extraClasspath=/opt/sbt/slf4j-nop.jar
 ENV PATH=/opt/sbt/bin:$PATH

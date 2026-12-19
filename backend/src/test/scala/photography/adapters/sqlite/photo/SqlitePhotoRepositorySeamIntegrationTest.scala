@@ -4,8 +4,8 @@ import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
-import org.typelevel.doobie.ConnectionIO
 import org.typelevel.doobie.implicits.*
+import org.typelevel.doobie.{ConnectionIO, Transactor}
 import org.typelevel.log4cats.Logger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import photography.adapters.sqlite.SqliteCodecs.given
@@ -150,10 +150,11 @@ final class SqlitePhotoRepositorySeamIntegrationTest extends CatsEffectSuite:
       val abortTransaction = sql"""CREATE TRIGGER reject_caption BEFORE UPDATE OF caption ON photo BEGIN
         SELECT RAISE(ROLLBACK, 'Caption transaction aborted');
       END""".update.run
+      val aborted = Transactor.oops.set(xa, sql"BEGIN".update.run.void >> xa.strategy.oops)
 
       for
         _                      <- (seed >> repository.save(photo) >> abortTransaction).transact(xa)
-        uncertainCaptionResult <- repository.saveCaption(chapter, photoId, text = "").transact(xa).attempt
+        uncertainCaptionResult <- repository.saveCaption(chapter, photoId, text = "").transact(aborted).attempt
       yield uncertainCaptionResult match
         case Left(cause) =>
           assert(cause.getMessage.contains("Caption transaction aborted"))
