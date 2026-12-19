@@ -91,14 +91,11 @@ object BookExporter:
       .flatMap(_.liftTo[F]).map(json => Result.Ready(json, filename = s"album-$year-indesign.json"))
 
     private def checkContent(book: SavedBook) =
-      val synopsis = Option.when(book.album.details.synopsis.isBlank)(
-        Issue(Code.EmptySynopsis, Severity.Blocking, Target.Album, "Album synopsis is empty.")
-      ).toList.toVector
-      val descriptions = book.album.chapters.map(_.metadata).filter(_.description.isBlank)
-        .map { chapter =>
-          Issue(Code.EmptyDescription, Severity.Blocking, Target.Chapter(chapter.id), s"${chapter.destination.name}: chapter description is empty.")
-        }
-      synopsis ++ descriptions
+      val synopsis     = (book.album.details.synopsis, Code.EmptySynopsis, Target.Album, "Album synopsis is empty.")
+      val descriptions = book.album.chapters.map(_.metadata).map { chapter =>
+        (chapter.description, Code.EmptyDescription, Target.Chapter(chapter.id), s"${chapter.destination.name}: chapter description is empty.")
+      }
+      (synopsis +: descriptions).collect { case (text, code, target, message) if text.isBlank => Issue(code, Severity.Blocking, target, message) }
 
     private def checkInterior(book: SavedBook) =
       val spreads = Vector("Album opening" -> book.album.opening) ++ book.album.chapters.flatMap { chapter =>
