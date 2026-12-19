@@ -42,8 +42,13 @@ object FileThumbnailStorage:
       .handleError(error => StoreResult.Failed(error))
 
     override def read(location: ThumbnailLocation, version: String :| Not[Blank]): F[ReadResult] =
-      val read = checkRoot().liftTo[F] >> resolveThumbnail(location).flatMap(_.fold(ReadResult.NotFound.pure[F])(readStored(_, expected = version)))
-      read.recoverWith:
+      val lookup =
+        for
+          _         <- checkRoot().liftTo[F]
+          maybePath <- resolveThumbnail(location)
+          result    <- maybePath.fold(ReadResult.NotFound.pure[F])(readStored(_, expected = version))
+        yield result
+      lookup.recoverWith:
         case _: NoSuchFileException => ReadResult.NotFound.pure[F]
         case error                  => Logger[F].error(error)("Managed thumbnail read failed").as(ReadResult.Failed)
 
