@@ -143,35 +143,31 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
       }
 
   test("should retain explicit access failures when the filesystem denies directory or original reads"):
-    buildDirectory.use: root =>
-      val path                 = root.resolve("private.jpg")
-      val storage              = FilePhotoStorage.make[IO]
-      val noPermissions        = Set.empty[PosixFilePermission].asJava
-      val directoryPermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(root))) { permissions =>
-        IO.blocking(Files.setPosixFilePermissions(root, permissions)).void
-      }
-      val filePermissions = Resource.make(IO.blocking(Files.getPosixFilePermissions(path))) { permissions =>
-        IO.blocking(Files.setPosixFilePermissions(path, permissions)).void
-      }
+    val storage       = FilePhotoStorage.make[IO]
+    val noPermissions = Set.empty[PosixFilePermission].asJava
+    val restorable    = buildDirectory.flatMap: root =>
+      val path = root.resolve("private.jpg")
+      Resource.eval(IO.blocking(Files.write(path, undatedJpeg))) >> restorePermissions(path) >> restorePermissions(root).as(root)
 
-      IO.blocking(Files.write(path, undatedJpeg)) >> filePermissions.use: _ =>
-        directoryPermissions.use: _ =>
-          for
-            _         <- IO.blocking(Files.setPosixFilePermissions(path, noPermissions))
-            readable  <- IO.blocking(Files.isReadable(path))
-            original  <- storage.readOriginal(buildLocation(root, filename = "private.jpg"))
-            _         <- IO.blocking(Files.setPosixFilePermissions(root, noPermissions))
-            listable  <- IO.blocking(Files.isReadable(root))
-            discovery <- storage.discoverOriginals(buildSource(root))
-          yield
-            val wasRead = original match
-              case _: ReadResult.Read => true
-              case _                  => false
-            val wasComplete = discovery match
-              case _: DiscoveryResult.Complete => true
-              case DiscoveryResult.Failed(_)   => false
-            assertEquals(wasRead, readable)
-            assertEquals(wasComplete, listable)
+    restorable.use: root =>
+      val path = root.resolve("private.jpg")
+
+      for
+        _         <- IO.blocking(Files.setPosixFilePermissions(path, noPermissions))
+        readable  <- IO.blocking(Files.isReadable(path))
+        original  <- storage.readOriginal(buildLocation(root, filename = "private.jpg"))
+        _         <- IO.blocking(Files.setPosixFilePermissions(root, noPermissions))
+        listable  <- IO.blocking(Files.isReadable(root))
+        discovery <- storage.discoverOriginals(buildSource(root))
+      yield
+        val wasRead = original match
+          case _: ReadResult.Read => true
+          case _                  => false
+        val wasComplete = discovery match
+          case _: DiscoveryResult.Complete => true
+          case DiscoveryResult.Failed(_)   => false
+        assertEquals(wasRead, readable)
+        assertEquals(wasComplete, listable)
 
   test("should ignore other EXIF dates and reject non-JPEG content despite a JPEG filename"):
     buildDirectory.use: root =>
@@ -346,6 +342,10 @@ final class FilePhotoStorageSeamIntegrationTest extends CatsEffectSuite:
     override def dispose(): Unit                           =
       delegate.dispose()
       afterDispose()
+
+  private def restorePermissions(path: Path) =
+    Resource.make(IO.blocking(Files.getPosixFilePermissions(path))): permissions =>
+      IO.blocking(Files.setPosixFilePermissions(path, permissions)).void
 
   private def buildDirectory =
     Resource.make(IO.blocking(Files.createTempDirectory(Path.of("target"), "originals-").toAbsolutePath)): root =>

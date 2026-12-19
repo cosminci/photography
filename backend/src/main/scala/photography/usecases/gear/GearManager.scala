@@ -8,6 +8,8 @@ import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.gear.*
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
+import photography.syntax.EitherSyntax.*
+import photography.syntax.EitherSyntax.Pure.*
 import photography.usecases.gear.GearManager.*
 
 trait GearManager[F[_]]:
@@ -41,16 +43,15 @@ object GearManager:
     override def updateCamera(camera: Camera): F[CameraUpdateResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          gear.readCatalog.flatMap:
-            case GearRepository.CatalogReadResult.Failed         => CameraUpdateResult.Failed.pure[F]
-            case GearRepository.CatalogReadResult.Found(catalog) =>
-              if !catalog.cameras.exists(_.id.value === camera.id.value) then CameraUpdateResult.NotFound.pure[F]
-              else
-                readSavedSelections.flatMap:
-                  case ChapterRepository.SelectionsReadResult.Failed       => CameraUpdateResult.Failed.pure[F]
-                  case ChapterRepository.SelectionsReadResult.Found(saved) =>
-                    if preservesCameraSelections(catalog, camera, saved) then saveCamera(camera)
-                    else CameraUpdateResult.InvalidatesSelection.pure[F]
+          val update =
+            for
+              catalog <- readFoundCatalog.orFail(ifEmpty = CameraUpdateResult.Failed)
+              _       <- catalog.cameras.exists(_.id.value === camera.id.value).ensure[F, CameraUpdateResult](ifFalse = CameraUpdateResult.NotFound)
+              saved   <- readSavedSelections.orFail(ifEmpty = CameraUpdateResult.Failed)
+              _ <- preservesCameraSelections(catalog, camera, saved).ensure[F, CameraUpdateResult](ifFalse = CameraUpdateResult.InvalidatesSelection)
+              result <- saveCamera(camera).lift[CameraUpdateResult]
+            yield result
+          update.merge
 
     override def deleteCamera(id: CameraId): F[CameraDeleteResult] =
       summon[Mutex[F]].lock.surround:
@@ -74,16 +75,15 @@ object GearManager:
     override def updateLens(lens: Lens): F[LensUpdateResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          gear.readCatalog.flatMap:
-            case GearRepository.CatalogReadResult.Failed         => LensUpdateResult.Failed.pure[F]
-            case GearRepository.CatalogReadResult.Found(catalog) =>
-              if !catalog.lenses.exists(_.id.value === lens.id.value) then LensUpdateResult.NotFound.pure[F]
-              else
-                readSavedSelections.flatMap:
-                  case ChapterRepository.SelectionsReadResult.Failed       => LensUpdateResult.Failed.pure[F]
-                  case ChapterRepository.SelectionsReadResult.Found(saved) =>
-                    if preservesLensSelections(catalog, lens, saved) then saveLens(lens)
-                    else LensUpdateResult.InvalidatesSelection.pure[F]
+          val update =
+            for
+              catalog <- readFoundCatalog.orFail(ifEmpty = LensUpdateResult.Failed)
+              _       <- catalog.lenses.exists(_.id.value === lens.id.value).ensure[F, LensUpdateResult](ifFalse = LensUpdateResult.NotFound)
+              saved   <- readSavedSelections.orFail(ifEmpty = LensUpdateResult.Failed)
+              _       <- preservesLensSelections(catalog, lens, saved).ensure[F, LensUpdateResult](ifFalse = LensUpdateResult.InvalidatesSelection)
+              result  <- saveLens(lens).lift[LensUpdateResult]
+            yield result
+          update.merge
 
     override def deleteLens(id: LensId): F[LensDeleteResult] =
       summon[Mutex[F]].lock.surround:
@@ -132,9 +132,17 @@ object GearManager:
     private def preservesSelections(catalog: GearCatalog, selections: Vector[CameraSelection]) =
       selections.forall(entry => catalog.validateSelection(Vector(entry)).isRight)
 
+    private def readFoundCatalog =
+      gear.readCatalog.map:
+        case GearRepository.CatalogReadResult.Found(catalog) => catalog.some
+        case GearRepository.CatalogReadResult.Failed         => none[GearCatalog]
+
     private def readSavedSelections =
-      Transaction[Db, F].run(chapters.readSelections).handleErrorWith: error =>
-        Logger[F].error(error)("Saved chapter selections read failed").as(ChapterRepository.SelectionsReadResult.Failed)
+      Transaction[Db, F].run(chapters.readSelections).map:
+        case ChapterRepository.SelectionsReadResult.Found(saved) => saved.some
+        case ChapterRepository.SelectionsReadResult.Failed       => none[Vector[ChapterGearSelection]]
+      .handleErrorWith: error =>
+        Logger[F].error(error)("Saved chapter selections read failed").as(none[Vector[ChapterGearSelection]])
 
   enum CameraCreateResult:
     case Created(camera: Camera)

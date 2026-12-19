@@ -10,6 +10,7 @@ import photography.domain.album.{AlbumId, ChapterId, PhotoId}
 import photography.domain.layout.*
 import photography.ports.cover.CoverRepository
 import photography.ports.photo.PhotoPlacementRepository
+import photography.syntax.EitherSyntax.*
 import photography.usecases.cover.CoverManager.*
 
 trait CoverManager[F[_]]:
@@ -50,19 +51,27 @@ object CoverManager:
     override def edit(album: AlbumId, request: Edit): F[Result] =
       recoverAsFailed(Result.Failed):
         prepareEdit(request).flatMap: change =>
-          val mutation = covers.read(album).flatMap:
-            case CoverRepository.ReadResult.NotFound      => Result.CoverNotFound.pure[Db]
-            case CoverRepository.ReadResult.Found(stored) =>
-              val current = compose(stored)
-              checkPhoto(album, request).flatMap: photoCheckResult =>
-                val slots = Set(current.cover.front.id, current.cover.back.id)
-                photoCheckResult.flatMap(_ => change(slots, current.placements)) match
-                  case Left(reason)  => Result.Rejected(reason).pure[Db]
-                  case Right(values) =>
-                    covers.replace(album, placements = values).map[Result]:
-                      case CoverRepository.ReplaceResult.Replaced => Result.Saved(current.copy(placements = values))
-                      case CoverRepository.ReplaceResult.NotFound => Result.CoverNotFound
-          Transaction[Db, F].run(mutation)
+          def prepareValues(current: Composition) =
+            val slots = Set(current.cover.front.id, current.cover.back.id)
+            checkPhoto(album, request).map: photoCheckResult =>
+              photoCheckResult.flatMap(_ => change(slots, current.placements)).leftMap(reason => Result.Rejected(reason): Result)
+          val mutation =
+            for
+              current <- readComposition(album).orFail(ifEmpty = Result.CoverNotFound: Result)
+              values  <- prepareValues(current).eitherT
+              result  <- save(album, current, values = values).lift[Result]
+            yield result
+          Transaction[Db, F].run(mutation.merge)
+
+    private def save(album: AlbumId, current: Composition, values: Vector[CoverPlacement]) =
+      covers.replace(album, placements = values).map[Result]:
+        case CoverRepository.ReplaceResult.Replaced => Result.Saved(current.copy(placements = values))
+        case CoverRepository.ReplaceResult.NotFound => Result.CoverNotFound
+
+    private def readComposition(album: AlbumId) =
+      covers.read(album).map:
+        case CoverRepository.ReadResult.Found(stored) => compose(stored).some
+        case CoverRepository.ReadResult.NotFound      => none[Composition]
 
     private type Change = (Set[CoverSlotId], Vector[CoverPlacement]) => Either[Failure, Vector[CoverPlacement]]
 

@@ -42,14 +42,7 @@ object FileThumbnailStorage:
       .handleError(error => StoreResult.Failed(error))
 
     override def read(location: ThumbnailLocation, version: String :| Not[Blank]): F[ReadResult] =
-      val read = checkRoot().liftTo[F] >> resolveThumbnail(location).flatMap:
-        case None       => ReadResult.NotFound.pure[F]
-        case Some(path) =>
-          StreamFiles.forAsync[F].readAll(StreamPath.fromNioPath(path)).take(300001).compile.toVector.flatMap: bytes =>
-            val sizeCheckResult = bytes.refineEither[ThumbnailBytesConstraint].leftMap(new IllegalStateException(_))
-            sizeCheckResult.liftTo[F].flatMap: content =>
-              computeVersion(content.toArray).blocking[F].map: actualVersion =>
-                if (actualVersion: String) === (version: String) then ReadResult.Read(content) else ReadResult.NotFound
+      val read = checkRoot().liftTo[F] >> resolveThumbnail(location).flatMap(_.fold(ReadResult.NotFound.pure[F])(readStored(_, expected = version)))
       read.recoverWith:
         case _: NoSuchFileException => ReadResult.NotFound.pure[F]
         case error                  => Logger[F].error(error)("Managed thumbnail read failed").as(ReadResult.Failed)
@@ -68,6 +61,13 @@ object FileThumbnailStorage:
     private def flushToDisk(path: Path, access: StandardOpenOption) =
       Resource.fromAutoCloseable(FileChannel.open(path, access).blocking[F])
         .use(channel => channel.force(true).blocking[F])
+
+    private def readStored(path: Path, expected: String :| Not[Blank]) =
+      for
+        bytes   <- StreamFiles.forAsync[F].readAll(StreamPath.fromNioPath(path)).take(300001).compile.toVector
+        content <- bytes.refineEither[ThumbnailBytesConstraint].leftMap(new IllegalStateException(_)).liftTo[F]
+        actual  <- computeVersion(content.toArray).blocking[F]
+      yield if (actual: String) === (expected: String) then ReadResult.Read(content) else ReadResult.NotFound
 
     private def resolveThumbnail(location: ThumbnailLocation) =
       Async[F].blocking:

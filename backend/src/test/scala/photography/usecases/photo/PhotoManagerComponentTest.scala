@@ -70,25 +70,33 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should finish the caption transaction handoff before honoring cancellation"):
+    def saveUntilCanceled(
+        entered: Deferred[IO, Unit],
+        release: Deferred[IO, Unit],
+        committed: Deferred[IO, Unit],
+        cancelStarted: Deferred[IO, Unit]
+    ) =
+      val caption = entered.complete(()).void >> release.get >> committed.complete(()).as(PhotoRepository.SaveCaptionResult.Saved)
+      val manager = buildManager(Refs(), inventory = PhotoReplies(caption = caption))
+
+      for
+        worker       <- manager.saveCaption(chapter, existing.id, text = "Caption").start
+        _            <- entered.get
+        cancellation <- (cancelStarted.complete(()).void >> worker.cancel).start
+        _            <- cancelStarted.get >> IO.cede
+        _            <- release.complete(())
+        _            <- cancellation.join
+        maybeCommit  <- committed.tryGet
+      yield maybeCommit
+
     TestControl.executeEmbed:
-      val refs    = Refs()
-      val signals = (Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit], Deferred[IO, Unit]).tupled
-
-      signals.flatMap { case (entered, release, committed, cancelStarted) =>
-        val caption =
-          entered.complete(()).void >> release.get >> committed.complete(()).as(PhotoRepository.SaveCaptionResult.Saved)
-        val manager = buildManager(refs, inventory = PhotoReplies(caption = caption))
-
-        for
-          worker       <- manager.saveCaption(chapter, existing.id, text = "Caption").start
-          _            <- entered.get
-          cancellation <- (cancelStarted.complete(()).void >> worker.cancel).start
-          _            <- cancelStarted.get >> IO.cede
-          _            <- release.complete(())
-          _            <- cancellation.join
-          maybeCommit  <- committed.tryGet
-        yield assertEquals(maybeCommit, ().some)
-      }
+      for
+        entered       <- Deferred[IO, Unit]
+        release       <- Deferred[IO, Unit]
+        committed     <- Deferred[IO, Unit]
+        cancelStarted <- Deferred[IO, Unit]
+        maybeCommit   <- saveUntilCanceled(entered, release, committed, cancelStarted)
+      yield assertEquals(maybeCommit, ().some)
 
   test("should await publication, preserve identity and caption, and hand both thumbnail locations to recovery"):
     Vector(
@@ -99,31 +107,25 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
       val expectedPhoto  = existing.copy(original = OriginalPhoto(original, changed), thumbnail = stored)
       val expectedIntent =
         PhotoWriteIntent.Publication(PhotoWriteIntentId(new UUID(0L, 9L)), chapter, existing.id, stored.location, thumbnail.location.some)
-      val storing = refs.journalEntries.get.map { intents =>
-        assertEquals(intents, Vector(expectedIntent))
-        ThumbnailStorage.StoreResult.Stored(stored): ThumbnailStorage.StoreResult
-      }
-      val finalizing = refs.publications.get.map { photos =>
-        assertEquals(photos, Vector(expectedPhoto))
-        PhotoWriteReconciler.ReconcileResult.Reconciled: PhotoWriteReconciler.ReconcileResult
-      }
       val previousMetadata = ThumbnailMetadata.from(thumbnail.dimensions, previousQuality, bytes = thumbnail.bytes)
         .fold(message => fail(message), identity)
       val previous = existing.copy(thumbnail = thumbnail.copy(metadata = previousMetadata))
       val manager  = buildManager(
         refs,
         sources = OriginalReplies(reads = Map(original -> PhotoStorage.ReadResult.Read(content, changed).pure[IO])),
-        thumbnailing = ThumbnailReplies(storage = storing),
-        inventory = PhotoReplies(listed = PhotoRepository.ListResult.Listed(Vector(previous))),
-        finalization = finalizing
+        inventory = PhotoReplies(listed = PhotoRepository.ListResult.Listed(Vector(previous)))
       )
 
       for
         result          <- manager.refresh(chapter, original.source)
+        journalEntries  <- refs.journalEntries.get
+        publications    <- refs.publications.get
         reconciliations <- refs.reconciliations.get
         thumbnails      <- refs.thumbnails.get
       yield
         assertEquals(result, RefreshResult(unsupportedCount = 2, issues = Vector.empty[Issue]))
+        assertEquals(journalEntries, Vector(expectedIntent))
+        assertEquals(publications, Vector(expectedPhoto))
         assertEquals(reconciliations, Vector(expectedIntent))
         assertEquals(thumbnails, Vector((location = stored.location, image = image)))
     }
@@ -257,51 +259,60 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     }
 
   test("should finish publication and absent-photo retirement handoffs before honoring cancellation"):
-    Vector((false, false), (false, true), (true, false), (true, true)).traverse_ { case (retiring, committed) =>
-      val refs = Refs()
-      (Deferred[IO, Unit], Deferred[IO, Unit]).tupled.flatMap:
-        case (saving, release) =>
-          val writeResult  = if committed then PhotoRepository.WriteResult.Applied else PhotoRepository.WriteResult.Failed
-          val handoff      = saving.complete(()).void >> release.get
-          val save         = handoff.as(writeResult)
-          val remove       = if committed then writeResult.pure[IO] else handoff.as(writeResult)
-          val finalization =
-            (if retiring && committed then handoff else IO.unit).as(PhotoWriteReconciler.ReconcileResult.Reconciled)
-          val reading   = PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
-          val discovery = if retiring then absent else complete
-          val manager   =
-            buildManager(
-              refs,
-              sources = OriginalReplies(discovery = discovery.pure[IO], reads = Map(original -> reading)),
-              inventory = PhotoReplies(writes = WriteReplies(publication = save, retirement = remove)),
-              finalization = finalization
-            )
-          val program =
-            for
-              refresh         <- manager.refresh(chapter, original.source).flatTap(_ => IO.cede).start
-              _               <- saving.get
-              cancellation    <- refresh.cancel.start
-              _               <- cancellation.join
-              result          <- refresh.join
-              reconciliations <- refs.reconciliations.get
-            yield
-              assert(result.isCanceled)
-              val id                       = PhotoWriteIntentId(new UUID(0L, 9L))
-              val intent: PhotoWriteIntent =
-                if retiring then PhotoWriteIntent.Retirement(id, chapter, existing.id, thumbnail.location)
-                else PhotoWriteIntent.Publication(id, chapter, existing.id, stored.location, thumbnail.location.some)
-              assertEquals(reconciliations, Vector(intent))
+    val scenarios = Vector(
+      (retiring = false, committed = false),
+      (retiring = false, committed = true),
+      (retiring = true, committed = false),
+      (retiring = true, committed = true)
+    )
 
-          for
-            control                <- TestControl.execute(program)
-            _                      <- control.tick
-            maybeWaitingOutcome    <- control.results
-            _                      <- release.complete(())
-            _                      <- control.tick
-            maybeProcessingOutcome <- control.results
-          yield
-            assertEquals(maybeWaitingOutcome, None)
-            assertEquals(maybeProcessingOutcome, Outcome.succeeded[Id, Throwable, Unit](()).some)
+    scenarios.traverse_ { (retiring, committed) =>
+      val refs                     = Refs()
+      val writeResult              = if committed then PhotoRepository.WriteResult.Applied else PhotoRepository.WriteResult.Failed
+      val reading                  = PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
+      val discovery                = if retiring then absent else complete
+      val id                       = PhotoWriteIntentId(new UUID(0L, 9L))
+      val intent: PhotoWriteIntent =
+        if retiring then PhotoWriteIntent.Retirement(id, chapter, existing.id, thumbnail.location)
+        else PhotoWriteIntent.Publication(id, chapter, existing.id, stored.location, thumbnail.location.some)
+      val reconciledWhileBlocked = if retiring && committed then Vector(intent) else Vector.empty[PhotoWriteIntent]
+      def refreshUntilCanceled(saving: Deferred[IO, Unit], release: Deferred[IO, Unit]) =
+        val handoff      = saving.complete(()).void >> release.get
+        val remove       = if committed then writeResult.pure[IO] else handoff.as(writeResult)
+        val finalization = (if retiring && committed then handoff else IO.unit).as(PhotoWriteReconciler.ReconcileResult.Reconciled)
+        val manager      =
+          buildManager(
+            refs,
+            sources = OriginalReplies(discovery = discovery.pure[IO], reads = Map(original -> reading)),
+            inventory = PhotoReplies(writes = WriteReplies(publication = handoff.as(writeResult), retirement = remove)),
+            finalization = finalization
+          )
+
+        for
+          refresh         <- manager.refresh(chapter, original.source).flatTap(_ => IO.cede).start
+          _               <- saving.get
+          cancellation    <- refresh.cancel.start
+          _               <- cancellation.join
+          result          <- refresh.join
+          reconciliations <- refs.reconciliations.get
+        yield
+          assert(result.isCanceled)
+          assertEquals(reconciliations, Vector(intent))
+
+      for
+        saving                 <- Deferred[IO, Unit]
+        release                <- Deferred[IO, Unit]
+        control                <- TestControl.execute(refreshUntilCanceled(saving, release))
+        _                      <- control.tick
+        maybeWaitingOutcome    <- control.results
+        waitingReconciliations <- refs.reconciliations.get
+        _                      <- release.complete(())
+        _                      <- control.tick
+        maybeProcessingOutcome <- control.results
+      yield
+        assertEquals(maybeWaitingOutcome, None)
+        assertEquals(waitingReconciliations, reconciledWhileBlocked)
+        assertEquals(maybeProcessingOutcome, Outcome.succeeded[Id, Throwable, Unit](()).some)
     }
 
   test("should preserve absent photos when a retirement identity cannot be allocated"):

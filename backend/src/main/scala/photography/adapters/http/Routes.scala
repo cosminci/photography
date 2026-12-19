@@ -7,7 +7,8 @@ import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.server.middleware.StaticHeaders
 import photography.adapters.http.EditorCredentials.*
-import photography.domain.editing.GrantId
+import photography.domain.editing.{EditorConnection, GrantId}
+import photography.syntax.EitherSyntax.*
 import photography.usecases.editing.EditingGuard
 import photography.usecases.editing.EditingGuard.Protection
 
@@ -29,43 +30,38 @@ object Routes:
 
   def make[F[_]: Monad](guard: EditingGuard[F])(definitions: Routes[F]): HttpRoutes[F] =
     def serve[A](request: Request[F], route: Route[F, A]): F[Response[F]] =
-      def decodeAndHandle: F[Response[F]] = route.decode.flatMap(_.fold(_.pure[F], route.handle))
       route.access match
-        case Access.Public             => decodeAndHandle
+        case Access.Public             => route.decode.flatMap(_.fold(_.pure[F], route.handle))
         case Access.Editor(protection) =>
-          val grantIdResult = protection match
-            case Protection.ActiveTab                                                                      => none[GrantId].asRight[String]
-            case _: Protection.OwnSpread | _: Protection.OwnAlbumOpening | _: Protection.OwnChapterOpening =>
-              parseRequiredId(request, "X-Editor-Grant").map(value => GrantId(value).some)
-            case _: Protection.ChangeSpreads | _: Protection.OwnPhotoSpread => parseOptionalId(request, "X-Editor-Grant").map(_.map(GrantId(_)))
-          (readConnection(request), grantIdResult).tupled match
-            case Left(message)                   => Response[F](Status.BadRequest).withEntity(Map("code" -> message)).pure[F]
-            case Right((connection, maybeGrant)) =>
-              route.decode.flatMap:
-                case Left(response) => response.pure[F]
-                case Right(value)   =>
-                  guard.runAuthorized(connection, protection, maybeGrant)(value.pure[F].flatMap(route.handle)).map:
-                    case EditingGuard.Result.Completed(response) => response
-                    case EditingGuard.Result.Rejected(reason)    =>
-                      Response[F](Status.Conflict).withEntity(Map("code" -> encodeFailure(reason)))
-                    case EditingGuard.Result.AlbumNotFound() =>
-                      Response[F](Status.NotFound).withEntity(Map("code" -> "album_not_found"))
-                    case EditingGuard.Result.ChapterNotFound() =>
-                      Response[F](Status.NotFound).withEntity(Map("code" -> "chapter_not_found"))
-                    case EditingGuard.Result.PhotoNotFound() =>
-                      Response[F](Status.NotFound).withEntity(Map("code" -> "photo_not_found"))
-                    case EditingGuard.Result.Failed() =>
-                      Response[F](Status.InternalServerError).withEntity(Map("code" -> "service_failure"))
-                    case EditingGuard.Result.Blocked(owner) =>
-                      Response[F](Status.Conflict).withEntity {
-                        Map[String, String](
-                          "code"    -> "target_locked",
-                          "ownerId" -> owner.id.value.toString,
-                          "alias"   -> owner.alias
-                        )
-                      }
+          def authorize(connection: EditorConnection, maybeGrant: Option[GrantId]) =
+            def guarded(value: A) = guard.runAuthorized(connection, protection, maybeGrant)(value.pure[F].flatMap(route.handle)).map(respondGuarded)
+            route.decode.eitherT.semiflatMap(guarded).merge
+          val rejectCredentials = (message: String) => Response[F](Status.BadRequest).withEntity(Map("code" -> message)).pure[F]
+          (readConnection(request), readGrant(request, protection)).tupled.fold(rejectCredentials, authorize)
     val routes: HttpRoutes[F] = Kleisli(request => OptionT(definitions.routes.lift(request).traverse(route => serve(request, route))))
     val uncached              = preventCaching(routes)
     Kleisli(request => if request.pathInfo.segments.headOption.exists(_.decoded() === "api") then uncached(request) else routes(request))
+
+  private def readGrant[F[_]](request: Request[F], protection: Protection) = protection match
+    case Protection.ActiveTab                                                                      => none[GrantId].asRight[String]
+    case _: Protection.OwnSpread | _: Protection.OwnAlbumOpening | _: Protection.OwnChapterOpening =>
+      parseRequiredId(request, "X-Editor-Grant").map(value => GrantId(value).some)
+    case _: Protection.ChangeSpreads | _: Protection.OwnPhotoSpread => parseOptionalId(request, "X-Editor-Grant").map(_.map(GrantId(_)))
+
+  private def respondGuarded[F[_]](result: EditingGuard.Result[Response[F]]) = result match
+    case EditingGuard.Result.Completed(response) => response
+    case EditingGuard.Result.Rejected(reason)    => Response[F](Status.Conflict).withEntity(Map("code" -> encodeFailure(reason)))
+    case EditingGuard.Result.AlbumNotFound()     => Response[F](Status.NotFound).withEntity(Map("code" -> "album_not_found"))
+    case EditingGuard.Result.ChapterNotFound()   => Response[F](Status.NotFound).withEntity(Map("code" -> "chapter_not_found"))
+    case EditingGuard.Result.PhotoNotFound()     => Response[F](Status.NotFound).withEntity(Map("code" -> "photo_not_found"))
+    case EditingGuard.Result.Failed()            => Response[F](Status.InternalServerError).withEntity(Map("code" -> "service_failure"))
+    case EditingGuard.Result.Blocked(owner)      =>
+      Response[F](Status.Conflict).withEntity {
+        Map[String, String](
+          "code"    -> "target_locked",
+          "ownerId" -> owner.id.value.toString,
+          "alias"   -> owner.alias
+        )
+      }
 
   def preventCaching[F[_]: Functor](routes: HttpRoutes[F]): HttpRoutes[F] = StaticHeaders(Headers("Cache-Control" -> "no-store"))(routes)

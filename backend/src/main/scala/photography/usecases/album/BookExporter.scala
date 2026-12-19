@@ -106,15 +106,10 @@ object BookExporter:
       }
       spreads.zipWithIndex.flatTraverse { case ((name, spread), spreadIndex) =>
         spread.photos.zipWithIndex.flatTraverse { case (slot, slotIndex) =>
-          val target   = Target.Slot(spread.id, slot.id)
-          val location = s"$name - spread ${spreadIndex + 1}, photo ${slotIndex + 1}"
-          spread.placements.find(_.slot.value === slot.id.value) match
-            case None            => Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed.")).asRight[String]
-            case Some(placement) =>
-              for
-                box   <- slot.visibleBox
-                photo <- book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable")
-              yield checkResolution(photo, placement.transform, InteriorDimensions.photoFrame(box, slot.bleed), target, location)
+          val maybePlaced = spread.placements.find(_.slot.value === slot.id.value).map(placement => placement.photo -> placement.transform)
+          val frameResult = slot.visibleBox.map(InteriorDimensions.photoFrame(_, slot.bleed))
+          val location    = s"$name - spread ${spreadIndex + 1}, photo ${slotIndex + 1}"
+          checkSlot(book, maybePlaced = maybePlaced, frameResult = frameResult, Target.Slot(spread.id, slot.id), location)
         }
       }
 
@@ -126,13 +121,23 @@ object BookExporter:
         (cover.back.id, dimensions.backFrame(cover.spineOwner), "Back cover")
       )
       frames.flatTraverse { case (slot, frame, location) =>
-        val target = Target.CoverSlot(slot)
-        book.cover.placements.find(_.slot.value === slot.value) match
-          case None            => Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed.")).asRight[String]
-          case Some(placement) =>
-            book.photos.find(_.id.value === placement.photo.value).toRight(s"Photo ${placement.photo.value} unavailable").map { photo =>
-              checkResolution(photo, placement.transform, frame, target, location)
-            }
+        val maybePlaced = book.cover.placements.find(_.slot.value === slot.value).map(placement => placement.photo -> placement.transform)
+        checkSlot(book, maybePlaced = maybePlaced, frameResult = frame.asRight[String], Target.CoverSlot(slot), location)
+      }
+
+    private def checkSlot(
+        book: SavedBook,
+        maybePlaced: Option[(PhotoId, PhotoTransform)],
+        frameResult: Either[String, PrintFrame],
+        target: Target,
+        location: String
+    ) =
+      val emptySlot = Vector(Issue(Code.EmptyPhotoSlot, Severity.Blocking, target, s"$location: no photograph placed."))
+      maybePlaced.fold(emptySlot.asRight[String]) { (placed, transform) =>
+        for
+          resolved <- frameResult
+          photo    <- book.photos.find(_.id.value === placed.value).toRight(s"Photo ${placed.value} unavailable")
+        yield checkResolution(photo, transform, resolved, target, location)
       }
 
     private def checkResolution(photo: Photo, transform: PhotoTransform, frame: PrintFrame, target: Target, location: String) =

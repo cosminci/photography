@@ -34,26 +34,21 @@ object EditingGuard:
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
           protection match
-            case Protection.ActiveTab =>
-              sessions.authorizeConnection(connection).flatMap:
-                case ConnectionAuthorizationResult.Authorized       => write.map(Result.Completed(_))
-                case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
+            case Protection.ActiveTab              => requireConnection(connection)(write.map(Result.Completed(_)))
             case Protection.OwnAlbumOpening(album) =>
-              admitOpening(connection, album, maybeChapter = None, maybeGrant)(write)
+              requireConnection(connection)(admitOpening(connection, album, maybeChapter = None, maybeGrant)(write))
             case Protection.OwnChapterOpening(album, chapter) =>
-              admitOpening(connection, album, maybeChapter = chapter.some, maybeGrant)(write)
+              requireConnection(connection)(admitOpening(connection, album, maybeChapter = chapter.some, maybeGrant)(write))
             case Protection.OwnPhotoSpread(chapter, photo) =>
-              sessions.authorizeConnection(connection).flatMap:
-                case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
-                case ConnectionAuthorizationResult.Authorized       =>
-                  placementTargets.findTarget(chapter, photo).flatMap:
-                    case TargetResult.Found(Some(target)) => admit(connection, target, maybeGrant)(write)
-                    case TargetResult.Found(None)         => complete(sessions.authorizeAffected(connection, Set.empty, maybeGrant))(write)
-                    case TargetResult.PhotoNotFound       => Result.PhotoNotFound[A]().pure[F]
-                    case TargetResult.Failed              => Result.Failed[A]().pure[F]
+              requireConnection(connection)(admitPhotoSpread(connection, chapter, photo, maybeGrant)(write))
             case Protection.OwnSpread(spread)      => admit(connection, spread, maybeGrant)(write)
             case Protection.ChangeSpreads(spreads) =>
               complete(sessions.authorizeAffected(connection, spreads, maybeGrant))(write)
+
+    private def requireConnection[A](connection: EditorConnection)(next: => F[Result[A]]) =
+      sessions.authorizeConnection(connection).flatMap:
+        case ConnectionAuthorizationResult.Authorized       => next
+        case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
 
     private def admitOpening[A](
         connection: EditorConnection,
@@ -61,14 +56,18 @@ object EditingGuard:
         maybeChapter: Option[ChapterId],
         maybeGrant: Option[GrantId]
     )(write: F[A]) =
-      sessions.authorizeConnection(connection).flatMap:
-        case ConnectionAuthorizationResult.Rejected(reason) => Result.Rejected[A](reason).pure[F]
-        case ConnectionAuthorizationResult.Authorized       =>
-          membership.readOpening(album, maybeChapter).flatMap:
-            case OpeningResult.Found(spread)   => admit(connection, EditingTarget.Spread(spread), maybeGrant)(write)
-            case OpeningResult.AlbumNotFound   => Result.AlbumNotFound[A]().pure[F]
-            case OpeningResult.ChapterNotFound => Result.ChapterNotFound[A]().pure[F]
-            case _: OpeningResult.Failed       => Result.Failed[A]().pure[F]
+      membership.readOpening(album, maybeChapter).flatMap:
+        case OpeningResult.Found(spread)   => admit(connection, EditingTarget.Spread(spread), maybeGrant)(write)
+        case OpeningResult.AlbumNotFound   => Result.AlbumNotFound[A]().pure[F]
+        case OpeningResult.ChapterNotFound => Result.ChapterNotFound[A]().pure[F]
+        case _: OpeningResult.Failed       => Result.Failed[A]().pure[F]
+
+    private def admitPhotoSpread[A](connection: EditorConnection, chapter: ChapterId, photo: PhotoId, maybeGrant: Option[GrantId])(write: F[A]) =
+      placementTargets.findTarget(chapter, photo).flatMap:
+        case TargetResult.Found(Some(target)) => admit(connection, target, maybeGrant)(write)
+        case TargetResult.Found(None)         => complete(sessions.authorizeAffected(connection, Set.empty, maybeGrant))(write)
+        case TargetResult.PhotoNotFound       => Result.PhotoNotFound[A]().pure[F]
+        case TargetResult.Failed              => Result.Failed[A]().pure[F]
 
     private def admit[A](connection: EditorConnection, spread: EditingTarget, maybeGrant: Option[GrantId])(write: F[A]) =
       val authorization = maybeGrant match

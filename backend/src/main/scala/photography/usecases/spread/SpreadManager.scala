@@ -144,18 +144,18 @@ object SpreadManager:
     override def editPlacements(album: AlbumId, spread: SpreadId, request: Edit): F[PlacementResult] =
       recoverAsFailed(PlacementResult.Failed):
         preparePlacementEdit(request).flatMap: change =>
-          val mutation = composition.hasAlbum(album).flatMap:
-            case false => PlacementResult.AlbumNotFound.pure[Db]
-            case true  =>
-              findSpread(album, spread).flatMap:
-                case None         => PlacementResult.SpreadNotFound.pure[Db]
-                case Some(target) =>
-                  checkPlacementPhoto(album, maybeChapter = findPlacementChapter(target), request).flatMap: placementCheckResult =>
-                    placementCheckResult.flatMap(_ => change(target.spread)) match
-                      case Left(reason)   => PlacementResult.Rejected(reason).pure[Db]
-                      case Right(updated) =>
-                        spreads.replacePlacements(updated.id, placements = updated.placements).as(PlacementResult.Saved(updated): PlacementResult)
-          Transaction[Db, F].run(mutation)
+          def prepareEdit(target: Located) =
+            checkPlacementPhoto(album, maybeChapter = findPlacementChapter(target), request)
+              .map(_.flatMap(_ => change(target.spread)).leftMap(reason => PlacementResult.Rejected(reason): PlacementResult))
+              .eitherT
+          val mutation =
+            for
+              _       <- composition.hasAlbum(album).map(Either.cond(_, right = (), PlacementResult.AlbumNotFound: PlacementResult)).eitherT
+              target  <- findSpread(album, spread).orFail(ifEmpty = PlacementResult.SpreadNotFound: PlacementResult)
+              updated <- prepareEdit(target)
+              _       <- spreads.replacePlacements(updated.id, placements = updated.placements).lift[PlacementResult]
+            yield PlacementResult.Saved(updated): PlacementResult
+          Transaction[Db, F].run(mutation.merge)
 
     override def setBleed(album: AlbumId, spread: SpreadId, enabled: Boolean): F[SetBleedResult] =
       def prepareBleedChange =
@@ -219,9 +219,7 @@ object SpreadManager:
         change.pure[F]
       case Edit.SetCaptionCorner(id, corner) =>
         val change: PlacementChange = spread =>
-          findPlacement(values = spread.placements, id).map: _ =>
-            val values = spread.placements.map(value => if value.id.value === id.value then value.copy(captionCorner = corner) else value)
-            replacePlacements(spread, values = values)
+          updatePlacement(values = spread.placements, id)(_.copy(captionCorner = corner)).map(values => replacePlacements(spread, values = values))
         change.pure[F]
       case Edit.Move(source, destination) =>
         val change: PlacementChange = spread =>
@@ -251,9 +249,10 @@ object SpreadManager:
 
     private def adjustPlacement(values: Vector[SpreadPlacement], id: SpreadPlacementId, transform: PhotoTransform) =
       for
-        _ <- findPlacement(values = values, id)
-        _ <- Either.cond(transform.zoom >= 1.0 && transform.zoom <= 5.0, right = (), Failure.InvalidTransform)
-      yield values.map(value => if value.id.value === id.value then value.copy(transform = transform) else value)
+        _       <- findPlacement(values = values, id)
+        _       <- Either.cond(transform.zoom >= 1.0 && transform.zoom <= 5.0, right = (), Failure.InvalidTransform)
+        updated <- updatePlacement(values = values, id)(_.copy(transform = transform))
+      yield updated
 
     private def movePlacement(
         slots: Set[PhotoSpreadSlotId],
@@ -274,6 +273,9 @@ object SpreadManager:
 
     private def findPlacement(values: Vector[SpreadPlacement], id: SpreadPlacementId) =
       values.find(_.id.value === id.value).toRight(Failure.PlacementNotFound)
+
+    private def updatePlacement(values: Vector[SpreadPlacement], id: SpreadPlacementId)(update: SpreadPlacement => SpreadPlacement) =
+      findPlacement(values = values, id).as(values.map(value => if value.id.value === id.value then update(value) else value))
 
     private def replacePlacements(spread: Spread, values: Vector[SpreadPlacement]) = spread match
       case value: Spread.AlbumStart   => value.copy(placements = values)

@@ -35,30 +35,22 @@ final class SqliteConnectionSeamIntegrationTest extends CatsEffectSuite:
       }
 
   test("should enforce foreign keys on every pooled connection"):
-    buildTransactor.use: xa =>
-      (xa.connect(xa.kernel), xa.connect(xa.kernel)).tupled.use { case (first, second) =>
-        val distinctConnections = IO.blocking:
-          val firstIdentity  = System.identityHashCode(first.unwrap(classOf[SQLiteConnection]))
-          val secondIdentity = System.identityHashCode(second.unwrap(classOf[SQLiteConnection]))
-          firstIdentity =!= secondIdentity
-        val connections = Vector(first, second)
+    val pooled          = buildTransactor.flatMap(xa => (xa.connect(xa.kernel), xa.connect(xa.kernel)).tupled)
+    val invalidWrite    = sql"INSERT INTO cover (album_id, spine_owner) VALUES ('missing', 'front')".update.run
+    val rejectionResult = SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY.asLeft[Int]
 
-        distinctConnections.flatMap: distinct =>
-          assert(distinct)
-          connections.traverse_ { connection =>
-            val held         = Transactor.fromConnection[IO](connection, logHandler = None)
-            val invalidWrite = sql"INSERT INTO cover (album_id, spine_owner) VALUES ('missing', 'front')".update.run
+    pooled.use: (first, second) =>
+      val held = Vector(first, second).map(Transactor.fromConnection[IO](_, logHandler = None))
 
-            for
-              enabled            <- sql"PRAGMA foreign_keys".query[Int].unique.transact(held)
-              invalidWriteResult <- invalidWrite.transact(held).attempt
-            yield
-              assertEquals(enabled, 1)
-              invalidWriteResult match
-                case Left(error: SQLiteException) => assertEquals(error.getResultCode, SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY)
-                case unexpectedWriteResult        => fail(s"Expected a foreign-key constraint rejection, obtained $unexpectedWriteResult")
-          }
-      }
+      for
+        firstIdentity       <- IO.blocking(System.identityHashCode(first.unwrap(classOf[SQLiteConnection])))
+        secondIdentity      <- IO.blocking(System.identityHashCode(second.unwrap(classOf[SQLiteConnection])))
+        enabled             <- held.traverse(sql"PRAGMA foreign_keys".query[Int].unique.transact(_))
+        invalidWriteResults <- held.traverse(invalidWrite.transact(_).attemptNarrow[SQLiteException])
+      yield
+        assert(firstIdentity =!= secondIdentity)
+        assertEquals(enabled, Vector(1, 1))
+        assertEquals(invalidWriteResults.map(_.leftMap(_.getResultCode)), Vector(rejectionResult, rejectionResult))
 
   test("should count both spread ownership kinds using owner indexes rather than scanning other albums"):
     val query = SqliteAlbumQueries.selectInteriorSpreadCount(AlbumId(new UUID(0L, 1L)))

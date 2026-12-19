@@ -160,59 +160,48 @@ final class EditingGuardComponentTest extends CatsEffectSuite:
   test("should finish admitted writes across authority loss and cancellation while waiting coordination sees their result"):
     TestControl.executeEmbed:
       Mutex[IO].flatMap: mutex =>
-        given Mutex[IO]                                                          = mutex
-        val written                                                              = Ref.unsafe[IO, Int](0)
+        given Mutex[IO]   = mutex
+        val written       = Ref.unsafe[IO, Int](0)
+        val uncoordinated = new AssertionError("Authority checked before acquiring coordination")
         def finishWrite(entered: Deferred[IO, Unit], finish: Deferred[IO, Unit]) =
           entered.complete(()).void >> finish.get >> written.update(_ + 1)
+        def write(authority: Ref[IO, IO[AuthorizationResult]], entered: Deferred[IO, Unit], finish: Deferred[IO, Unit]) =
+          val guard = buildGuard(AuthorizationReplies(target = _ => authority.get.flatten))
+          guard.runAuthorized(connection, Protection.OwnSpread(target), grant.some)(finishWrite(entered, finish))
 
-        (
-          Deferred[IO, Unit],
-          Deferred[IO, Unit],
-          Deferred[IO, Unit],
-          Deferred[IO, Int],
-          Deferred[IO, Unit]
-        ).flatMapN { (entered, finish, canceled, acquired, authorityLost) =>
-          val authorization = entered.tryGet.flatMap {
-            case None    => AuthorizationResult.Authorized.pure[IO]
-            case Some(_) =>
-              authorityLost.tryGet.flatMap {
-                case Some(_) => AuthorizationResult.Rejected(Failure.StaleSession).pure[IO]
-                case None    => new AssertionError("Authority checked before acquiring coordination").raiseError[IO, AuthorizationResult]
-              }
-          }
-          val guard = buildGuard(AuthorizationReplies(target = _ => authorization))
-          val write = guard.runAuthorized(connection, Protection.OwnSpread(target), grant.some)(finishWrite(entered, finish))
-
-          for
-            writing       <- write.start
-            _             <- entered.get
-            waiter        <- write.start
-            _             <- IO.sleep(1.second)
-            _             <- waiter.cancel
-            waiting       <- waiter.join
-            queued        <- write.start
-            canceling     <- (writing.cancel >> canceled.complete(())).start
-            _             <- authorityLost.complete(())
-            acquiring     <- mutex.lock.surround(written.get.flatMap(count => acquired.complete(count).void)).start
-            _             <- IO.sleep(1.second)
-            maybeCanceled <- canceled.tryGet
-            maybeAcquired <- acquired.tryGet
-            _             <- finish.complete(())
-            _             <- canceling.joinWithNever
-            writeResult   <- writing.joinWithNever
-            queuedResult  <- queued.joinWithNever
-            _             <- acquiring.joinWithNever
-            observed      <- acquired.get
-          yield
-            assertEquals(maybeCanceled, none[Unit])
-            assertEquals(maybeAcquired, none[Int])
-            assertEquals(writeResult, Result.Completed(()))
-            assertEquals(queuedResult, Result.Rejected[Unit](Failure.StaleSession))
-            waiting match
-              case Outcome.Canceled() => ()
-              case other              => fail(s"Expected canceled waiter, obtained $other")
-            assertEquals(observed, 1)
-        }
+        for
+          authority     <- Ref.of[IO, IO[AuthorizationResult]](AuthorizationResult.Authorized.pure[IO])
+          entered       <- Deferred[IO, Unit]
+          finish        <- Deferred[IO, Unit]
+          canceled      <- Deferred[IO, Unit]
+          acquired      <- Deferred[IO, Int]
+          writing       <- write(authority, entered, finish).start
+          _             <- entered.get
+          _             <- authority.set(uncoordinated.raiseError[IO, AuthorizationResult])
+          waiter        <- write(authority, entered, finish).start
+          _             <- IO.sleep(1.second)
+          _             <- waiter.cancel
+          waiting       <- waiter.join
+          queued        <- write(authority, entered, finish).start
+          canceling     <- (writing.cancel >> canceled.complete(())).start
+          _             <- authority.set(AuthorizationResult.Rejected(Failure.StaleSession).pure[IO])
+          acquiring     <- mutex.lock.surround(written.get.flatMap(count => acquired.complete(count).void)).start
+          _             <- IO.sleep(1.second)
+          maybeCanceled <- canceled.tryGet
+          maybeAcquired <- acquired.tryGet
+          _             <- finish.complete(())
+          _             <- canceling.joinWithNever
+          writeResult   <- writing.joinWithNever
+          queuedResult  <- queued.joinWithNever
+          _             <- acquiring.joinWithNever
+          observed      <- acquired.get
+        yield
+          assertEquals(maybeCanceled, none[Unit])
+          assertEquals(maybeAcquired, none[Int])
+          assertEquals(writeResult, Result.Completed(()))
+          assertEquals(queuedResult, Result.Rejected[Unit](Failure.StaleSession))
+          assertEquals(waiting, Outcome.Canceled[IO, Throwable, Result[Unit]]())
+          assertEquals(observed, 1)
 
   test("should keep relationship acquisition, admission and persistence in one interval before waiting coordination"):
     TestControl.executeEmbed:
