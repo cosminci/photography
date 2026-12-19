@@ -1,7 +1,7 @@
 name: dependabot-automerge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions: {}
@@ -11,7 +11,9 @@ jobs:
     name: Enable auto-merge for Dependabot
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      github.event.pull_request.commits == 1 &&
       !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -19,31 +21,36 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # Never checks out PR code: this runs with base-repo write permissions.
-      - name: Require verification ruleset
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-        run: |
-          branch=$(jq -rn --arg branch "$BASE_BRANCH" '$branch | @uri')
-          required=$(gh api --paginate "repos/$GITHUB_REPOSITORY/rules/branches/$branch" \
-            --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | index("Verify changed components") != null')
-          if ! grep -Fxq true <<< "$required"; then
-            echo "Auto-merge is blocked: Verify changed components is not required on $BASE_BRANCH" >&2
-            exit 1
-          fi
-
-      - name: Read update metadata
+      - name: Verify Dependabot update metadata
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
-      # Grouped PRs report their highest update type, so one major bump keeps the group manual.
+      - name: Check each dependency update
+        id: eligibility
+        env:
+          DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          eligible=$(jq -nc --argjson dependencies "$DEPENDENCIES" '
+            $dependencies | type == "array" and length > 0 and all(.[];
+              .updateType == "version-update:semver-patch" or .updateType == "version-update:semver-minor")
+          ')
+          printf 'eligible=%s\n' "$eligible" >> "$GITHUB_OUTPUT"
+
       - name: Enable squash auto-merge
-        if: >-
-          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor')
+        if: steps.eligibility.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: gh pr merge --auto --squash --match-head-commit "$PR_HEAD" "$PR_URL"
+        run: |
+          check='Verify changed components'
+          branch=$(jq -rn --arg branch "$BASE_BRANCH" '$branch | @uri')
+          rules=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/rules/branches/$branch")
+          if ! jq -e --arg check "$check" 'any(.[][]; .type == "required_status_checks" and
+            any(.parameters.required_status_checks[]; .context == $check and .integration_id == 15368))
+          ' <<< "$rules" >/dev/null; then
+            printf 'Auto-merge requires the GitHub Actions check "%s" on %s.\n' "$check" "$BASE_BRANCH" >&2
+            exit 1
+          fi
+          gh pr merge --auto --squash --match-head-commit "$PR_HEAD" "$PR_URL"
