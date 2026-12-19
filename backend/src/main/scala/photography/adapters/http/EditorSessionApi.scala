@@ -10,7 +10,7 @@ import org.http4s.circe.jsonOf
 import org.http4s.dsl.Http4sDsl
 import org.http4s.{Request, Response, ServerSentEvent}
 import photography.adapters.http.EditorCredentials.*
-import photography.adapters.http.Routes.Route
+import photography.adapters.http.Routes.{Access, Route}
 import photography.domain.album.AlbumId
 import photography.domain.editing.*
 import photography.domain.layout.SpreadId
@@ -33,95 +33,82 @@ object EditorSessionApi:
             case Right((session, tab)) =>
               Ok(bind(SessionId(session), TabId(tab))).map(_.putHeaders("X-Accel-Buffering" -> "no"))
         }
-      case request @ GET -> Root / "api" / "editor-session" => Route.public {
-          withConnection(request) { connection =>
-            sessions.read(connection).flatMap {
-              case ReadResult.Current(session) => Ok(encodeSession(session))
-              case ReadResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-            }
-          }
-        }
-      case request @ PATCH -> Root / "api" / "editor-session" => Route.public {
-          withConnection(request) { connection =>
-            withBody(request, aliasChange) { alias =>
-              sessions.rename(connection, alias).flatMap {
-                case RenameResult.Renamed(session) => Ok(encodeSession(session))
-                case RenameResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-              }
-            }
-          }
-        }
-      case request @ DELETE -> Root / "api" / "editor-session" / "binding" => Route.public {
-          withConnection(request) { connection =>
-            sessions.unbind(connection).flatMap {
-              case UnbindResult.Released         => Ok(Json.obj("released" -> Json.True))
-              case UnbindResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-            }
-          }
-        }
-      case request @ POST -> Root / "api" / "editor-session" / "heartbeat" => Route.public {
-          withConnection(request) { connection =>
-            sessions.recordHeartbeat(connection).flatMap {
-              case HeartbeatResult.Alive(session)   => Ok(encodeSession(session))
-              case HeartbeatResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-            }
-          }
-        }
-      case request @ GET -> Root / "api" / "editor-session" / "target" => Route.public {
-          withConnection(request) { connection =>
-            sessions.readTarget(connection).flatMap {
-              case ReadTargetResult.Current(revision, maybeLock) =>
-                maybeLock.traverse(encodeGrant).flatMap { maybeGrant =>
-                  Ok(encodeRevision(revision).deepMerge(Json.obj("grant" -> maybeGrant.getOrElse(Json.Null))))
-                }
-              case ReadTargetResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-            }
-          }
-        }
-      case request @ PUT -> Root / "api" / "editor-session" / "target" => Route.public {
-          withConnection(request) { connection =>
-            withBody(request, selection) { case (revision, target) =>
-              sessions.select(connection, revision, target).flatMap {
-                case SelectResult.Owned(lock, current) =>
-                  encodeGrant(lock).flatMap(grant => Ok(encodeRevision(current).deepMerge(Json.obj("grant" -> grant))))
-                case SelectResult.Blocked(owner, expiresAt, current) =>
-                  measureRemainingMillis(expiresAt).flatMap { millis =>
-                    val blocked = Json.obj(
-                      "code"            -> Json.fromString("target_locked"),
-                      "ownerId"         -> Json.fromString(owner.id.value.toString),
-                      "alias"           -> Json.fromString(owner.alias),
-                      "remainingMillis" -> Json.fromLong(millis)
-                    )
-                    Conflict(encodeRevision(current).deepMerge(blocked))
-                  }
-                case SelectResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-              }
-            }
-          }
-        }
-      case request @ POST -> Root / "api" / "editor-session" / "target" => Route.public {
-          withConnection(request) { connection =>
-            withGrant(request) { grant =>
-              sessions.renewTarget(connection, grant).flatMap {
-                case RenewTargetResult.Renewed(lock)    => encodeGrant(lock).flatMap(Ok(_))
-                case RenewTargetResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
-              }
-            }
-          }
-        }
-      case request @ DELETE -> Root / "api" / "editor-session" / "target" => Route.public {
-          withConnection(request) { connection =>
-            withGrant(request) { grant =>
-              withBody(request, releaseDecoder) { revision =>
-                sessions.release(connection, revision, grant).flatMap {
-                  case ReleaseResult.Released(current) => Ok(encodeRevision(current))
-                  case ReleaseResult.Rejected(reason)  => Conflict(encodeCode(encodeFailure(reason)))
-                }
-              }
-            }
-          }
-        }
+      case request @ GET -> Root / "api" / "editor-session"   => Route(Access.Public, decodeConnection(request), readSession)
+      case request @ PATCH -> Root / "api" / "editor-session" =>
+        Route(Access.Public, decodeBody(request, aliasChange), (connection, alias) => rename(connection, alias))
+      case request @ DELETE -> Root / "api" / "editor-session" / "binding" => Route(Access.Public, decodeConnection(request), unbind)
+      case request @ POST -> Root / "api" / "editor-session" / "heartbeat" => Route(Access.Public, decodeConnection(request), recordHeartbeat)
+      case request @ GET -> Root / "api" / "editor-session" / "target"     => Route(Access.Public, decodeConnection(request), readTarget)
+      case request @ PUT -> Root / "api" / "editor-session" / "target"     =>
+        Route(Access.Public, decodeBody(request, selection), (connection, target) => select(connection, target))
+      case request @ POST -> Root / "api" / "editor-session" / "target" =>
+        Route(Access.Public, decodeGrant(request), (connection, grant) => renewTarget(connection, grant))
+      case request @ DELETE -> Root / "api" / "editor-session" / "target" =>
+        Route(Access.Public, decodeRelease(request), (connection, grant, revision) => release(connection, grant, revision))
     }
+
+    private def readSession(connection: EditorConnection) =
+      sessions.read(connection).flatMap {
+        case ReadResult.Current(session) => Ok(encodeSession(session))
+        case ReadResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def rename(connection: EditorConnection, alias: EditorAlias) =
+      sessions.rename(connection, alias).flatMap {
+        case RenameResult.Renamed(session) => Ok(encodeSession(session))
+        case RenameResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def unbind(connection: EditorConnection) =
+      sessions.unbind(connection).flatMap {
+        case UnbindResult.Released         => Ok(Json.obj("released" -> Json.True))
+        case UnbindResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def recordHeartbeat(connection: EditorConnection) =
+      sessions.recordHeartbeat(connection).flatMap {
+        case HeartbeatResult.Alive(session)   => Ok(encodeSession(session))
+        case HeartbeatResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def readTarget(connection: EditorConnection) =
+      sessions.readTarget(connection).flatMap {
+        case ReadTargetResult.Current(revision, maybeLock) =>
+          maybeLock.traverse(encodeGrant).flatMap { maybeGrant =>
+            Ok(encodeRevision(revision).deepMerge(Json.obj("grant" -> maybeGrant.getOrElse(Json.Null))))
+          }
+        case ReadTargetResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def select(connection: EditorConnection, request: (TargetRevision, EditingTarget)) =
+      val (revision, target) = request
+      sessions.select(connection, revision, target).flatMap {
+        case SelectResult.Owned(lock, current) =>
+          encodeGrant(lock).flatMap(grant => Ok(encodeRevision(current).deepMerge(Json.obj("grant" -> grant))))
+        case SelectResult.Blocked(owner, expiresAt, current) =>
+          measureRemainingMillis(expiresAt).flatMap { millis =>
+            val blocked = Json.obj(
+              "code"            -> Json.fromString("target_locked"),
+              "ownerId"         -> Json.fromString(owner.id.value.toString),
+              "alias"           -> Json.fromString(owner.alias),
+              "remainingMillis" -> Json.fromLong(millis)
+            )
+            Conflict(encodeRevision(current).deepMerge(blocked))
+          }
+        case SelectResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def renewTarget(connection: EditorConnection, grant: GrantId) =
+      sessions.renewTarget(connection, grant).flatMap {
+        case RenewTargetResult.Renewed(lock)    => encodeGrant(lock).flatMap(Ok(_))
+        case RenewTargetResult.Rejected(reason) => Conflict(encodeCode(encodeFailure(reason)))
+      }
+
+    private def release(connection: EditorConnection, grant: GrantId, revision: TargetRevision) =
+      sessions.release(connection, revision, grant).flatMap {
+        case ReleaseResult.Released(current) => Ok(encodeRevision(current))
+        case ReleaseResult.Rejected(reason)  => Conflict(encodeCode(encodeFailure(reason)))
+      }
 
     private def register(request: Request[F]) =
       request.attemptAs[Editor](using jsonOf[F, Editor](using Async[F], registration)).value.flatMap {
@@ -136,17 +123,25 @@ object EditorSessionApi:
               }
       }
 
-    private def withConnection(request: Request[F])(run: EditorConnection => F[Response[F]]) =
-      readConnection(request).fold(message => BadRequest(encodeCode(message)), run)
+    private def decodeConnection(request: Request[F]) =
+      readConnection(request).fold(rejectCredentials, _.asRight[Response[F]].pure[F])
 
-    private def withGrant(request: Request[F])(run: GrantId => F[Response[F]]) =
-      parseRequiredId(request, "X-Editor-Grant").fold(message => BadRequest(encodeCode(message)), id => run(GrantId(id)))
+    private def decodeBody[A](request: Request[F], decoder: Decoder[A]) =
+      decodeConnection(request).flatMap(_.flatTraverse(connection => bodyOf(request, decoder).map(_.tupleLeft(connection))))
 
-    private def withBody[A](request: Request[F], decoder: Decoder[A])(run: A => F[Response[F]]) =
-      request.attemptAs[A](using jsonOf[F, A](using Async[F], decoder)).value.flatMap {
-        case Left(_)     => BadRequest(encodeCode("invalid_target_request"))
-        case Right(body) => run(body)
-      }
+    private def decodeGrant(request: Request[F]) =
+      readCredentials(request).fold(rejectCredentials, _.asRight[Response[F]].pure[F])
+
+    private def decodeRelease(request: Request[F]) =
+      decodeGrant(request).flatMap(_.flatTraverse((connection, grant) => bodyOf(request, releaseDecoder).map(_.map((connection, grant, _)))))
+
+    private def readCredentials(request: Request[F]) =
+      (readConnection(request), parseRequiredId(request, "X-Editor-Grant").map(GrantId(_))).tupled
+
+    private def rejectCredentials[A](message: String) = BadRequest(encodeCode(message)).map(_.asLeft[A])
+
+    private def bodyOf[A](request: Request[F], decoder: Decoder[A]) =
+      request.attemptAs[A](using jsonOf[F, A](using Async[F], decoder)).leftSemiflatMap(_ => BadRequest(encodeCode("invalid_target_request"))).value
 
     private val revision = Decoder.decodeString.emap { value =>
       Either.catchOnly[NumberFormatException](BigInt(value)).toOption.flatMap(TargetRevision.from)

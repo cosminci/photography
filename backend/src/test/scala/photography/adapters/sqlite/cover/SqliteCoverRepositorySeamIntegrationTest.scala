@@ -50,59 +50,60 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
       Files.deleteIfExists(path).blocking[IO].void
     val swapped      = Vector(first.copy(slot = cover.back.id), second.copy(slot = cover.front.id))
     val invalidSlots = Vector(CoverSlotId(new UUID(0L, 98L)), foreignCover.front.id)
+    val transactor   = database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).flatMap: path =>
+      SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor
 
-    database.evalTap(path => FlywayMigrator.make[IO](path).use(_.migrate).void).use: path =>
-      SqliteConnection.make[IO](SqliteConnection.Settings(path, connectionAcquisitionThreads = 1, maxSessions = 1)).buildTransactor.use: xa =>
-        val repository          = SqliteCoverRepository.make
-        val invalidReplacements = invalidSlots.traverse: slot =>
-          val replacement = Vector(first.copy(slot = slot))
-          for
-            replaceResult <- repository.replace(album, placements = replacement).transact(xa).attempt
-            current       <- repository.read(album).transact(xa)
-            foreign       <- repository.read(foreignAlbum).transact(xa)
-          yield (replaceResult.isLeft, current, foreign)
-        val expectedForeign =
-          ReadResult.Found(Stored(foreignCover, placements = Vector.empty[CoverPlacement], interiorSpreads = 0, specifications = specifications))
-        val expectedMoved = ReadResult.Found(Stored(cover, placements = swapped, interiorSpreads = 1, specifications = specifications))
-        val expectedEmpty =
-          ReadResult.Found(Stored(cover, placements = Vector.empty[CoverPlacement], interiorSpreads = 1, specifications = specifications))
-        val expectedSaved = ReadResult.Found(Stored(cover, placements = Vector(first, second), interiorSpreads = 1, specifications = specifications))
-        val cause         = new IllegalStateException("Lost commit acknowledgement")
-        val interrupted   = Transactor.after.set(xa, xa.strategy.after >> cause.raiseError[ConnectionIO, Unit])
-
+    transactor.use: xa =>
+      val repository          = SqliteCoverRepository.make
+      val invalidReplacements = invalidSlots.traverse: slot =>
+        val replacement = Vector(first.copy(slot = slot))
         for
-          _                      <- seedComposition.transact(xa)
-          empty                  <- repository.read(album).transact(xa)
-          missing                <- repository.read(absent).transact(xa)
-          missingReplacement     <- repository.replace(absent, placements = Vector.empty[CoverPlacement]).transact(xa)
-          firstSave              <- repository.replace(album, placements = Vector(first, second)).transact(xa)
-          saved                  <- repository.read(album).transact(xa)
-          swapSave               <- repository.replace(album, placements = swapped).transact(xa)
-          moved                  <- repository.read(album).transact(xa)
-          duplicatePhotoResult   <- repository.replace(album, placements = Vector(first, second.copy(photo = firstPhoto))).transact(xa).attempt
-          retained               <- repository.read(album).transact(xa)
-          rejectedSlots          <- invalidReplacements
-          uncertainReplaceResult <- repository.replace(album, placements = Vector(first)).transact(interrupted).attempt
-          committed              <- repository.read(album).transact(xa)
-          release                <- repository.replace(album, placements = Vector.empty[CoverPlacement]).transact(xa)
-          removed                <- repository.read(album).transact(xa)
-          title                  <- sql"SELECT title FROM album WHERE id = ${album.value}".query[String].unique.transact(xa)
-        yield
-          assertEquals(empty, expectedEmpty)
-          assertEquals(missing, ReadResult.NotFound)
-          assertEquals(missingReplacement, ReplaceResult.NotFound)
-          assertEquals(firstSave, ReplaceResult.Replaced)
-          assertEquals(swapSave, ReplaceResult.Replaced)
-          assertEquals(release, ReplaceResult.Replaced)
-          assertEquals(saved, expectedSaved)
-          assertEquals(moved, expectedMoved)
-          assert(duplicatePhotoResult.isLeft)
-          assertEquals(retained, moved)
-          assertEquals(rejectedSlots, Vector.fill(invalidSlots.size)((true, expectedMoved, expectedForeign)))
-          assertEquals(uncertainReplaceResult, cause.asLeft[ReplaceResult])
-          assertEquals(committed, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
-          assertEquals(removed, empty)
-          assertEquals(title, "Album")
+          replaceResult <- repository.replace(album, placements = replacement).transact(xa).attempt
+          current       <- repository.read(album).transact(xa)
+          foreign       <- repository.read(foreignAlbum).transact(xa)
+        yield (replaceResult.isLeft, current, foreign)
+      val expectedForeign =
+        ReadResult.Found(Stored(foreignCover, placements = Vector.empty[CoverPlacement], interiorSpreads = 0, specifications = specifications))
+      val expectedMoved = ReadResult.Found(Stored(cover, placements = swapped, interiorSpreads = 1, specifications = specifications))
+      val expectedEmpty =
+        ReadResult.Found(Stored(cover, placements = Vector.empty[CoverPlacement], interiorSpreads = 1, specifications = specifications))
+      val expectedSaved = ReadResult.Found(Stored(cover, placements = Vector(first, second), interiorSpreads = 1, specifications = specifications))
+      val cause         = new IllegalStateException("Lost commit acknowledgement")
+      val interrupted   = Transactor.after.set(xa, xa.strategy.after >> cause.raiseError[ConnectionIO, Unit])
+
+      for
+        _                      <- seedComposition.transact(xa)
+        empty                  <- repository.read(album).transact(xa)
+        missing                <- repository.read(absent).transact(xa)
+        missingReplacement     <- repository.replace(absent, placements = Vector.empty[CoverPlacement]).transact(xa)
+        firstSave              <- repository.replace(album, placements = Vector(first, second)).transact(xa)
+        saved                  <- repository.read(album).transact(xa)
+        swapSave               <- repository.replace(album, placements = swapped).transact(xa)
+        moved                  <- repository.read(album).transact(xa)
+        duplicatePhotoResult   <- repository.replace(album, placements = Vector(first, second.copy(photo = firstPhoto))).transact(xa).attempt
+        retained               <- repository.read(album).transact(xa)
+        rejectedSlots          <- invalidReplacements
+        uncertainReplaceResult <- repository.replace(album, placements = Vector(first)).transact(interrupted).attempt
+        committed              <- repository.read(album).transact(xa)
+        release                <- repository.replace(album, placements = Vector.empty[CoverPlacement]).transact(xa)
+        removed                <- repository.read(album).transact(xa)
+        title                  <- sql"SELECT title FROM album WHERE id = ${album.value}".query[String].unique.transact(xa)
+      yield
+        assertEquals(empty, expectedEmpty)
+        assertEquals(missing, ReadResult.NotFound)
+        assertEquals(missingReplacement, ReplaceResult.NotFound)
+        assertEquals(firstSave, ReplaceResult.Replaced)
+        assertEquals(swapSave, ReplaceResult.Replaced)
+        assertEquals(release, ReplaceResult.Replaced)
+        assertEquals(saved, expectedSaved)
+        assertEquals(moved, expectedMoved)
+        assert(duplicatePhotoResult.isLeft)
+        assertEquals(retained, moved)
+        assertEquals(rejectedSlots, Vector.fill(invalidSlots.size)((true, expectedMoved, expectedForeign)))
+        assertEquals(uncertainReplaceResult, cause.asLeft[ReplaceResult])
+        assertEquals(committed, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
+        assertEquals(removed, empty)
+        assertEquals(title, "Album")
 
   test("should persist either spine owner independently of placements and preserve it on later placement saves"):
     val database = Resource.make(Files.createTempFile(Path.of("target"), "cover-owner-", ".sqlite").blocking[IO]): path =>

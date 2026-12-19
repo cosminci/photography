@@ -199,41 +199,62 @@ final class SqliteChapterRepositorySeamIntegrationTest extends CatsEffectSuite:
         gear           <- chapters.readGear(album, first.id).transact(xa)
         opening        <- composition.findSpread(album, first.opening.id).transact(xa)
       yield
-        val expected        = Vector(buildMetadata(second), buildMetadata(first).copy(description = "日本\nVacanță"))
-        val clearedMetadata = expected.map(value => if value.id.value === first.id.value then value.copy(description = "") else value)
         assertEquals(saved, SaveDescriptionResult.Saved)
-        assertEquals(after, ChaptersResult.Found(expected))
+        assertEquals(after, ChaptersResult.Found(Vector(buildMetadata(second), buildMetadata(first).copy(description = "日本\nVacanță"))))
         assertEquals(missingAlbum, SaveDescriptionResult.AlbumNotFound)
         assertEquals(missingChapter, SaveDescriptionResult.ChapterNotFound)
         assertEquals(cleared, SaveDescriptionResult.Saved)
-        assertEquals(empty, ChaptersResult.Found(clearedMetadata))
+        assertEquals(empty, ChaptersResult.Found(Vector(buildMetadata(second), buildMetadata(first))))
         assertEquals(gear, GearReadResult.Found(selection.take(1)))
         assertEquals(opening, SpreadResult.Found(Located.ChapterOpening(first.id, first.opening)))
 
-  test("should reject cross-album description edits and roll back partial or ignored statements"):
-    Vector("RAISE(FAIL, 'Rejected description')", "RAISE(IGNORE)").traverse_ { rejection =>
-      buildTransactor.use: xa =>
-        val albums           = SqliteAlbumRepository.make[IO](xa)
-        val otherAlbum       = AlbumId(new UUID(0L, 99L))
-        val insertOtherAlbum =
-          sql"INSERT INTO album (id, year, title, synopsis, created_at_ms) VALUES (${otherAlbum.value}, 2099, 'Other', '', 0)".update.run
-        val trigger = Fragment.const(s"""CREATE TRIGGER reject_description BEFORE UPDATE OF description ON chapter BEGIN
-          UPDATE chapter SET source_folder = '/partial' WHERE id = OLD.id; SELECT $rejection; END""").update.run
-        for
-          first    <- buildChapter(xa, index = 1)
-          _        <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
-          _        <- insertOtherAlbum.transact(xa)
-          scoped   <- chapters.saveDescription(otherAlbum, first.id, text = "Wrong owner").transact(xa)
-          _        <- trigger.transact(xa)
-          failed   <- chapters.saveDescription(album, first.id, text = "Rejected").transact(xa)
-          retained <- albums.readChapters(album)
-        yield
-          assertEquals(scoped, SaveDescriptionResult.ChapterNotFound)
-          failed match
-            case SaveDescriptionResult.Failed(cause) => assert(cause.getMessage.nonEmpty)
-            case other                               => fail(s"Expected rejected description, got $other")
-          assertEquals(retained, ChaptersResult.Found(Vector(buildMetadata(first))))
-    }
+  test("should reject cross-album description edits"):
+    buildTransactor.use: xa =>
+      val albums           = SqliteAlbumRepository.make[IO](xa)
+      val otherAlbum       = AlbumId(new UUID(0L, 99L))
+      val insertOtherAlbum =
+        sql"INSERT INTO album (id, year, title, synopsis, created_at_ms) VALUES (${otherAlbum.value}, 2099, 'Other', '', 0)".update.run
+      for
+        first    <- buildChapter(xa, index = 1)
+        _        <- chapters.create(album, first, NonEmptyList.one(first.id)).transact(xa)
+        _        <- insertOtherAlbum.transact(xa)
+        scoped   <- chapters.saveDescription(otherAlbum, first.id, text = "Wrong owner").transact(xa)
+        retained <- albums.readChapters(album)
+      yield
+        assertEquals(scoped, SaveDescriptionResult.ChapterNotFound)
+        assertEquals(retained, ChaptersResult.Found(Vector(buildMetadata(first))))
+
+  test("should roll back a partially applied rejected description statement"):
+    buildTransactor.use: xa =>
+      val albums  = SqliteAlbumRepository.make[IO](xa)
+      val trigger = sql"""CREATE TRIGGER reject_description BEFORE UPDATE OF description ON chapter BEGIN
+        UPDATE chapter SET source_folder = '/partial' WHERE id = OLD.id; SELECT RAISE(FAIL, 'Rejected description'); END""".update.run
+      for
+        first    <- buildChapter(xa, index = 1)
+        _        <- (chapters.create(album, first, NonEmptyList.one(first.id)) >> trigger).transact(xa)
+        failed   <- chapters.saveDescription(album, first.id, text = "Rejected").transact(xa)
+        retained <- albums.readChapters(album)
+      yield
+        failed match
+          case SaveDescriptionResult.Failed(cause) => assert(cause.getMessage.contains("Rejected description"))
+          case other                               => fail(s"Expected rejected description, got $other")
+        assertEquals(retained, ChaptersResult.Found(Vector(buildMetadata(first))))
+
+  test("should report an ignored description statement as failed and roll back its partial update"):
+    buildTransactor.use: xa =>
+      val albums  = SqliteAlbumRepository.make[IO](xa)
+      val trigger = sql"""CREATE TRIGGER reject_description BEFORE UPDATE OF description ON chapter BEGIN
+        UPDATE chapter SET source_folder = '/partial' WHERE id = OLD.id; SELECT RAISE(IGNORE); END""".update.run
+      for
+        first    <- buildChapter(xa, index = 1)
+        _        <- (chapters.create(album, first, NonEmptyList.one(first.id)) >> trigger).transact(xa)
+        ignored  <- chapters.saveDescription(album, first.id, text = "Rejected").transact(xa)
+        retained <- albums.readChapters(album)
+      yield
+        ignored match
+          case SaveDescriptionResult.Failed(cause) => assertEquals(cause.getMessage, "Description update did not change the existing chapter")
+          case other                               => fail(s"Expected ignored description, got $other")
+        assertEquals(retained, ChaptersResult.Found(Vector(buildMetadata(first))))
 
   test("should persist supplied chapter order and chapter-owned destinations without changing description, gear or openings"):
     buildTransactor.use: xa =>

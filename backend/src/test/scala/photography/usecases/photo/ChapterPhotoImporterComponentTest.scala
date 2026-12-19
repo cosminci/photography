@@ -239,29 +239,31 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
     )
 
     scenarios.traverse_ { case (reconciliation, issues) =>
-      val refs    = Refs()
-      val entered = Deferred.unsafe[IO, Unit]
-      val release = Deferred.unsafe[IO, Unit]
-      val pending = entered.complete(()).void >> release.get.as(finished)
-      Mutex[IO].flatMap: mutex =>
-        buildImporter(refs, Map(chapter -> pending), reconciliation = reconciliation)(using mutex).use { importer =>
-          val reconciled = (IO.cede >> (refs.retirements.get, importer.readOutcome(chapter)).tupled).iterateUntil { case (calls, outcome) =>
-            calls.nonEmpty && outcome.retirementIssues.length === issues.length
-          }
-          for
-            request          <- importer.prepare(album, chapter, source)
-            _                <- importer.launch(request)
-            _                <- entered.get
-            _                <- importer.retirePhotos(album, Vector(intent))
-            (calls, running) <- reconciled
-            _                <- release.complete(())
-            _                <- awaitSettled(importer, chapter)
-            outcome          <- importer.readOutcome(chapter)
-          yield
-            assertEquals(calls, Vector[PhotoWriteIntent](intent))
-            assertEquals(running, ExecutionOutcome(Status.Running, issues))
-            assertEquals(outcome, ExecutionOutcome(Status.Finished(finished), issues))
+      val refs      = Refs()
+      val entered   = Deferred.unsafe[IO, Unit]
+      val release   = Deferred.unsafe[IO, Unit]
+      val pending   = entered.complete(()).void >> release.get.as(finished)
+      val importing = Resource.eval(Mutex[IO]).flatMap: mutex =>
+        buildImporter(refs, Map(chapter -> pending), reconciliation = reconciliation)(using mutex)
+
+      importing.use { importer =>
+        val reconciled = (IO.cede >> (refs.retirements.get, importer.readOutcome(chapter)).tupled).iterateUntil { case (calls, outcome) =>
+          calls.nonEmpty && outcome.retirementIssues.length === issues.length
         }
+        for
+          request          <- importer.prepare(album, chapter, source)
+          _                <- importer.launch(request)
+          _                <- entered.get
+          _                <- importer.retirePhotos(album, Vector(intent))
+          (calls, running) <- reconciled
+          _                <- release.complete(())
+          _                <- awaitSettled(importer, chapter)
+          outcome          <- importer.readOutcome(chapter)
+        yield
+          assertEquals(calls, Vector[PhotoWriteIntent](intent))
+          assertEquals(running, ExecutionOutcome(Status.Running, issues))
+          assertEquals(outcome, ExecutionOutcome(Status.Finished(finished), issues))
+      }
     }
 
   test("should start imports in launch order while retirements still reconcile"):

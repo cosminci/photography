@@ -35,31 +35,34 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
 
   test("should generate one uncropped proportional JPEG within each preset without upscaling or changing supplied content"):
     val sizes = Vector((2400, 1600), (1600, 2400), (96, 64), (64, 96), (1, 1), (4096, 1), (1, 4096))
+    val cases = ThumbnailQuality.values.toVector.flatMap(quality => sizes.map((width, height) => (quality = quality, width = width, height = height)))
 
-    ThumbnailQuality.values.toVector.traverse_ { quality =>
-      sizes.traverse_ { case (width, height) =>
-        for
-          content <- IO.blocking(buildJpeg(width = width, height = height, maybeOrientation = None, noisy = false))
-          before  <- IO.blocking(content.bytes.toArray.toVector)
-          result  <- ImageIoPhotoThumbnailGenerator.make[IO](quality).generate(content)
-          decoded <- decodeJpeg(requireGenerated(result))
-        yield
-          val image          = requireGenerated(result)
-          val scale          = math.min(1.0, quality.longestEdge.toDouble / math.max(width, height))
-          val expectedWidth  = math.max(1, math.round(width * scale).toInt)
-          val expectedHeight = math.max(1, math.round(height * scale).toInt)
-          assertEquals(image.metadata.quality, quality)
-          assertEquals((decoded.getWidth, decoded.getHeight), (expectedWidth, expectedHeight))
-          val dimensions = image.metadata.dimensions
-          assertEquals((dimensions.width: Int, dimensions.height: Int), (decoded.getWidth, decoded.getHeight))
-          assert(image.bytes.sizeIs <= quality.maximumBytes)
-          assertEquals(content.bytes: Vector[Byte], before)
-          if width > 1 && height > 1 then assertQuadrants(decoded, order = Vector(0, 1, 2, 3))
-      }
+    cases.traverse_ { (quality, width, height) =>
+      for
+        content <- IO.blocking(buildJpeg(width = width, height = height, maybeOrientation = None, noisy = false))
+        before  <- IO.blocking(content.bytes.toArray.toVector)
+        result  <- ImageIoPhotoThumbnailGenerator.make[IO](quality).generate(content)
+        decoded <- decodeJpeg(requireGenerated(result))
+      yield
+        val image          = requireGenerated(result)
+        val scale          = math.min(1.0, quality.longestEdge.toDouble / math.max(width, height))
+        val expectedWidth  = math.max(1, math.round(width * scale).toInt)
+        val expectedHeight = math.max(1, math.round(height * scale).toInt)
+        assertEquals(image.metadata.quality, quality)
+        assertEquals((decoded.getWidth, decoded.getHeight), (expectedWidth, expectedHeight))
+        val dimensions = image.metadata.dimensions
+        assertEquals((dimensions.width: Int, dimensions.height: Int), (decoded.getWidth, decoded.getHeight))
+        assert(image.bytes.sizeIs <= quality.maximumBytes)
+        assertEquals(content.bytes: Vector[Byte], before)
+        if width > 1 && height > 1 then assertQuadrants(decoded, order = Vector(0, 1, 2, 3))
     }
 
   test("should bake every EXIF rotation and mirror into the JPEG pixels before discarding orientation metadata"):
-    val sizes        = Vector((96, 64, 96, 64), (97, 65, 97, 65), (2400, 1600, 1536, 1024))
+    val sizes = Vector(
+      (width = 96, height = 64, scaledWidth = 96, scaledHeight = 64),
+      (width = 97, height = 65, scaledWidth = 97, scaledHeight = 65),
+      (width = 2400, height = 1600, scaledWidth = 1536, scaledHeight = 1024)
+    )
     val orientations = Vector(
       (1, Vector(0, 1, 2, 3)),
       (2, Vector(1, 0, 3, 2)),
@@ -72,17 +75,18 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
       (0, Vector(0, 1, 2, 3))
     )
 
-    orientations.traverse_ { case (orientation, order) =>
-      sizes.traverse_ { case (width, height, scaledWidth, scaledHeight) =>
-        for
-          content <- IO.blocking(buildJpeg(width = width, height = height, maybeOrientation = orientation.some, noisy = false))
-          result  <- ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Standard).generate(content)
-          decoded <- decodeJpeg(requireGenerated(result))
-        yield
-          val expectedSize = if orientation >= 5 && orientation <= 8 then (scaledHeight, scaledWidth) else (scaledWidth, scaledHeight)
-          assertEquals((decoded.getWidth, decoded.getHeight), expectedSize)
-          assertQuadrants(decoded, order = order)
-      }
+    val cases = orientations.flatMap((orientation, order) => sizes.map(size => (orientation = orientation, order = order, size = size)))
+
+    cases.traverse_ { (orientation, order, size) =>
+      for
+        content <- IO.blocking(buildJpeg(width = size.width, height = size.height, maybeOrientation = orientation.some, noisy = false))
+        result  <- ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Standard).generate(content)
+        decoded <- decodeJpeg(requireGenerated(result))
+      yield
+        val expectedSize =
+          if orientation >= 5 && orientation <= 8 then (size.scaledHeight, size.scaledWidth) else (size.scaledWidth, size.scaledHeight)
+        assertEquals((decoded.getWidth, decoded.getHeight), expectedSize)
+        assertQuadrants(decoded, order = order)
     }
 
   test("should fit detailed JPEGs within every preset by adapting encoding without changing supplied originals"):
@@ -114,49 +118,54 @@ final class ImageIoPhotoThumbnailGeneratorSeamIntegrationTest extends CatsEffect
         assert(failed.map(requireFailure).forall(_.getMessage.nonEmpty))
         assertEquals(requireGenerated(retry).metadata.quality, ThumbnailQuality.Low)
 
-  test("should distinguish expected image IO failures from unexpected defects and preserve primary failures during reader release"):
+  test("should distinguish expected image IO failures from unexpected defects during reader release"):
     val generator = ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Low)
+    val decoder   = new CompletionException(new IllegalStateException("unexpected decoder defect"))
+    val primary   = new CompletionException(new IllegalStateException("primary decoder defect"))
     val defect    = new CompletionException(new IllegalStateException("unexpected image provider defect"))
     val secondary = new CompletionException(new IllegalStateException("image provider release defect"))
-    val cases     = Vector(
-      (ReadAction.IoFailure, None, true),
-      (ReadAction.ConstructionFailure, None, true),
-      (ReadAction.Unexpected(new CompletionException(new IllegalStateException("unexpected decoder defect"))), None, false),
-      (ReadAction.IoFailure, secondary.some, false),
-      (ReadAction.Unexpected(new CompletionException(new IllegalStateException("primary decoder defect"))), secondary.some, false),
-      (ReadAction.Unexpected(defect), defect.some, false),
-      (ReadAction.Decode, secondary.some, false)
-    )
+    type Failure = (Throwable, Vector[Throwable])
+    val noDefects = Vector.empty[Throwable]
+    val cases     =
+      Vector[(action: ReadAction, maybeReleaseFailure: Option[CompletionException], outcome: Either[Failure, String])](
+        (action = ReadAction.IoFailure, maybeReleaseFailure = None, outcome = "java.io.EOFException".asRight[Failure]),
+        (action = ReadAction.ConstructionFailure, maybeReleaseFailure = None, outcome = "javax.imageio.IIOException".asRight[Failure]),
+        (action = ReadAction.Unexpected(decoder), maybeReleaseFailure = None, outcome = (decoder, noDefects).asLeft[String]),
+        (action = ReadAction.Unexpected(primary), maybeReleaseFailure = secondary.some, outcome = (primary, Vector(secondary)).asLeft[String]),
+        (action = ReadAction.Unexpected(defect), maybeReleaseFailure = defect.some, outcome = (defect, noDefects).asLeft[String]),
+        (action = ReadAction.Decode, maybeReleaseFailure = secondary.some, outcome = (secondary, noDefects).asLeft[String])
+      )
 
-    cases.traverse_ { case (action, maybeReleaseFailure, expectedFailure) =>
-      val expectedClass = if action === ReadAction.ConstructionFailure then "javax.imageio.IIOException" else "java.io.EOFException"
+    cases.traverse_ { row =>
+      val observedReader = buildObservedReader(_, row.action, maybeReleaseFailure = row.maybeReleaseFailure)
+
       for
         content      <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
         probe        <- IO.delay(ReaderProbe())
-        readerResult <- buildObservedReader(probe, action, maybeReleaseFailure = maybeReleaseFailure).use(_ => generator.generate(content).attempt)
+        readerResult <- observedReader(probe).use(_ => generator.generate(content).attempt)
         disposed     <- IO.delay(probe.disposed.get())
         memory       <- IO.delay(probe.memoryInput.get())
       yield
-        if expectedFailure then assertEquals(readerResult.map(requireFailure).map(_.getClass.getName), expectedClass.asRight[Throwable])
-        else
-          val expected = action match
-            case ReadAction.Decode            => secondary
-            case ReadAction.Unexpected(error) => error
-            case ReadAction.IoFailure         =>
-              val primary = readerResult.swap.toOption.getOrElse(fail("Expected the primary IO failure to retain the release defect"))
-              assertEquals(primary.getClass, classOf[EOFException])
-              assertEquals(primary.getSuppressed.toVector, maybeReleaseFailure.toList.toVector)
-              primary
-            case ReadAction.ConstructionFailure | _: ReadAction.Paused => fail("Expected an unexpected provider failure")
-          assertEquals(readerResult, expected.asLeft[GenerationResult])
-        action match
-          case ReadAction.Unexpected(error) =>
-            val expectedSuppressed = if maybeReleaseFailure.contains(error) then Vector.empty[Throwable] else maybeReleaseFailure.toList.toVector
-            assertEquals(error.getSuppressed.toVector, expectedSuppressed)
-          case ReadAction.Decode | ReadAction.IoFailure | ReadAction.ConstructionFailure | _: ReadAction.Paused => ()
-        assertEquals(disposed, action =!= ReadAction.ConstructionFailure)
-        assertEquals(memory, action =!= ReadAction.ConstructionFailure)
+        assertEquals(readerResult.bimap(error => (error, error.getSuppressed.toVector), requireFailure(_).getClass.getName), row.outcome)
+        assertEquals(disposed, row.action =!= ReadAction.ConstructionFailure)
+        assertEquals(memory, row.action =!= ReadAction.ConstructionFailure)
     }
+
+  test("should retain a primary image IO failure and suppress its reader release defect"):
+    val generator      = ImageIoPhotoThumbnailGenerator.make[IO](ThumbnailQuality.Low)
+    val secondary      = new CompletionException(new IllegalStateException("image provider release defect"))
+    val retainedResult = ("java.io.EOFException", Vector[Throwable](secondary)).asLeft[GenerationResult]
+    val observedReader = buildObservedReader(_, ReadAction.IoFailure, maybeReleaseFailure = secondary.some)
+
+    for
+      content      <- IO.blocking(buildJpeg(width = 96, height = 64, maybeOrientation = None, noisy = false))
+      probe        <- IO.delay(ReaderProbe())
+      readerResult <- observedReader(probe).use(_ => generator.generate(content).attempt)
+      disposed     <- IO.delay(probe.disposed.get())
+      memory       <- IO.delay(probe.memoryInput.get())
+    yield
+      assertEquals(readerResult.leftMap(error => (error.getClass.getName, error.getSuppressed.toVector)), retainedResult)
+      assertEquals((disposed, memory), (true, true))
 
   test("should leave unrelated single-compute-runtime fibers responsive while synchronous JPEG decoding is blocked"):
     val reached     = new CountDownLatch(1)

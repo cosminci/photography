@@ -55,19 +55,18 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
           lenses         <- readLenses.transact(xa)
           differentCodes <- countMismatchedCodes.transact(xa)
           catalog        <- repository.readCatalog
-        yield
-          assertEquals(cameras, expectedCameras)
-          assertEquals(lenses, expectedLenses)
-          assertEquals(differentCodes, 0)
-          catalog match
-            case CatalogReadResult.Found(_) => catalog
-            case other                      => fail(s"Expected valid seeded gear, obtained $other")
+        yield (cameras = cameras, lenses = lenses, differentCodes = differentCodes, catalog = catalog)
 
       for
         before <- read
         _      <- FlywayMigrator.make[IO](path).use(_.migrate)
         after  <- read
-      yield assertEquals(after, before)
+      yield
+        assertEquals((before.cameras, before.lenses, before.differentCodes), (expectedCameras, expectedLenses, 0))
+        assertEquals(after, before)
+        before.catalog match
+          case CatalogReadResult.Found(_) => ()
+          case other                      => fail(s"Expected valid seeded gear, obtained $other")
 
   test("should persist complete independent camera and lens catalogs and retain them after reopening"):
     buildDatabase.use: path =>

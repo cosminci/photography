@@ -9,6 +9,7 @@ import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.gear.{GearCatalog, GearSelection}
 import photography.ports.chapter.ChapterRepository
 import photography.ports.gear.GearRepository
+import photography.syntax.EitherSyntax.*
 import photography.usecases.chapter.ChapterGearManager.*
 
 trait ChapterGearManager[F[_]]:
@@ -35,18 +36,26 @@ object ChapterGearManager:
     override def replaceGear(album: AlbumId, chapter: ChapterId, selection: GearSelection): F[GearReplaceResult] =
       summon[Mutex[F]].lock.surround:
         MonadCancelThrow[F].uncancelable: _ =>
-          gear.readCatalog.flatMap:
-            case GearRepository.CatalogReadResult.Failed         => GearReplaceResult.Failed.pure[F]
-            case GearRepository.CatalogReadResult.Found(catalog) =>
-              catalog.validateSelection(selection) match
-                case Left(reason) => GearReplaceResult.Rejected(reason).pure[F]
-                case Right(())    =>
-                  Transaction[Db, F].run(chapters.replaceGear(album, chapter, selection = selection)).map:
-                    case ChapterRepository.GearWriteResult.Saved     => GearReplaceResult.Saved
-                    case ChapterRepository.GearWriteResult.NotFound  => GearReplaceResult.NotFound
-                    case ChapterRepository.GearWriteResult.Failed    => GearReplaceResult.Failed
-                    case ChapterRepository.GearWriteResult.Uncertain => GearReplaceResult.Uncertain
-                  .handleErrorWith(error => Logger[F].error(error)("Chapter gear commit acknowledgement failed").as(GearReplaceResult.Uncertain))
+          val replacement =
+            for
+              catalog <- readFoundCatalog.orFail(ifEmpty = GearReplaceResult.Failed)
+              _       <- catalog.validateSelection(selection).leftMap(GearReplaceResult.Rejected(_)).toEitherT[F]
+              result  <- saveGear(album, chapter, selection).lift[GearReplaceResult]
+            yield result
+          replacement.merge
+
+    private def readFoundCatalog =
+      gear.readCatalog.map:
+        case GearRepository.CatalogReadResult.Found(catalog) => catalog.some
+        case GearRepository.CatalogReadResult.Failed         => none[GearCatalog]
+
+    private def saveGear(album: AlbumId, chapter: ChapterId, selection: GearSelection) =
+      Transaction[Db, F].run(chapters.replaceGear(album, chapter, selection = selection)).map:
+        case ChapterRepository.GearWriteResult.Saved     => GearReplaceResult.Saved
+        case ChapterRepository.GearWriteResult.NotFound  => GearReplaceResult.NotFound
+        case ChapterRepository.GearWriteResult.Failed    => GearReplaceResult.Failed
+        case ChapterRepository.GearWriteResult.Uncertain => GearReplaceResult.Uncertain
+      .handleErrorWith(error => Logger[F].error(error)("Chapter gear commit acknowledgement failed").as(GearReplaceResult.Uncertain))
 
   enum GearReadResult:
     case Found(selection: GearSelection)

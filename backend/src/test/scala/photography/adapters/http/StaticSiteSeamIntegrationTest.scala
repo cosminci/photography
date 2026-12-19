@@ -102,23 +102,19 @@ final class StaticSiteSeamIntegrationTest extends CatsEffectSuite:
     val app        = StaticSite.make(PublicRoutes(HealthRoutes.make[IO]), assetRoot = "frontend")
     val entryPoint = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream("/frontend/index.html")))
 
-    entryPoint.use { stream =>
-      IO.blocking(new String(stream.readAllBytes(), StandardCharsets.UTF_8)).flatMap { entryHtml =>
-        val assetPaths = """/assets/[^"]+""".r.findAllIn(entryHtml).toList
-        val scenarios  = List(("/", "/index.html"), ("/albums/reloaded", "/index.html")) ++ assetPaths.map(path => (path, path))
-        assert(assetPaths.nonEmpty)
+    val readAssetPaths = entryPoint.use: stream =>
+      IO.blocking(new String(stream.readAllBytes(), StandardCharsets.UTF_8)).map(html => """/assets/[^"]+""".r.findAllIn(html).toList)
 
-        scenarios.traverse_ { case (path, resource) =>
-          val asset = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream(s"/frontend$resource")))
-          asset.use { assetStream =>
-            for
-              expectedBytes <- IO.blocking(assetStream.readAllBytes().toVector)
-              assetResponse <- app.use(_.app.run(Request[IO](Method.GET, Uri.unsafeFromString(path))))
-              actualBytes   <- assetResponse.body.compile.toVector
-            yield
-              assertEquals(assetResponse.status, Status.Ok)
-              assertEquals(actualBytes, expectedBytes)
-          }
-        }
-      }
-    }
+    def serve(path: String) = app.use(_.app.run(Request[IO](Method.GET, Uri.unsafeFromString(path)))).flatMap: response =>
+      response.body.compile.toVector.map(bytes => (response.status, bytes))
+
+    def read(resource: String) = Resource.fromAutoCloseable(IO.blocking(getClass.getResourceAsStream(s"/frontend$resource"))).use: stream =>
+      IO.blocking((Status.Ok, stream.readAllBytes().toVector))
+
+    for
+      assetPaths <- readAssetPaths
+      actual     <- (List("/", "/albums/reloaded") ++ assetPaths).traverse(serve)
+      expected   <- (List("/index.html", "/index.html") ++ assetPaths).traverse(read)
+    yield
+      assert(assetPaths.nonEmpty)
+      assertEquals(actual, expected)
