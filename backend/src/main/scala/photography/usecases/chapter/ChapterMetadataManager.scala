@@ -1,7 +1,7 @@
 package photography.usecases.chapter
 
 import cats.MonadThrow
-import cats.data.{EitherT, NonEmptyList}
+import cats.data.EitherT
 import cats.effect.kernel.MonadCancelThrow
 import cats.effect.std.Mutex
 import cats.syntax.all.*
@@ -22,6 +22,8 @@ trait ChapterMetadataManager[F[_]]:
   def refresh(chapter: ChapterId): F[RefreshResult]
 
 object ChapterMetadataManager:
+  export ChapterPlanner.{Details, Period}
+
   def make[F[_]: MonadCancelThrow: IdGenerator: Mutex: Logger, Db[_]: MonadThrow](
       chapters: ChapterRepository.Metadata[Db],
       planner: ChapterPlanner[F],
@@ -233,9 +235,3 @@ object ChapterMetadataManager:
   enum RefreshResult:
     case Scheduled(scheduling: Scheduling)
     case ChapterNotFound, Failed
-
-  enum Period:
-    case AlbumYear
-    case Dates(value: VisitPeriod)
-
-  final case class Details(name: DestinationName, countries: NonEmptyList[CountryId], period: Period, sourceFolder: PhotoSource)

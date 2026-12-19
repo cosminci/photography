@@ -10,7 +10,7 @@ import photography.capabilities.{IdGenerator, Transaction}
 import photography.domain.album.*
 import photography.domain.layout.*
 import photography.ports.album.AlbumCompositionRepository
-import photography.ports.album.AlbumCompositionRepository.Located
+import photography.ports.album.AlbumCompositionRepository.{Located, SpreadResult}
 import photography.ports.photo.PhotoPlacementRepository
 import photography.ports.spread.SpreadTemplateRepository.FindTemplateResult
 import photography.ports.spread.{SpreadRepository, SpreadTemplateRepository}
@@ -71,9 +71,8 @@ object SpreadManager:
             buildPhotoSpread(layout).flatMap: fresh =>
               val mutation =
                 for
-                  _        <- composition.hasAlbum(album).map(Either.cond(_, right = (), AddResult.AlbumNotFound: AddResult)).eitherT
+                  target   <- findSpread[AddResult](album, after)(albumNotFound = AddResult.AlbumNotFound, spreadNotFound = AddResult.SpreadNotFound)
                   order    <- requireChapterOrder(album, chapter, ifEmpty = AddResult.ChapterNotFound: AddResult)
-                  target   <- findSpread(album, after).orFail(ifEmpty = AddResult.SpreadNotFound: AddResult)
                   _        <- (!isAlbumOpening(target)).ensure[Db, AddResult](ifFalse = AddResult.Rejected(Conflict.AddTarget))
                   inserted <- insertAfter(order = order, after, fresh.id).orFail[Db, AddResult](ifEmpty = AddResult.SpreadNotFound)
                   count    <- composition.countInteriorSpreads(album).lift[AddResult]
@@ -95,7 +94,10 @@ object SpreadManager:
             buildReplacement(layout).flatMap: replace =>
               val mismatch           = ChangeTemplateResult.Rejected(Conflict.ContextMismatch)
               def prepareReplacement =
-                findSpread(album, spread).orFail(ifEmpty = ChangeTemplateResult.SpreadNotFound: ChangeTemplateResult).subflatMap: target =>
+                findSpread[ChangeTemplateResult](
+                  album,
+                  spread
+                )(albumNotFound = ChangeTemplateResult.AlbumNotFound, spreadNotFound = ChangeTemplateResult.SpreadNotFound).subflatMap: target =>
                   replace(target.spread).toRight[ChangeTemplateResult](mismatch).flatMap: replacement =>
                     requireConfirmation(
                       target.spread.placements.size,
@@ -103,7 +105,6 @@ object SpreadManager:
                     )(ChangeTemplateResult.Occupied(_)).as(replacement)
               val mutation =
                 for
-                  _ <- composition.hasAlbum(album).map(Either.cond(_, right = (), ChangeTemplateResult.AlbumNotFound: ChangeTemplateResult)).eitherT
                   fresh <- prepareReplacement
                   _     <- spreads.replace(fresh).lift[ChangeTemplateResult]
                 yield ChangeTemplateResult.Changed(spread, template): ChangeTemplateResult
@@ -117,12 +118,12 @@ object SpreadManager:
         confirmPlacements: Boolean
     ): F[DeleteResult] =
       def readDeletablePhoto =
-        findSpread(album, spread).orFail(ifEmpty = DeleteResult.SpreadNotFound: DeleteResult).subflatMap: target =>
-          findPhoto(target).toRight[DeleteResult](DeleteResult.Rejected(Conflict.OpeningDelete)).flatMap: found =>
-            requireConfirmation[DeleteResult](found.value.placements.size, confirmed = confirmPlacements)(DeleteResult.Occupied(_)).as(found)
+        findSpread[DeleteResult](album, spread)(albumNotFound = DeleteResult.AlbumNotFound, spreadNotFound = DeleteResult.SpreadNotFound).subflatMap:
+          target =>
+            findPhoto(target).toRight[DeleteResult](DeleteResult.Rejected(Conflict.OpeningDelete)).flatMap: found =>
+              requireConfirmation[DeleteResult](found.value.placements.size, confirmed = confirmPlacements)(DeleteResult.Occupied(_)).as(found)
       val mutation =
         for
-          _     <- composition.hasAlbum(album).map(Either.cond(_, right = (), DeleteResult.AlbumNotFound: DeleteResult)).eitherT
           photo <- readDeletablePhoto
           order <- requireChapterOrder(album, photo.chapter, ifEmpty = DeleteResult.SpreadNotFound: DeleteResult)
           _     <- (spreads.remove(spread) >> spreads.reorder(photo.chapter, order = removeFromOrder(order = order, spread))).lift[DeleteResult]
@@ -131,14 +132,10 @@ object SpreadManager:
         Transaction[Db, F].run(mutation.merge)
 
     override def readPlacements(album: AlbumId, spread: SpreadId): F[PlacementReadResult] =
-      val read = composition.hasAlbum(album).flatMap:
-        case false => PlacementReadResult.AlbumNotFound.pure[Db]
-        case true  =>
-          findSpread(album, spread).map {
-            _.fold[PlacementReadResult](PlacementReadResult.SpreadNotFound) { value =>
-              PlacementReadResult.Found(value.spread)
-            }
-          }
+      val read = composition.findSpread(album, spread).map:
+        case SpreadResult.Found(target)  => PlacementReadResult.Found(target.spread)
+        case SpreadResult.AlbumNotFound  => PlacementReadResult.AlbumNotFound
+        case SpreadResult.SpreadNotFound => PlacementReadResult.SpreadNotFound
       recoverAsFailed(PlacementReadResult.Failed)(Transaction[Db, F].run(read))
 
     override def editPlacements(album: AlbumId, spread: SpreadId, request: Edit): F[PlacementResult] =
@@ -150,21 +147,17 @@ object SpreadManager:
               .eitherT
           val mutation =
             for
-              _       <- composition.hasAlbum(album).map(Either.cond(_, right = (), PlacementResult.AlbumNotFound: PlacementResult)).eitherT
-              target  <- findSpread(album, spread).orFail(ifEmpty = PlacementResult.SpreadNotFound: PlacementResult)
+              target  <- findSpread[PlacementResult](album, spread)(PlacementResult.AlbumNotFound, PlacementResult.SpreadNotFound)
               updated <- prepareEdit(target)
               _       <- spreads.replacePlacements(updated.id, placements = updated.placements).lift[PlacementResult]
             yield PlacementResult.Saved(updated): PlacementResult
           Transaction[Db, F].run(mutation.merge)
 
     override def setBleed(album: AlbumId, spread: SpreadId, enabled: Boolean): F[SetBleedResult] =
-      def prepareBleedChange =
-        findSpread(album, spread).orFail(ifEmpty = SetBleedResult.SpreadNotFound: SetBleedResult).subflatMap: target =>
-          target.spread.withBleed(enabled).leftMap(_ => SetBleedResult.Rejected: SetBleedResult)
       val mutation =
         for
-          _       <- composition.hasAlbum(album).map(Either.cond(_, right = (), SetBleedResult.AlbumNotFound: SetBleedResult)).eitherT
-          changed <- prepareBleedChange
+          target  <- findSpread[SetBleedResult](album, spread)(SetBleedResult.AlbumNotFound, SetBleedResult.SpreadNotFound)
+          changed <- changeBleed(target.spread, enabled).toEitherT[Db]
           _       <- spreads.replaceBleed(changed.id, edges = changed.photos.map(slot => slot.id -> slot.bleed).toMap).lift[SetBleedResult]
         yield SetBleedResult.Saved(changed): SetBleedResult
       recoverAsFailed(SetBleedResult.Failed)(Transaction[Db, F].run(mutation.merge))
@@ -176,10 +169,20 @@ object SpreadManager:
       val retainsMembership = proposed.toSet === observed.toSet && proposed.distinct.size === proposed.size
       retainsOpening && retainsMembership
 
-    private def findSpread(album: AlbumId, spread: SpreadId) =
-      composition.findSpread(album, spread).map:
-        case AlbumCompositionRepository.SpreadResult.Found(value) => value.some
-        case AlbumCompositionRepository.SpreadResult.NotFound     => none[Located]
+    private def findSpread[E](album: AlbumId, spread: SpreadId)(albumNotFound: E, spreadNotFound: E) =
+      composition.findSpread(album, spread).map {
+        case SpreadResult.Found(target)  => target.asRight[E]
+        case SpreadResult.AlbumNotFound  => albumNotFound.asLeft[Located]
+        case SpreadResult.SpreadNotFound => spreadNotFound.asLeft[Located]
+      }.eitherT
+
+    private def changeBleed(spread: Spread, enabled: Boolean) =
+      val update: SpreadSlot.Photo => SpreadSlot.Photo = slot => slot.copy(bleed = if enabled then spread.eligibleBleed(slot.box) else Set.empty)
+      val changed: Spread                              = spread match
+        case value: Spread.AlbumStart   => value.copy(photoSlots = value.photoSlots.map(update))
+        case value: Spread.ChapterStart => value.copy(photoSlots = value.photoSlots.map(update))
+        case value: Spread.PhotosOnly   => value.copy(photoSlots = value.photoSlots.map(update))
+      Either.cond(!enabled || spread.bleedAvailable, right = changed, SetBleedResult.Rejected)
 
     private def requireChapterOrder[E](album: AlbumId, chapter: ChapterId, ifEmpty: E) =
       composition.findChapterOrder(album, chapter).map(NonEmptyList.fromList).orFail(ifEmpty = ifEmpty)

@@ -69,8 +69,6 @@ object SqliteAlbumCompositionRepository:
         // $COVERAGE-ON$
         case order => order.toVector.map(id => Member(id, maybeChapter = chapter.some)).pure[ConnectionIO]
 
-    override def hasAlbum(album: AlbumId): F[Boolean] = resolve(hasSavedAlbum(album))
-
     private def hasSavedAlbum(album: AlbumId) =
       sql"SELECT EXISTS(SELECT 1 FROM album WHERE id = ${album.value})".query[Boolean].unique
 
@@ -80,7 +78,11 @@ object SqliteAlbumCompositionRepository:
     override def findSpread(album: AlbumId, spread: SpreadId): F[SpreadResult] =
       val scope =
         sql"s.id = ${spread.value} AND (s.album_id = ${album.value} OR s.chapter_id IN (SELECT id FROM chapter WHERE album_id = ${album.value}))"
-      resolve(loadRows(scope).flatMap(_.traverse(locateSpread)).map(_.headOption.fold[SpreadResult](SpreadResult.NotFound)(SpreadResult.Found(_))))
+      val read = hasSavedAlbum(album).flatMap:
+        case false => (SpreadResult.AlbumNotFound: SpreadResult).pure[ConnectionIO]
+        case true  =>
+          loadRows(scope).flatMap(_.traverse(locateSpread)).map(_.headOption.fold[SpreadResult](SpreadResult.SpreadNotFound)(SpreadResult.Found(_)))
+      resolve(read)
 
     override def findChapterOrder(album: AlbumId, chapter: ChapterId): F[List[SpreadId]] =
       resolve(loadChapterOrder(album, chapter))

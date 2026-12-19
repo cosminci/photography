@@ -6,6 +6,7 @@ import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import photography.domain.album.*
 import photography.usecases.photo.ChapterPhotoImporter.*
+import photography.usecases.photo.ChapterPhotoInventoryReader.{Issue, ProcessingState}
 
 import java.util.UUID
 
@@ -16,18 +17,24 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
 
   test("should classify processing completion, skipped originals and unresolved retirement failures"):
     val skipped   = Vector(PhotoManager.Issue.Undecodable(filename = "bad.jpg"), PhotoManager.Issue.Unstable(filename = "changing.jpg"))
+    val failures  = skipped :+ PhotoManager.Issue.Storage
     val completed = Status.Finished(PhotoManager.RefreshResult(unsupportedCount = 3, issues = skipped))
-    val failed    = Status.Finished(PhotoManager.RefreshResult(unsupportedCount = 3, issues = skipped :+ PhotoManager.Issue.Storage))
+    val failed    = Status.Finished(PhotoManager.RefreshResult(unsupportedCount = 3, issues = failures))
+    val listing   = Issue.Retirement(PhotoWriteReconciler.Issue.Listing)
+    val none      = Vector.empty[Issue]
+    val unknown   = Vector(Issue.Uncertain)
+    val skips     = skipped.map(Issue.Import(_))
+    val errors    = failures.map(Issue.Import(_))
     val cases     = Vector(
-      (status = Status.Idle, state = ChapterPhotoInventoryReader.ProcessingState.Idle, unsupported = 0, skipped = 0),
-      (status = Status.Queued, state = ChapterPhotoInventoryReader.ProcessingState.Queued, unsupported = 0, skipped = 0),
-      (status = Status.Running, state = ChapterPhotoInventoryReader.ProcessingState.Running, unsupported = 0, skipped = 0),
-      (status = Status.Uncertain, state = ChapterPhotoInventoryReader.ProcessingState.Failed, unsupported = 0, skipped = 0),
-      (status = completed, state = ChapterPhotoInventoryReader.ProcessingState.Completed, unsupported = 3, skipped = 2),
-      (status = failed, state = ChapterPhotoInventoryReader.ProcessingState.Failed, unsupported = 3, skipped = 2)
+      (status = Status.Idle, state = ProcessingState.Idle, unsupported = 0, skipped = 0, issues = none, unresolved = Vector(listing)),
+      (status = Status.Queued, state = ProcessingState.Queued, unsupported = 0, skipped = 0, issues = none, unresolved = Vector(listing)),
+      (status = Status.Running, state = ProcessingState.Running, unsupported = 0, skipped = 0, issues = none, unresolved = Vector(listing)),
+      (status = Status.Uncertain, state = ProcessingState.Failed, unsupported = 0, skipped = 0, issues = unknown, unresolved = listing +: unknown),
+      (status = completed, state = ProcessingState.Completed, unsupported = 3, skipped = 2, issues = skips, unresolved = skips :+ listing),
+      (status = failed, state = ProcessingState.Failed, unsupported = 3, skipped = 2, issues = errors, unresolved = errors :+ listing)
     )
-    cases.traverse_ { case (status, state, unsupported, skippedCount) =>
-      val outcome               = execution.copy(status = status)
+    cases.traverse_ { scenario =>
+      val outcome               = execution.copy(status = scenario.status)
       val unresolvedRetirements = outcome.copy(retirementIssues = Vector(PhotoWriteReconciler.Issue.Listing))
       val inventoryResult       = PhotoInventoryReader.ListResult.Listed(inventory)
 
@@ -37,13 +44,15 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
       yield
         result match
           case ChapterPhotoInventoryReader.Result.Found(snapshot) =>
-            assertEquals(snapshot.processingState, state)
-            assertEquals(snapshot.unsupportedCount, unsupported)
-            assertEquals(snapshot.skippedCount, skippedCount)
+            assertEquals(snapshot.processingState, scenario.state)
+            assertEquals(snapshot.unsupportedCount, scenario.unsupported)
+            assertEquals(snapshot.skippedCount, scenario.skipped)
+            assertEquals(snapshot.issues, scenario.issues)
           case other => fail(s"Expected chapter inventory, got $other")
         unresolvedResult match
           case ChapterPhotoInventoryReader.Result.Found(snapshot) =>
-            assertEquals(snapshot.processingState, ChapterPhotoInventoryReader.ProcessingState.Failed)
+            assertEquals(snapshot.processingState, ProcessingState.Failed)
+            assertEquals(snapshot.issues, scenario.unresolved)
           case other => fail(s"Expected unresolved chapter inventory, got $other")
     }
 

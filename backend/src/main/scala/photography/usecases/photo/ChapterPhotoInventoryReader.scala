@@ -32,6 +32,15 @@ object ChapterPhotoInventoryReader:
           case ChapterPhotoImporter.Status.Finished(result) =>
             if result.issues.exists(issue => !isSkipped(issue)) then ProcessingState.Failed else ProcessingState.Completed
 
+    def issues: Vector[Issue] =
+      val outcome = execution.status match
+        case ChapterPhotoImporter.Status.Finished(result) => result.issues.map(Issue.Import(_))
+        case _                                            => Vector.empty[Issue]
+      val uncertainty = execution.status match
+        case ChapterPhotoImporter.Status.Uncertain => Vector(Issue.Uncertain)
+        case _                                     => Vector.empty[Issue]
+      outcome ++ execution.retirementIssues.map(Issue.Retirement(_)) ++ uncertainty
+
     def unsupportedCount: Int = execution.status match
       case ChapterPhotoImporter.Status.Finished(result) => result.unsupportedCount
       case _                                            => 0
@@ -43,6 +52,11 @@ object ChapterPhotoInventoryReader:
     private def isSkipped(issue: PhotoManager.Issue) = issue match
       case _: PhotoManager.Issue.Undecodable | _: PhotoManager.Issue.Unstable => true
       case _                                                                  => false
+
+  enum Issue:
+    case Import(issue: PhotoManager.Issue)
+    case Retirement(issue: PhotoWriteReconciler.Issue)
+    case Uncertain
 
   enum ProcessingState:
     case Idle, Queued, Running, Completed, Failed

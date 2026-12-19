@@ -97,26 +97,23 @@ object PhotosApi:
       )
 
     private def encodeProcessing(snapshot: ChapterPhotos) =
-      val execution = snapshot.execution
-      val state     = snapshot.processingState match
+      val state = snapshot.processingState match
         case ChapterPhotoInventoryReader.ProcessingState.Idle      => "idle"
         case ChapterPhotoInventoryReader.ProcessingState.Queued    => "queued"
         case ChapterPhotoInventoryReader.ProcessingState.Running   => "running"
         case ChapterPhotoInventoryReader.ProcessingState.Completed => "completed"
         case ChapterPhotoInventoryReader.ProcessingState.Failed    => "failed"
-      val issues = execution.status match
-        case ChapterPhotoImporter.Status.Finished(result) => result.issues
-        case _                                            => Vector.empty[PhotoManager.Issue]
-      val uncertainty = execution.status match
-        case ChapterPhotoImporter.Status.Uncertain => Vector(encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None))
-        case _                                     => Vector.empty[Json]
-      val failures = issues.map(encodeImportIssue) ++ execution.retirementIssues.map(encodeRetirementIssue) ++ uncertainty
       Json.obj(
         "state"            -> Json.fromString(state),
         "unsupportedCount" -> Json.fromInt(snapshot.unsupportedCount),
         "skippedCount"     -> Json.fromInt(snapshot.skippedCount),
-        "issues"           -> Json.arr(failures*)
+        "issues"           -> Json.arr(snapshot.issues.map(encodeProcessingIssue)*)
       )
+
+    private def encodeProcessingIssue(issue: ChapterPhotoInventoryReader.Issue) = issue match
+      case ChapterPhotoInventoryReader.Issue.Import(value)     => encodeImportIssue(value)
+      case ChapterPhotoInventoryReader.Issue.Retirement(value) => encodeRetirementIssue(value)
+      case ChapterPhotoInventoryReader.Issue.Uncertain => encodeIssue(stage = "persistence", code = "persistence_failed", maybeFilename = None)
 
     private def encodeImportIssue(issue: PhotoManager.Issue) = issue match
       case PhotoManager.Issue.Discovery             => encodeIssue(stage = "discovery", code = "unreadable_source", maybeFilename = None)
