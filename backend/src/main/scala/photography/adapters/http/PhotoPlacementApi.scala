@@ -222,7 +222,7 @@ object PhotoPlacementApi:
           "kind"           -> Json.fromString(kind),
           "templateId"     -> Json.fromString(spread.template.value.toString),
           "bleedState"     -> Json.fromString(state),
-          "bleedAvailable" -> Json.fromBoolean(photos.exists(_.box.eligibleBleed.nonEmpty)),
+          "bleedAvailable" -> Json.fromBoolean(spread.bleedAvailable),
           "slots"          -> Json.arr(slots*),
           "placements"     -> Json.arr(placements*)
         )

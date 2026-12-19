@@ -1,6 +1,6 @@
 package photography.adapters.http
 
-import cats.data.{NonEmptyList, NonEmptyVector}
+import cats.data.NonEmptyList
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
@@ -28,7 +28,7 @@ class PhotoPlacementApiSeamIntegrationTest extends CatsEffectSuite:
   private val placement     = CoverPlacement(CoverPlacementId(new UUID(0L, 4L)), cover.front.id, PhotoId(new UUID(0L, 5L)), transform)
   private val second        = placement.copy(id = CoverPlacementId(new UUID(0L, 8L)), slot = cover.back.id, photo = PhotoId(new UUID(0L, 9L)))
   private val specification = CoverSpecification.from(pageLimit = 30, width = 10000, height = 3000, spine = 200).fold(fail(_), identity)
-  private val dimensions    = CoverDimensions.forSpreads(spreads = 0, NonEmptyVector.one(specification))
+  private val dimensions    = CoverDimensions.from(specification, spreads = 0)
   private val composition   = Composition(cover, placements = Vector(placement, second), dimensions = dimensions)
   private val coverPath     = s"/api/albums/${album.value}/cover"
   private val connection    = EditorConnection(SessionId(new UUID(0L, 20L)), TabId(new UUID(0L, 21L)), ConnectionGeneration(new UUID(0L, 22L)))

@@ -83,7 +83,7 @@ final class SavedAlbumReaderComponentTest extends CatsEffectSuite:
       CompositionResult.Failed(AlbumCompositionRepository.Failure.Unavailable),
       CompositionResult.Found(NonEmptyList.one(Member(unknown, maybeChapter = None)))
     ).map(_.pure[IO]).appended(new RuntimeException("membership unavailable").raiseError[IO, CompositionResult]).traverse_ { membership =>
-      val reader = buildReader(membership = membership, spreads = Map(unknown -> SpreadResult.NotFound))
+      val reader = buildReader(membership = membership, spreads = Map(unknown -> SpreadResult.SpreadNotFound))
 
       reader.read(albumId).map(result => assertEquals(result, Result.Failed))
     }

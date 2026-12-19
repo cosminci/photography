@@ -5,7 +5,6 @@ import photography.domain.album.{AlbumId, ChapterId}
 import photography.domain.layout.{Spread, SpreadId}
 
 trait AlbumCompositionRepository[Db[_]] extends AlbumCompositionRepository.SpreadReader[Db]:
-  def hasAlbum(album: AlbumId): Db[Boolean]
   def countInteriorSpreads(album: AlbumId): Db[Int]
   def findChapterOrder(album: AlbumId, chapter: ChapterId): Db[List[SpreadId]]
 
@@ -32,7 +31,7 @@ object AlbumCompositionRepository:
 
   enum SpreadResult:
     case Found(value: Located)
-    case NotFound
+    case AlbumNotFound, SpreadNotFound
 
   final case class Member(id: SpreadId, maybeChapter: Option[ChapterId])
 

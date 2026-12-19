@@ -137,7 +137,7 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
           assertEquals(uncertainSpineOwnerResult, cause.asLeft[SetSpineOwnerResult])
           assertEquals(finalRead, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
 
-  test("should reject invalid persisted cover shape, identities and transforms and propagate unavailable reads"):
+  test("should reject invalid persisted cover shape, identities, transforms and specifications and propagate unavailable reads"):
     val database = Resource.make(Files.createTempFile(Path.of("target"), "cover-validity-", ".sqlite").blocking[IO]): path =>
       Files.deleteIfExists(path).blocking[IO].void
 
@@ -149,6 +149,9 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
           repository.read(album)
         val invalidTransform = sql"UPDATE placement SET zoom = 0".update.run >> repository.read(album)
         val unavailable      = sql"ALTER TABLE placement RENAME TO inaccessible".update.run >> repository.read(album)
+        val wideSpine        = sql"PRAGMA ignore_check_constraints = ON".update.run >>
+          sql"UPDATE cover_specification SET spine_pixels = width_pixels WHERE page_limit = 30".update.run >>
+          sql"PRAGMA ignore_check_constraints = OFF".update.run >> repository.read(album)
 
         for
           _                      <- seedComposition.transact(xa)
@@ -156,12 +159,14 @@ class SqliteCoverRepositorySeamIntegrationTest extends CatsEffectSuite:
           invalidIdentityResult  <- invalidIdentity.transact(xa).attempt
           _                      <- repository.replace(album, placements = Vector(first)).transact(xa)
           invalidTransformResult <- invalidTransform.transact(xa).attempt
+          wideSpineResult        <- wideSpine.transact(xa).attempt
           unavailableCoverResult <- unavailable.transact(xa).attempt
           retained               <- repository.read(album).transact(xa)
         yield
           assert(missingSideResult.isLeft)
           assert(invalidIdentityResult.isLeft)
           assert(invalidTransformResult.isLeft)
+          assert(wideSpineResult.isLeft)
           assert(unavailableCoverResult.isLeft)
           assertEquals(retained, ReadResult.Found(Stored(cover, placements = Vector(first), interiorSpreads = 1, specifications = specifications)))
 

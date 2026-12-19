@@ -55,7 +55,7 @@ object SavedAlbumReader:
     private def readSpread(album: AlbumId, spread: SpreadId) =
       Transaction[Db, F].run(composition.findSpread(album, spread)).flatMap:
         case SpreadResult.Found(value) => value.pure[F]
-        case SpreadResult.NotFound     => raiseUnavailable[Located]("Missing saved spread")
+        case _                         => raiseUnavailable[Located]("Missing saved spread")
 
     private def findAlbumOpening(members: List[Located]) = members match
       case Located.AlbumOpening(value) :: rest if !rest.exists {
