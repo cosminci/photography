@@ -21,15 +21,17 @@ trait CoverManager[F[_]]:
 object CoverManager:
   def make[F[_]: MonadCancelThrow: IdGenerator: Logger, Db[_]: MonadThrow](
       covers: CoverRepository[Db],
-      placements: PhotoPlacementRepository[Db]
+      placements: PhotoPlacementRepository.PlacementInspector[Db]
   )(using Transaction[Db, F]): CoverManager[F] = new LiveCoverManager(covers, placements)
 
   final private class LiveCoverManager[F[_]: MonadCancelThrow: IdGenerator: Logger, Db[_]: MonadThrow](
       covers: CoverRepository[Db],
-      placements: PhotoPlacementRepository[Db]
+      placements: PhotoPlacementRepository.PlacementInspector[Db]
   )(using Transaction[Db, F]) extends CoverManager[F]:
     private def compose(stored: CoverRepository.Stored) =
-      Composition(stored.cover, stored.placements, CoverDimensions.forSpreads(stored.interiorSpreads, stored.specifications))
+      val ordered       = stored.specifications.sortBy(_.pageLimit: Int)
+      val specification = ordered.find(_.pageLimit >= 2L * stored.interiorSpreads).getOrElse(ordered.last)
+      Composition(stored.cover, stored.placements, CoverDimensions.from(specification, stored.interiorSpreads))
 
     override def read(album: AlbumId): F[ReadResult] =
       val read = covers.read(album).map:

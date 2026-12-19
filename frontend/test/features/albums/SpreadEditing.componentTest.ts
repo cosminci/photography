@@ -19,7 +19,7 @@ const opening: Spread = {
   templateId: "layout",
   slots: [slot],
   placements: [],
-  bleed: { state: "disabled", available: true },
+  bleed: { enabled: false, available: true },
 };
 const first: Spread = { ...opening, id: "first", kind: "photos_only" };
 const second: Spread = { ...first, id: "second" };

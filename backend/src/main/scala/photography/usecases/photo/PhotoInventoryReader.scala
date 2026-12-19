@@ -18,13 +18,13 @@ trait PhotoInventoryReader[F[_]]:
 object PhotoInventoryReader:
   def make[F[_]: MonadThrow: Logger, Db[_]: Monad](
       photos: PhotoRepository[Db],
-      placements: PhotoPlacementRepository[Db],
+      placements: PhotoPlacementRepository.PlacedPhotoReader[Db],
       chapters: ChapterRepository.Metadata[Db]
   )(using Transaction[Db, F]): PhotoInventoryReader[F] = new LivePhotoInventoryReader(photos, placements, chapters)
 
   final private class LivePhotoInventoryReader[F[_]: MonadThrow: Logger, Db[_]: Monad](
       photos: PhotoRepository[Db],
-      placements: PhotoPlacementRepository[Db],
+      placements: PhotoPlacementRepository.PlacedPhotoReader[Db],
       chapters: ChapterRepository.Metadata[Db]
   )(using Transaction[Db, F]) extends PhotoInventoryReader[F]:
     override def read(chapter: ChapterId): F[ListResult] =

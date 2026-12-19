@@ -162,7 +162,7 @@ function projectTemplate(current: SpreadSnapshot, template: SpreadTemplate): Spr
   });
   return {
     ...current,
-    layout: { kind: current.layout.kind, templateId: template.id, slots, bleed: { state: "disabled", available: current.layout.bleed.available } },
+    layout: { kind: current.layout.kind, templateId: template.id, slots, bleed: { enabled: false, available: current.layout.bleed.available } },
     placements,
   };
 }
@@ -247,14 +247,14 @@ export function planPlacementCompensation(
   }
   if (current.kind === "cover" && target.kind === "cover" && current.spineOwner !== target.spineOwner)
     return { edit: { operation: "spineOwner", owner: target.spineOwner }, after: { ...current, spineOwner: target.spineOwner } };
-  if (current.kind === "spread" && target.kind === "spread" && target.layout.bleed.state !== "mixed") {
+  if (current.kind === "spread" && target.kind === "spread") {
     const slots = current.layout.slots.map((slot) => {
       const desired = target.layout.slots.find((candidate) => describeSlot(candidate) === describeSlot(slot));
       if (desired === undefined) throw new Error("The saved layout slot is unavailable.");
       return { ...desired, id: slot.id };
     });
     const after = { ...current, layout: { ...current.layout, slots, bleed: target.layout.bleed } };
-    if (!isSameComposition(current, after)) return { edit: { operation: "bleed", enabled: target.layout.bleed.state === "enabled" }, after };
+    if (!isSameComposition(current, after)) return { edit: { operation: "bleed", enabled: target.layout.bleed.enabled }, after };
   }
   return "This composition cannot yet be recreated by the available editing commands.";
 }

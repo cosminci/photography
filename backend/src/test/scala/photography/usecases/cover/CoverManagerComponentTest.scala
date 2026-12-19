@@ -36,22 +36,27 @@ class CoverManagerComponentTest extends CatsEffectSuite:
   private val second         = CoverPlacement(otherId, cover.back.id, otherPhoto, initial)
   private val specification  = CoverSpecification.from(pageLimit = 30, width = 10000, height = 3000, spine = 200).fold(fail(_), identity)
   private val specifications = NonEmptyVector.one(specification)
-  private val dimensions     = CoverDimensions.forSpreads(spreads = 0, specifications)
+  private val dimensions     = CoverDimensions.from(specification, spreads = 0)
   private val empty          = Composition(cover, placements = Vector.empty[CoverPlacement], dimensions = dimensions)
   private val storedCover    = CoverRepository.Stored(cover, placements = Vector.empty[CoverPlacement], interiorSpreads = 0, specifications)
 
-  test("should select cover dimensions from the current interior count and saved sizing catalog"):
+  test("should size the cover with the smallest specification holding every interior page, or the largest when none does"):
     val expanded = CoverSpecification.from(pageLimit = 36, width = 10100, height = 3000, spine = 250).fold(fail(_), identity)
     val catalog  = NonEmptyVector.of(expanded, specification)
-    val cases    = Vector[InteriorSpreadCount](0, 15, 16, 65)
+    val cases    = Vector[(spreads: InteriorSpreadCount, selected: CoverSpecification)](
+      (spreads = 0, selected = specification),
+      (spreads = 15, selected = specification),
+      (spreads = 16, selected = expanded),
+      (spreads = 18, selected = expanded),
+      (spreads = 19, selected = expanded)
+    )
 
-    cases.traverse_ { count =>
-      val saved                 = CoverRepository.ReadResult.Found(storedCover.copy(interiorSpreads = count, specifications = catalog))
-      val manager               = buildManager(Refs(), coverRead = saved.pure[IO])
-      val expectedSpecification = if count <= 15 then specification else expanded
-      val expected              = empty.copy(dimensions = CoverDimensions.forSpreads(count, NonEmptyVector.one(expectedSpecification)))
+    cases.traverse_ { scenario =>
+      val saved    = CoverRepository.ReadResult.Found(storedCover.copy(interiorSpreads = scenario.spreads, specifications = catalog))
+      val manager  = buildManager(Refs(), coverRead = saved.pure[IO])
+      val expected = empty.copy(dimensions = CoverDimensions.from(scenario.selected, scenario.spreads))
 
-      manager.read(cover.album).map(result => assertEquals(result, ReadResult.Found(expected)))
+      manager.read(cover.album).map(result => assertEquals(result, ReadResult.Found(expected), scenario.spreads))
     }
 
   test("should change either spine owner without changing either photograph or its framing"):
@@ -262,9 +267,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
         coverRead
       override def replace(album: AlbumId, placements: Vector[CoverPlacement]): IO[CoverRepository.ReplaceResult] =
         refs.replacements.update(_.appended((album = album, placements = placements))) >> replaced
-    val photos = new PhotoPlacementRepository[IO]:
-      override def findPlacedPhotos(chapter: ChapterId): IO[PhotoPlacementRepository.FindResult] =
-        new AssertionError("Unexpected chapter inventory").raiseError[IO, PhotoPlacementRepository.FindResult]
+    val photos = new PhotoPlacementRepository.PlacementInspector[IO]:
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], requested: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
         if album.value === cover.album.value && maybeChapter.isEmpty then inspections.getOrElse(requested, rejectInspection(requested))
         else rejectInspection(requested)

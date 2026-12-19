@@ -12,7 +12,7 @@ describe("saved workspace spread projection", () => {
       kind: "spread",
       id: "spread",
       placements: [],
-      layout: { kind, templateId: "template", slots: [], bleed: { state: "disabled", available: false } },
+      layout: { kind, templateId: "template", slots: [], bleed: { enabled: false, available: false } },
     };
     const composed = {
       id: "spread",
@@ -21,7 +21,7 @@ describe("saved workspace spread projection", () => {
       templateId: "template",
       slots: [],
       placements: [],
-      bleed: { state: "disabled" as const, available: false },
+      bleed: { enabled: false, available: false },
     };
 
     expect(composeSpread(saved, chapter)).toEqual(composed);
@@ -37,7 +37,7 @@ describe("saved workspace spread projection", () => {
       kind: "spread",
       id: "spread",
       placements: [],
-      layout: { kind, templateId: "template", slots: [], bleed: { state: "disabled", available: false } },
+      layout: { kind, templateId: "template", slots: [], bleed: { enabled: false, available: false } },
     };
 
     expect(() => composeSpread(saved, chapter)).toThrow("Spread kind does not match chapter membership");

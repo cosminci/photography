@@ -3,13 +3,15 @@ package photography.ports.spread
 import cats.data.NonEmptyList
 import photography.domain.layout.{SpreadTemplate, SpreadTemplateId}
 
-trait SpreadTemplateRepository[F[_]]:
+trait SpreadTemplateRepository[F[_]] extends SpreadTemplateRepository.TemplateFinder[F]:
   def listAlbumStartTemplates: F[SpreadTemplateRepository.ListAlbumStartTemplatesResult]
   def listChapterStartTemplates: F[SpreadTemplateRepository.ListChapterStartTemplatesResult]
   def listPhotosOnlyTemplates: F[SpreadTemplateRepository.ListPhotosOnlyTemplatesResult]
-  def findTemplate(id: SpreadTemplateId): F[SpreadTemplateRepository.FindTemplateResult]
 
 object SpreadTemplateRepository:
+  trait TemplateFinder[F[_]]:
+    def findTemplate(id: SpreadTemplateId): F[FindTemplateResult]
+
   enum ListAlbumStartTemplatesResult derives CanEqual:
     case Listed(templates: NonEmptyList[SpreadTemplate.AlbumStart])
     case Failed(reason: Failure)

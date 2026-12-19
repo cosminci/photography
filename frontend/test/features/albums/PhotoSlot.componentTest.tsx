@@ -511,7 +511,7 @@ describe("on-slot photo editing", () => {
     id: "spread",
     layout: {
       kind: "photos_only",
-      bleed: { state: "disabled" as const, available: true },
+      bleed: { enabled: false, available: true },
       templateId: "layout",
       slots: [{ id: "s", kind: "photo", x: 0, y: 0, width: 100, height: 100 }],
     },

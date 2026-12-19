@@ -14,7 +14,7 @@ import photography.domain.editing.*
 import photography.usecases.editing.EditingGuard
 import photography.usecases.editing.EditingGuard.Protection
 import photography.usecases.photo.*
-import photography.usecases.photo.ChapterPhotoImporter.{ExecutionOutcome, Status as ImportStatus}
+import photography.usecases.photo.ChapterPhotoInventoryReader.{Issue, ProcessingState, Snapshot}
 import photography.usecases.photo.PhotoManager.SaveCaptionResult
 
 import java.time.LocalDateTime
@@ -130,8 +130,8 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should adapt chapter-addressed inventory with explicit missing and failure outcomes"):
     val empty     = PhotoInventoryReader.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId])
-    val execution = ExecutionOutcome(ImportStatus.Idle, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue])
-    val found     = ChapterPhotoInventoryReader.Result.Found(ChapterPhotoInventoryReader.Snapshot(empty, execution))
+    val snapshot  = Snapshot(empty, ProcessingState.Idle, issues = Vector.empty[Issue], unsupportedCount = 0, skippedCount = 0)
+    val found     = ChapterPhotoInventoryReader.Result.Found(snapshot)
     val scenarios = Vector(
       InventoryScenario(found, Status.Ok),
       InventoryScenario(ChapterPhotoInventoryReader.Result.ChapterNotFound, Status.NotFound),
@@ -150,23 +150,22 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
 
   test("should expose safe processing feedback"):
     val empty          = PhotoInventoryReader.Inventory(photos = Vector.empty[Photo], placed = Set.empty[PhotoId])
-    val completed      = PhotoManager.RefreshResult(unsupportedCount = 2, issues = Vector(PhotoManager.Issue.Undecodable(filename = "bad.jpg")))
+    val idle           = Snapshot(empty, ProcessingState.Idle, issues = Vector.empty[Issue], unsupportedCount = 0, skippedCount = 0)
+    val undecodable    = Issue.Import(PhotoManager.Issue.Undecodable(filename = "bad.jpg"))
     val idleProcessing = parseJson("""{"state":"idle","unsupportedCount":0,"skippedCount":0,"issues":[]}""")
     val uncertain      = parseJson("""{"state":"failed","unsupportedCount":0,"skippedCount":0,
       "issues":[{"stage":"persistence","code":"persistence_failed","filename":null}]}""")
     val skipped = parseJson("""{"state":"completed","unsupportedCount":2,"skippedCount":1,
       "issues":[{"stage":"read","code":"undecodable","filename":"bad.jpg"}]}""")
-    val statuses = Vector(
-      (ImportStatus.Idle, idleProcessing),
-      (ImportStatus.Queued, idleProcessing.deepMerge(parseJson("""{"state":"queued"}"""))),
-      (ImportStatus.Running, idleProcessing.deepMerge(parseJson("""{"state":"running"}"""))),
-      (ImportStatus.Uncertain, uncertain),
-      (ImportStatus.Finished(completed), skipped)
+    val snapshots = Vector(
+      (idle, idleProcessing),
+      (idle.copy(processingState = ProcessingState.Queued), idleProcessing.deepMerge(parseJson("""{"state":"queued"}"""))),
+      (idle.copy(processingState = ProcessingState.Running), idleProcessing.deepMerge(parseJson("""{"state":"running"}"""))),
+      (idle.copy(processingState = ProcessingState.Failed, issues = Vector(Issue.Uncertain)), uncertain),
+      (Snapshot(empty, ProcessingState.Completed, issues = Vector(undecodable), unsupportedCount = 2, skippedCount = 1), skipped)
     )
 
-    statuses.traverse_ { case (status, expected) =>
-      val execution         = ExecutionOutcome(status, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue])
-      val snapshot          = ChapterPhotoInventoryReader.Snapshot(empty, execution)
+    snapshots.traverse_ { case (snapshot, expected) =>
       val found             = ChapterPhotoInventoryReader.Result.Found(snapshot)
       val routes            = buildApi(Refs(), inventoryResult = found)
       val expectedInventory = Json.obj(
@@ -242,12 +241,8 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
         (Set.empty[PhotoId], Json.arr(), 3),
         (Set(secondPhoto.id, photo.id), Json.arr(Json.fromString(photo.id.value.toString), Json.fromString(secondPhoto.id.value.toString)), 1)
       )
-      val execution =
-        ExecutionOutcome(
-          ImportStatus.Finished(PhotoManager.RefreshResult(unsupportedCount = 3, issues = issues)),
-          retirementIssues = expectedCleanupIssues
-        )
-      val expectedPhoto =
+      val processingIssues = issues.map(Issue.Import(_)) ++ expectedCleanupIssues.map(Issue.Retirement(_))
+      val expectedPhoto    =
         parseJson(s"""{"id":"${photo.id.value}","filename":"one.jpg","capturedLocal":${maybeDate.fold("null")(date => s"\"$date\"")},
         "width":20,"height":30,"caption":${maybeCaption.fold("null")(caption => Json.fromString(value = caption).noSpaces)},
         "thumbnail":{"url":"/thumbnails/${location.value}/version.jpg","width":10,"height":15}}""")
@@ -256,7 +251,7 @@ final class PhotosApiSeamIntegrationTest extends CatsEffectSuite:
 
       placements.traverse_ { case (placed, encodedPlaced, unplaced) =>
         val inventory = PhotoInventoryReader.Inventory(photos = photos, placed = placed)
-        val snapshot  = ChapterPhotoInventoryReader.Snapshot(inventory, execution)
+        val snapshot  = Snapshot(inventory, ProcessingState.Failed, processingIssues, unsupportedCount = 3, skippedCount = 2)
         val routes    = buildApi(
           Refs(),
           inventoryResult = ChapterPhotoInventoryReader.Result.Found(snapshot),

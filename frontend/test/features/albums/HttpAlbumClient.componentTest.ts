@@ -46,7 +46,7 @@ describe("same-origin album HTTP client", () => {
     id: "spread",
     kind: "photos_only",
     templateId: "template",
-    bleedState: "mixed",
+    bleedEnabled: true,
     bleedAvailable: true,
     slots: [photoSlot],
     placements: [savedPlacement],
@@ -79,7 +79,7 @@ describe("same-origin album HTTP client", () => {
         kind: savedSpreadWire.kind,
         templateId: savedSpreadWire.templateId,
         slots: [{ ...geometry, presentation: { bleed, contentBox, visibleBox } }],
-        bleed: { state: "mixed", available: true },
+        bleed: { enabled: true, available: true },
       },
     };
     const coverPlacement = {
@@ -375,7 +375,7 @@ describe("same-origin album HTTP client", () => {
         id: "spread/id",
         kind: "photos_only",
         templateId: "template",
-        bleedState: "disabled",
+        bleedEnabled: false,
         bleedAvailable: true,
         slots: [{ ...slot, ...presentation }],
         placements: [placement],
@@ -383,7 +383,7 @@ describe("same-origin album HTTP client", () => {
       const saved = {
         kind: "spread",
         id: wire.id,
-        layout: { kind: wire.kind, templateId: wire.templateId, bleed: { state: "disabled", available: true }, slots: [{ ...slot, presentation }] },
+        layout: { kind: wire.kind, templateId: wire.templateId, bleed: { enabled: false, available: true }, slots: [{ ...slot, presentation }] },
         placements: [{ kind: "spread", ...placement }],
       };
       const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(wire)));
@@ -450,7 +450,7 @@ describe("same-origin album HTTP client", () => {
       id: "spread",
       kind: "chapter_start",
       templateId: "layout",
-      bleedState: "disabled",
+      bleedEnabled: false,
       bleedAvailable: false,
       slots: [],
       placements: [],
@@ -474,7 +474,7 @@ describe("same-origin album HTTP client", () => {
     expect(await client.readPlacements("album", { kind: "spread", id: "spread" }, signal)).toEqual({
       id: spread.id,
       kind: "spread",
-      layout: { kind: spread.kind, templateId: spread.templateId, bleed: { state: "disabled", available: false }, slots: [] },
+      layout: { kind: spread.kind, templateId: spread.templateId, bleed: { enabled: false, available: false }, slots: [] },
       placements: [],
     });
     expect(await client.readCountries(signal)).toEqual([country]);
@@ -486,7 +486,7 @@ describe("same-origin album HTTP client", () => {
     const snapshot =
       kind === "cover"
         ? { frontSlotId: "front", backSlotId: "back", pageCount: 30, geometry: coverGeometries.front, spineOwner: "front", placements: [] }
-        : { id: "spread", kind: "photos_only", templateId: "layout", bleedState: "disabled", bleedAvailable: false, slots: [], placements: [] };
+        : { id: "spread", kind: "photos_only", templateId: "layout", bleedEnabled: false, bleedAvailable: false, slots: [], placements: [] };
     const transform = { x: 0, y: 0, zoom: 1, mirrored: false };
     const edits: PlacementEdit[] = [
       { operation: "place", slotId: "slot", photoId: "photo" },
@@ -543,7 +543,7 @@ describe("same-origin album HTTP client", () => {
       member.chapter === null
         ? {
             ...member,
-            bleed: { state: "disabled", available: false },
+            bleed: { enabled: false, available: false },
             kind: "album_start",
             chapter: null,
             templateId: "layout",
@@ -552,7 +552,7 @@ describe("same-origin album HTTP client", () => {
           }
         : {
             ...member,
-            bleed: { state: "disabled", available: false },
+            bleed: { enabled: false, available: false },
             kind: "photos_only",
             chapter: member.chapter,
             templateId: "layout",
@@ -566,7 +566,7 @@ describe("same-origin album HTTP client", () => {
   it("should replace complete chapter membership when moving later while retaining unrelated chapter members", async () => {
     const displayed: Spread[] = ["opening", "first", "second"].map((id) => ({
       id,
-      bleed: { state: "disabled", available: false },
+      bleed: { enabled: false, available: false },
       kind: "photos_only",
       chapter: "c",
       templateId: "layout",

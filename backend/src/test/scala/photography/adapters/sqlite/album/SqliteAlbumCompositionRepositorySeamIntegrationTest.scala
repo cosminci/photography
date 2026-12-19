@@ -41,13 +41,11 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
         members      <- repository.readComposition(album)
         albumStart   <- repository.readOpening(album, maybeChapter = None)
         chapterStart <- repository.readOpening(album, maybeChapter = chapter.some)
-        exists       <- SqliteAlbumCompositionRepository.make.hasAlbum(album).transact(xa)
         count        <- SqliteAlbumCompositionRepository.make.countInteriorSpreads(album).transact(xa)
       yield
         assertEquals(members, expected)
         assertEquals(albumStart, OpeningResult.Found(opening))
         assertEquals(chapterStart, OpeningResult.Found(chapterOpening))
-        assertEquals(exists, true)
         assertEquals(count, 3)
 
   test("should reject incomplete chapter membership and leave the stored rows unchanged"):
@@ -113,20 +111,25 @@ final class SqliteAlbumCompositionRepositorySeamIntegrationTest extends CatsEffe
   test("should distinguish absent ownership from unavailable persistence"):
     buildTransactor.use: xa =>
       val repository      = SqliteAlbumCompositionRepository.makeMembershipReader[IO](xa)
+      val spreads         = SqliteAlbumCompositionRepository.make
       val expectedFailure = CompositionResult.Failed(Failure.Unavailable)
 
       for
         absent             <- repository.readComposition(album)
         absentOpening      <- repository.readOpening(album, maybeChapter = None)
+        absentAlbumSpread  <- spreads.findSpread(album, opening).transact(xa)
         _                  <- seed.transact(xa)
         absentChapter      <- repository.readOpening(album, maybeChapter = ChapterId(new UUID(0L, 99L)).some)
+        absentSpread       <- spreads.findSpread(album, SpreadId(new UUID(0L, 99L))).transact(xa)
         _                  <- sql"DROP TABLE album".update.run.transact(xa)
         unavailable        <- repository.readComposition(album)
         unavailableOpening <- repository.readOpening(album, maybeChapter = None)
       yield
         assertEquals(absent, CompositionResult.AlbumNotFound)
         assertEquals(absentOpening, OpeningResult.AlbumNotFound)
+        assertEquals(absentAlbumSpread, SpreadResult.AlbumNotFound)
         assertEquals(absentChapter, OpeningResult.ChapterNotFound)
+        assertEquals(absentSpread, SpreadResult.SpreadNotFound)
         assertEquals(unavailable, expectedFailure)
         assertEquals(unavailableOpening, OpeningResult.Failed(Failure.Unavailable))
 

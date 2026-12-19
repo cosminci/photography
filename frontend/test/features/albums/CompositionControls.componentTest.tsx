@@ -11,7 +11,7 @@ const spread: SpreadSnapshot = {
   kind: "spread",
   id: "spread",
   placements: [],
-  layout: { kind: "photos_only", templateId: "template", slots: [], bleed: { state: "disabled", available: true } },
+  layout: { kind: "photos_only", templateId: "template", slots: [], bleed: { enabled: false, available: true } },
 };
 const cover: CoverSnapshot = {
   kind: "cover",
@@ -26,7 +26,7 @@ const cover: CoverSnapshot = {
 describe("saved composition controls", () => {
   it("should explain unavailable outer photo slots independently of saved bleed and permit read-only cover presentation", () => {
     const refs = buildPlacementSession();
-    refs.setSnapshot({ ...spread, layout: { ...spread.layout, bleed: { state: "disabled", available: false } } });
+    refs.setSnapshot({ ...spread, layout: { ...spread.layout, bleed: { enabled: false, available: false } } });
     render(() => (
       <>
         <p id="shared">Read failed</p>
@@ -68,64 +68,64 @@ describe("saved composition controls", () => {
     fireEvent.click(toggle);
     const next = screen.getByRole("button", { name: "Continue viewing" });
     next.focus();
-    acknowledge({ ...spread, layout: { ...spread.layout, bleed: { state: "enabled", available: true } } });
+    acknowledge({ ...spread, layout: { ...spread.layout, bleed: { enabled: true, available: true } } });
     if (destination === "Reader") setReader(true);
     await waitFor(() => {
       expect(session.unavailable()).toBeUndefined();
     });
     expect(next).toHaveFocus();
   });
-  it("should preserve nonstandard saved bleed and explain why its toggle is disabled", () => {
-    const mixed: SpreadSnapshot = {
+  it("should treat any saved slot bleed as enabled and allow clearing it", async () => {
+    const photoSlot = {
+      id: "outer",
+      kind: "photo" as const,
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 100,
+      presentation: {
+        bleed: ["top"] as const,
+        contentBox: { x: 7, y: 7, width: 36, height: 86 },
+        visibleBox: { x: 7, y: 0, width: 36, height: 93 },
+      },
+    };
+    const enabled: SpreadSnapshot = {
       ...spread,
       layout: {
         ...spread.layout,
-        bleed: { state: "mixed", available: true },
-        slots: [
-          {
-            id: "outer",
-            kind: "photo",
-            x: 0,
-            y: 0,
-            width: 50,
-            height: 100,
-            presentation: {
-              bleed: ["top"],
-              contentBox: { x: 7, y: 7, width: 36, height: 86 },
-              visibleBox: { x: 7, y: 0, width: 36, height: 93 },
-            },
-          },
-        ],
+        bleed: { enabled: true, available: true },
+        slots: [photoSlot],
       },
     };
-    const read = vi.fn();
-    const edit = vi.fn();
-    const refresh = vi.fn();
-    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, refresh));
-    session.selectSpread("album", mixed);
+    const cleared: SpreadSnapshot = {
+      ...enabled,
+      layout: {
+        ...enabled.layout,
+        bleed: { enabled: false, available: true },
+        slots: [{ ...photoSlot, presentation: { ...photoSlot.presentation, bleed: [], visibleBox: photoSlot.presentation.contentBox } }],
+      },
+    };
+    const edit = vi.fn().mockResolvedValue(cleared);
+    const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, vi.fn()));
+    session.selectSpread("album", enabled);
     render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
     const toggle = screen.getByRole("checkbox", { name: "Spread bleed" });
 
-    expect(toggle).toHaveAttribute("aria-checked", "mixed");
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAccessibleDescription("This spread has nonstandard bleed. The bleed toggle is unavailable.");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toBeEnabled();
     fireEvent.click(toggle);
 
-    expect(session.snapshot()).toBe(mixed);
-    expect(read).not.toHaveBeenCalled();
-    expect(edit).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
-    session.selectSpread("album", spread);
-    expect(screen.getByRole("checkbox", { name: "Spread bleed" })).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: "Spread bleed" })).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => {
+      expect(edit).toHaveBeenCalledExactlyOnceWith("album", { kind: "spread", id: "spread" }, { operation: "bleed", enabled: false });
+    });
   });
 
   it.each(["disabled", "enabled"] as const)("should toggle standard %s bleed and preserve focus while its save is pending", async (state) => {
     let acknowledge!: (value: SpreadSnapshot) => void;
     const enabled = state === "disabled";
-    const saved = {
+    const saved: SpreadSnapshot = {
       ...spread,
-      layout: { ...spread.layout, bleed: { state: enabled ? ("enabled" as const) : ("disabled" as const), available: true } },
+      layout: { ...spread.layout, bleed: { enabled, available: true } },
     };
     const edit = vi.fn().mockImplementation(
       () =>
@@ -134,7 +134,7 @@ describe("saved composition controls", () => {
         }),
     );
     const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: edit }, vi.fn()));
-    session.selectSpread("album", { ...spread, layout: { ...spread.layout, bleed: { state, available: true } } });
+    session.selectSpread("album", { ...spread, layout: { ...spread.layout, bleed: { enabled: !enabled, available: true } } });
     render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
     const toggle = screen.getByRole("checkbox", { name: "Spread bleed" });
     expect(toggle).toHaveAttribute("aria-checked", String(!enabled));
@@ -162,7 +162,7 @@ describe("saved composition controls", () => {
 
   it("should reject an unavailable spread and expose ownership feedback without acquiring access", () => {
     const session = createRoot(() => createPlacementSession({ readPlacements: vi.fn(), editPlacements: vi.fn() }, vi.fn()));
-    session.selectSpread("album", { ...spread, layout: { ...spread.layout, bleed: { state: "disabled", available: false } } });
+    session.selectSpread("album", { ...spread, layout: { ...spread.layout, bleed: { enabled: false, available: false } } });
     render(() => <CompositionControls session={session} unavailable={undefined} readerOpen={false} />);
     expect(screen.getByRole("checkbox", { name: "Spread bleed" })).toHaveAccessibleDescription("This spread has no eligible outer photo slots.");
     expect(screen.getByRole("checkbox", { name: "Spread bleed" })).toBeDisabled();

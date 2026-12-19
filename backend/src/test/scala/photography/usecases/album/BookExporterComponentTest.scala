@@ -79,7 +79,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
   )
   private val specification = CoverSpecification.from(pageLimit = 100, width = 10500, height = 3400, spine = 300)
     .fold(message => fail(message), identity)
-  private val composition = CoverManager.Composition(cover, coverPlacements, CoverDimensions.forSpreads(2, NonEmptyVector.one(specification)))
+  private val composition = CoverManager.Composition(cover, coverPlacements, CoverDimensions.from(specification, spreads = 2))
   private val catalog     = GearCatalog(Vector(camera, phone), Vector(lens))
 
   test("should export exact saved text, placed photograph sources and permitted empty captions on every retry"):
@@ -167,7 +167,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
     )
     val exporter = buildExporter(
       albumRead = SavedAlbumReader.Result.Found(album.copy(chapters = Vector(nextChapter, chapter))).pure[IO],
-      coverRead = CoverManager.ReadResult.Found(composition.copy(dimensions = CoverDimensions.forSpreads(4, NonEmptyVector.one(specification)))),
+      coverRead = CoverManager.ReadResult.Found(composition.copy(dimensions = CoverDimensions.from(specification, spreads = 4))),
       inventory = Map(nextChapterId -> PhotoRepository.ListResult.Listed(nextPhotos), chapterId -> PhotoRepository.ListResult.Listed(photos))
     )
     val expectedSpreads = Vector(opening.id, nextOpening.id, spread.id, chapterOpening.id).map(_.value.toString)
@@ -271,7 +271,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
     )
 
     projections.traverse_ { case (corner, encodedCorner, owner, encodedOwner) =>
-      val frame     = photoSlot.copy(box = SlotBox(x = 1.0, y = 1.0, width = 90.0, height = 90.0), bleed = SpreadEdge.values.toSet)
+      val frame     = photoSlot.copy(box = SlotBox(x = 1.0, y = 1.0, width = 99.0, height = 99.0), bleed = SpreadEdge.values.toSet)
       val placement = placed.copy(captionCorner = corner, transform = PhotoTransform(Shift(x = 12.0, y = -8.0), mirrored = true, zoom = 1.5))
       val framed    = album.copy(opening = opening.copy(photoSlots = Vector(frame), placements = Vector(placement)))
       val exporter  = buildExporter(
@@ -284,7 +284,7 @@ final class BookExporterComponentTest extends CatsEffectSuite:
           val slot      = json.hcursor.downField("interior").downField("spreads").downN(0).downField("slots").downN(0)
           val projected = json.hcursor.downField("interior").downField("spreads").downN(0).downField("placements").downN(0)
           assertEquals(json.hcursor.downField("cover").get[String]("spineOwner"), encodedOwner.asRight[DecodingFailure])
-          Vector("frame" -> Vector(-3.5, -3.5, 2388.102, 772.354), "captionFrame" -> Vector(23.81102, 7.65354, 2142.9918, 688.8186)).foreach {
+          Vector("frame" -> Vector(-3.5, -3.5, 2388.102, 772.354), "captionFrame" -> Vector(23.81102, 7.65354, 2350.29098, 750.70046)).foreach {
             case (field, expected) =>
               val boundsResult = Vector("xPt", "yPt", "widthPt", "heightPt").traverse(slot.downField(field).get[Double](_))
               val matchResult  = boundsResult.map(_.zip(expected).forall((value, bound) => math.abs(value - bound) < 0.000001))

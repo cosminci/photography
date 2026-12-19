@@ -29,7 +29,7 @@ import photography.usecases.cover.CoverManager
 import photography.usecases.editing.{EditingGuard, EditorSessionManager}
 import photography.usecases.gear.GearManager
 import photography.usecases.photo.*
-import photography.usecases.spread.SpreadManager
+import photography.usecases.spread.{ChapterComposer, SpreadEditor}
 
 import java.util.UUID
 
@@ -96,7 +96,8 @@ object HttpAppBuilder:
       val albumManager                 = AlbumManager.make(savedAlbums, templates, albums.pageSize)
       val countries                    = SqliteCountryRepository.make[F](sqlite)
       val gearManager                  = GearManager.make(gear, chapters)
-      val spreadManager                = SpreadManager.make(templates, composition, spreads, placements, defaultPhotoLayout)
+      val composer                     = ChapterComposer.make(templates, composition, spreads, defaultPhotoLayout)
+      val editor                       = SpreadEditor.make(templates, composition, spreads, placements)
       val guard                        = EditingGuard.make(sessions, membership, placementTargets)
       val definitions: List[Routes[F]] = List(
         HealthRoutes.make[F],
@@ -111,9 +112,9 @@ object HttpAppBuilder:
         PhotoSourceApi.make(albums.photoRoot),
         SpreadTemplateApi.make(templates),
         GearApi.make(gearManager),
-        ChapterCompositionApi.make(spreadManager),
-        AlbumSpreadApi.make(spreadManager),
-        PhotoPlacementApi.make(spreadManager, coverPlacements)
+        ChapterCompositionApi.make(composer),
+        SpreadApi.make(composer, editor),
+        CoverApi.make(coverPlacements)
       )
       definitions.map(Routes.make(guard)).foldLeft(HttpRoutes.empty[F])(_ <+> _)
 

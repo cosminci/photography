@@ -21,7 +21,7 @@ export interface SpreadLayout {
   readonly kind: "album_start" | "chapter_start" | "photos_only";
   readonly templateId: string;
   readonly slots: readonly Slot[];
-  readonly bleed: { readonly state: "disabled" | "enabled" | "mixed"; readonly available: boolean };
+  readonly bleed: { readonly enabled: boolean; readonly available: boolean };
 }
 
 export function resolveVisibleBox(slot: Omit<Slot, "id">): SlotBox {

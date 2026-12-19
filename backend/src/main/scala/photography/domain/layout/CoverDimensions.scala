@@ -1,6 +1,5 @@
 package photography.domain.layout
 
-import cats.data.NonEmptyVector
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.numeric.Positive
 import photography.domain.album.{InteriorSpreadCount, PixelCount}
@@ -31,10 +30,8 @@ final case class CoverDimensions private (pageCount: Long, width: Double, height
     PrintFrame(x = 0.0, y = 0.0, width = end, height = height)
 
 object CoverDimensions:
-  def forSpreads(spreads: InteriorSpreadCount, specifications: NonEmptyVector[CoverSpecification]): CoverDimensions =
-    val ordered       = specifications.sortBy(_.pageLimit: Int)
-    val specification = ordered.find(_.pageLimit >= 2L * spreads).getOrElse(ordered.last)
-    val width         = specification.width * 72.0 / 300.0
-    val height        = specification.height * 72.0 / 300.0
-    val spine         = specification.spine * 72.0 / 300.0
+  def from(specification: CoverSpecification, spreads: InteriorSpreadCount): CoverDimensions =
+    val width  = specification.width * 72.0 / 300.0
+    val height = specification.height * 72.0 / 300.0
+    val spine  = specification.spine * 72.0 / 300.0
     CoverDimensions(pageCount = 2L * spreads, width = width, height = height, spineStart = (width - spine) / 2, spineWidth = spine)

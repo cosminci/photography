@@ -319,7 +319,7 @@ export type PlacementSession = ReturnType<typeof createPlacementSession>;
 
 export function matchesCompletedEdit(saved: PlacementSnapshot, command: PlacementEdit): boolean {
   if (command.operation === "place") return saved.placements.some((row) => row.slotId === command.slotId && row.photoId === command.photoId);
-  if (command.operation === "bleed") return saved.kind === "spread" && saved.layout.bleed.state === (command.enabled ? "enabled" : "disabled");
+  if (command.operation === "bleed") return saved.kind === "spread" && saved.layout.bleed.enabled === command.enabled;
   if (command.operation === "spineOwner") return saved.kind === "cover" && saved.spineOwner === command.owner;
   const placement = saved.placements.find((row) => row.id === command.placementId);
   if (command.operation === "remove") return placement === undefined;

@@ -13,8 +13,7 @@ import photography.ports.album.AlbumRepository.PlanningSnapshot
 import photography.ports.chapter.ChapterRepository
 import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.{ListAlbumStartTemplatesResult, ListChapterStartTemplatesResult}
-import photography.usecases.chapter.ChapterMetadataManager.{Details, Period}
-import photography.usecases.chapter.ChapterPlanner.{CreationResult, UpdateResult, UpdateState}
+import photography.usecases.chapter.ChapterPlanner.*
 
 import java.nio.file.Path
 import java.time.LocalDate

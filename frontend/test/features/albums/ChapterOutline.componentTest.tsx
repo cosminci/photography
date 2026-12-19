@@ -36,7 +36,7 @@ const opening: Spread = {
   templateId: "layout",
   slots: [],
   placements: [],
-  bleed: { state: "disabled", available: true },
+  bleed: { enabled: false, available: true },
 };
 const chapterOpening: Spread = { ...opening, id: "chapter-opening", kind: "chapter_start", chapter: "chapter" };
 const firstPhotoSpread: Spread = { ...chapterOpening, id: "first", kind: "photos_only" };
@@ -374,7 +374,7 @@ describe("ChapterOutline", () => {
     const spreads: Spread[] = [
       {
         id: "album",
-        bleed: { state: "disabled" as const, available: true },
+        bleed: { enabled: false, available: true },
         templateId: "layout",
         kind: "album_start",
         chapter: null,
@@ -383,7 +383,7 @@ describe("ChapterOutline", () => {
       },
       {
         id: "opening",
-        bleed: { state: "disabled" as const, available: true },
+        bleed: { enabled: false, available: true },
         templateId: "layout",
         kind: "chapter_start",
         chapter: "vacation",
@@ -392,7 +392,7 @@ describe("ChapterOutline", () => {
       },
       ...["first", "middle", "last"].map((id) => ({
         id,
-        bleed: { state: "disabled" as const, available: true },
+        bleed: { enabled: false, available: true },
         templateId: "layout",
         kind: "photos_only" as const,
         chapter: "vacation",
@@ -401,7 +401,7 @@ describe("ChapterOutline", () => {
       })),
       {
         id: "home-opening",
-        bleed: { state: "disabled" as const, available: true },
+        bleed: { enabled: false, available: true },
         templateId: "layout",
         kind: "chapter_start",
         chapter: "home",
@@ -410,7 +410,7 @@ describe("ChapterOutline", () => {
       },
       {
         id: "single",
-        bleed: { state: "disabled" as const, available: true },
+        bleed: { enabled: false, available: true },
         templateId: "layout",
         kind: "photos_only",
         chapter: "home",
@@ -421,7 +421,7 @@ describe("ChapterOutline", () => {
     const selected = selectedIndex === undefined ? undefined : spreads[selectedIndex];
     const remaining = Array.from({ length: total - spreads.length }, (_, index): Spread => ({
       id: `other-${String(index)}`,
-      bleed: { state: "disabled" as const, available: true },
+      bleed: { enabled: false, available: true },
       templateId: "layout",
       kind: "photos_only",
       chapter: "other",

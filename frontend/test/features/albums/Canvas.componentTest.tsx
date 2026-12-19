@@ -203,7 +203,7 @@ describe("Canvas", () => {
       kind: "spread",
       id: "spread",
       placements: [],
-      layout: { kind: "photos_only", templateId: "layout", slots: [], bleed: { state: "disabled", available: true } },
+      layout: { kind: "photos_only", templateId: "layout", slots: [], bleed: { enabled: false, available: true } },
     });
     expect(screen.getByRole("img", { name: /Cover: back/ })).toHaveAttribute("aria-busy", "true");
   });

@@ -12,14 +12,13 @@ import photography.ports.album.AlbumRepository.PlanningSnapshot
 import photography.ports.chapter.ChapterRepository
 import photography.ports.spread.SpreadTemplateRepository
 import photography.ports.spread.SpreadTemplateRepository.ListChapterStartTemplatesResult
-import photography.usecases.chapter.ChapterMetadataManager.Period
 import photography.usecases.chapter.ChapterPlanner.*
 
 import java.time.{LocalDate, Year}
 
 trait ChapterPlanner[F[_]]:
-  def planCreation(album: AlbumId, details: ChapterMetadataManager.Details): F[CreationResult]
-  def planUpdate(album: AlbumId, id: ChapterId, details: ChapterMetadataManager.Details): F[UpdateResult]
+  def planCreation(album: AlbumId, details: Details): F[CreationResult]
+  def planUpdate(album: AlbumId, id: ChapterId, details: Details): F[UpdateResult]
   def confirmUpdate(command: ChapterRepository.Update): F[UpdateState]
 
 object ChapterPlanner:
@@ -28,13 +27,13 @@ object ChapterPlanner:
 
   final private class LiveChapterPlanner[F[_]: Monad: IdGenerator](albums: AlbumRepository[F], templates: SpreadTemplateRepository[F])
       extends ChapterPlanner[F]:
-    override def planCreation(album: AlbumId, details: ChapterMetadataManager.Details): F[CreationResult] =
+    override def planCreation(album: AlbumId, details: Details): F[CreationResult] =
       albums.readPlanning(album).flatMap:
         case AlbumRepository.PlanningResult.Found(saved) => planNewChapter(saved, details)
         case AlbumRepository.PlanningResult.NotFound     => (CreationResult.AlbumNotFound: CreationResult).pure[F]
         case _: AlbumRepository.PlanningResult.Failed    => (CreationResult.Failed: CreationResult).pure[F]
 
-    override def planUpdate(album: AlbumId, id: ChapterId, details: ChapterMetadataManager.Details): F[UpdateResult] =
+    override def planUpdate(album: AlbumId, id: ChapterId, details: Details): F[UpdateResult] =
       albums.readPlanning(album).map:
         case AlbumRepository.PlanningResult.Found(saved) => planEdit(saved, id, details)
         case AlbumRepository.PlanningResult.NotFound     => UpdateResult.AlbumNotFound
@@ -50,7 +49,7 @@ object ChapterPlanner:
             case None                                                              => UpdateState.Unknown
         case _ => UpdateState.Unknown
 
-    private def planNewChapter(album: PlanningSnapshot, details: ChapterMetadataManager.Details) =
+    private def planNewChapter(album: PlanningSnapshot, details: Details) =
       val resolved        = resolvePeriod(album.year, details.period)
       val resolvedDetails = ChapterRepository.Details(details.name, details.countries, resolved, details.sourceFolder)
       val maybeConflict   =
@@ -60,7 +59,7 @@ object ChapterPlanner:
         CreationResult.Rejected(reason).pure[F]
       }
 
-    private def planEdit(album: PlanningSnapshot, id: ChapterId, details: ChapterMetadataManager.Details) =
+    private def planEdit(album: PlanningSnapshot, id: ChapterId, details: Details) =
       album.chapters.find(_.id.value === id.value).fold[UpdateResult](UpdateResult.ChapterNotFound): existing =>
         val resolved      = resolvePeriod(album.year, details.period)
         val others        = album.chapters.filterNot(_.id.value === id.value)
@@ -129,6 +128,12 @@ object ChapterPlanner:
         photos <- newPhotos
         text   <- IdGenerator[F].generateId.map(slot => SpreadSlot.Text(TextSpreadSlotId(slot), template.textSlot))
       yield Spread.ChapterStart(id, template.id, photoSlots = photos, textSlot = text, placements = Vector.empty[SpreadPlacement])
+
+  enum Period:
+    case AlbumYear
+    case Dates(value: VisitPeriod)
+
+  final case class Details(name: DestinationName, countries: NonEmptyList[CountryId], period: Period, sourceFolder: PhotoSource)
 
   enum CreationResult:
     case Planned(chapter: ChapterRepository.NewChapter, order: NonEmptyList[ChapterId])
