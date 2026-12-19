@@ -212,7 +212,7 @@ describe("saved composition previews", () => {
       templateId: "template",
       slots: [slot],
       placements: [placement],
-      bleed: { state: "disabled", available: true },
+      bleed: { enabled: false, available: true },
     };
     const opening: Spread = {
       ...start,

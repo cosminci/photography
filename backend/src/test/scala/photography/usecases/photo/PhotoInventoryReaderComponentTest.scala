@@ -100,11 +100,9 @@ final class PhotoInventoryReaderComponentTest extends CatsEffectSuite:
       override def recordWrite(intent: PhotoWriteIntent.Publication): IO[PhotoRepository.RecordWriteResult] = failUnexpected
       override def completeWrite(id: PhotoWriteIntentId): IO[PhotoRepository.CompleteWriteResult]           = failUnexpected
       override def listUnfinishedWrites: IO[PhotoRepository.ListUnfinishedWritesResult]                     = failUnexpected
-    val placements = new PhotoPlacementRepository[IO]:
+    val placements = new PhotoPlacementRepository.PlacedPhotoReader[IO]:
       override def findPlacedPhotos(id: ChapterId): IO[PhotoPlacementRepository.FindResult] =
         if id.value === chapter.value then placed.pure[IO] else failUnexpected
-      override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], photo: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
-        failUnexpected
     val chapters = new ChapterRepository.Metadata[IO]:
       override def saveDescription(album: AlbumId, chapter: ChapterId, text: String): IO[ChapterRepository.SaveDescriptionResult] = failUnexpected
       override def findSource(id: ChapterId): IO[ChapterRepository.SourceResult]                                                  =

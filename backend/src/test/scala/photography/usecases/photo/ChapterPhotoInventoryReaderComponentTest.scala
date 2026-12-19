@@ -6,7 +6,7 @@ import io.github.iltotore.iron.autoRefine
 import munit.CatsEffectSuite
 import photography.domain.album.*
 import photography.usecases.photo.ChapterPhotoImporter.*
-import photography.usecases.photo.ChapterPhotoInventoryReader.{Issue, ProcessingState}
+import photography.usecases.photo.ChapterPhotoInventoryReader.{Issue, ProcessingState, Snapshot}
 
 import java.util.UUID
 
@@ -57,7 +57,8 @@ final class ChapterPhotoInventoryReaderComponentTest extends CatsEffectSuite:
     }
 
   test("should join processing only after a successful inventory read"):
-    val found             = ChapterPhotoInventoryReader.Result.Found(ChapterPhotoInventoryReader.Snapshot(inventory, execution))
+    val snapshot          = Snapshot(inventory, ProcessingState.Running, issues = Vector.empty[Issue], unsupportedCount = 0, skippedCount = 0)
+    val found             = ChapterPhotoInventoryReader.Result.Found(snapshot)
     val unexpectedOutcome = new AssertionError("Read processing without an inventory").raiseError[IO, ExecutionOutcome]
     val chapterNotFound   = ChapterPhotoInventoryReader.Result.ChapterNotFound
     val cases             = Vector(

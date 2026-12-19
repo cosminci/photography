@@ -15,7 +15,7 @@ const empty: SpreadSnapshot = {
   layout: {
     kind: "photos_only",
     templateId: "template",
-    bleed: { state: "disabled", available: true },
+    bleed: { enabled: false, available: true },
     slots: [
       { kind: "photo", id: "left", x: 0, y: 0, width: 50, height: 100 },
       { kind: "photo", id: "right", x: 50, y: 0, width: 50, height: 100 },
@@ -319,7 +319,7 @@ describe("placement compensating commands", () => {
       ...empty,
       layout: {
         ...empty.layout,
-        bleed: { state: "enabled", available: true },
+        bleed: { enabled: true, available: true },
         slots: empty.layout.slots.map((slot) => ({ ...slot, presentation: { bleed: ["top", "bottom"], contentBox: slot, visibleBox: slot } })),
       },
     };

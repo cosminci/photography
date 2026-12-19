@@ -9,7 +9,7 @@ import {
 } from "../../../src/features/albums/workspace/WorkspaceSelection";
 import type { Spread } from "../../../src/features/albums/model/Workspace";
 
-const layout = { templateId: "layout", bleed: { state: "disabled" as const, available: true }, slots: [], placements: [] };
+const layout = { templateId: "layout", bleed: { enabled: false, available: true }, slots: [], placements: [] };
 const opening: Spread = { ...layout, id: "album-opening", kind: "album_start", chapter: null };
 const chapterOpening: Spread = { ...layout, id: "chapter-opening", kind: "chapter_start", chapter: "chapter" };
 const photo: Spread = { ...layout, id: "photo", kind: "photos_only", chapter: "chapter" };

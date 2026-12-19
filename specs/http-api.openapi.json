@@ -568,7 +568,7 @@
       "put": {
         "operationId": "setSpreadBleed",
         "summary": "Apply the complete eligible bleed selection or clear all saved directions",
-        "description": "Requires the exact current spread grant. Selects one spread-wide mode: when any full-height outer photo exists, only full-height outer photos bleed top, bottom and outward; otherwise outer stacks bleed outward together. Inner slots stay inset. Preserves raw template boxes, placements and transforms. Reads preserve mixed selections; enabled edges reach the boundary and disabled edges retract to seven-point margins. Every response is no-store. Reconcile uncertain outcomes with an authoritative read before another mutation.",
+        "description": "Requires the exact current spread grant. Selects one spread-wide mode: when any full-height outer photo exists, only full-height outer photos bleed top, bottom and outward; otherwise outer stacks bleed outward together. Inner slots stay inset. Preserves raw template boxes, placements and transforms. Reads report whether any photo slot has saved bleed; enabled edges reach the boundary and disabled edges retract to seven-point margins. Every response is no-store. Reconcile uncertain outcomes with an authoritative read before another mutation.",
         "parameters": [
           { "$ref": "#/components/parameters/WorkspaceAlbumId" }, { "$ref": "#/components/parameters/SpreadId" },
           { "$ref": "#/components/parameters/EditorSession" }, { "$ref": "#/components/parameters/EditorTab" },
@@ -2154,12 +2154,12 @@
       },
       "SpreadPlacements": {
         "type": "object",
-        "required": ["id", "kind", "templateId", "bleedState", "bleedAvailable", "slots", "placements"],
+        "required": ["id", "kind", "templateId", "bleedEnabled", "bleedAvailable", "slots", "placements"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "kind": { "enum": ["album_start", "chapter_start", "photos_only"] },
           "templateId": { "type": "string", "format": "uuid" },
-          "bleedState": { "enum": ["disabled", "enabled", "mixed"] },
+          "bleedEnabled": { "type": "boolean", "description": "True when any photo slot has saved bleed." },
           "bleedAvailable": { "type": "boolean", "description": "At least one photo slot has an eligible outer edge, including unoccupied slots." },
           "slots": { "type": "array", "items": { "$ref": "#/components/schemas/SpreadSlot" } },
           "placements": { "type": "array", "items": { "allOf": [

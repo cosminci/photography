@@ -16,12 +16,7 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
   });
   const reason = () => props.unavailable ?? props.session.unavailable() ?? props.session.navigationReason();
   const bleedReason = () =>
-    reason() ??
-    (spread()?.layout.bleed.state === "mixed"
-      ? "This spread has nonstandard bleed. The bleed toggle is unavailable."
-      : spread()?.layout.bleed.available === false
-        ? "This spread has no eligible outer photo slots."
-        : undefined);
+    reason() ?? (spread()?.layout.bleed.available === false ? "This spread has no eligible outer photo slots." : undefined);
   const sharedFeedback = () => (props.session.error() !== undefined && reason() === props.session.error() ? props.feedbackId : undefined);
 
   function edit(command: PlacementEdit, opener: HTMLButtonElement) {
@@ -49,12 +44,12 @@ export function CompositionControls(props: { session: PlacementSession; unavaila
               class="icon-button bleed-toggle"
               role="checkbox"
               aria-label="Spread bleed"
-              title={bleedReason() ?? `Spread bleed: ${saved().layout.bleed.state}`}
-              aria-checked={saved().layout.bleed.state === "mixed" ? "mixed" : saved().layout.bleed.state === "enabled"}
+              title={bleedReason() ?? `Spread bleed: ${saved().layout.bleed.enabled ? "enabled" : "disabled"}`}
+              aria-checked={saved().layout.bleed.enabled}
               disabled={bleedReason() !== undefined}
               aria-describedby={bleedReason() === undefined ? undefined : (sharedFeedback() ?? "spread-bleed-reason")}
               onClick={(event) => {
-                edit({ operation: "bleed", enabled: saved().layout.bleed.state !== "enabled" }, event.currentTarget);
+                edit({ operation: "bleed", enabled: !saved().layout.bleed.enabled }, event.currentTarget);
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">

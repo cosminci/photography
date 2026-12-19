@@ -267,9 +267,7 @@ class CoverManagerComponentTest extends CatsEffectSuite:
         coverRead
       override def replace(album: AlbumId, placements: Vector[CoverPlacement]): IO[CoverRepository.ReplaceResult] =
         refs.replacements.update(_.appended((album = album, placements = placements))) >> replaced
-    val photos = new PhotoPlacementRepository[IO]:
-      override def findPlacedPhotos(chapter: ChapterId): IO[PhotoPlacementRepository.FindResult] =
-        new AssertionError("Unexpected chapter inventory").raiseError[IO, PhotoPlacementRepository.FindResult]
+    val photos = new PhotoPlacementRepository.PlacementInspector[IO]:
       override def inspect(album: AlbumId, maybeChapter: Option[ChapterId], requested: PhotoId): IO[PhotoPlacementRepository.InspectResult] =
         if album.value === cover.album.value && maybeChapter.isEmpty then inspections.getOrElse(requested, rejectInspection(requested))
         else rejectInspection(requested)

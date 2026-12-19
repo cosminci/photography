@@ -71,7 +71,7 @@ const spread = pipe(
     id: string(),
     kind: picklist(["album_start", "chapter_start", "photos_only"]),
     templateId: string(),
-    bleedState: picklist(["disabled", "enabled", "mixed"]),
+    bleedEnabled: boolean(),
     bleedAvailable: boolean(),
     slots: array(savedSlot),
     placements: array(spreadPlacement),
@@ -87,10 +87,10 @@ export function readPlacementSnapshot(value: unknown, context: SpreadContext): S
 export function readPlacementSnapshot(value: unknown, context: PlacementContext): PlacementSnapshot;
 export function readPlacementSnapshot(value: unknown, context: PlacementContext): PlacementSnapshot {
   if (context.kind === "spread") {
-    const { id, kind, templateId, slots, bleedState, bleedAvailable, placements } = parse(spread, value);
+    const { id, kind, templateId, slots, bleedEnabled, bleedAvailable, placements } = parse(spread, value);
     if (id !== context.id) throw new Error("Unexpected spread identity");
     requireUniquePlacements(placements);
-    return { kind: "spread", id, placements, layout: { kind, templateId, slots, bleed: { state: bleedState, available: bleedAvailable } } };
+    return { kind: "spread", id, placements, layout: { kind, templateId, slots, bleed: { enabled: bleedEnabled, available: bleedAvailable } } };
   }
   const parsed = parse(cover, value);
   requireUniquePlacements(parsed.placements);

@@ -41,7 +41,7 @@ const workspace: Workspace = {
       id: "opening",
       chapter: null,
       kind: "album_start",
-      bleed: { state: "disabled" as const, available: true },
+      bleed: { enabled: false, available: true },
       templateId: "layout",
       slots: [],
       placements: [],
@@ -50,7 +50,7 @@ const workspace: Workspace = {
       id: "a-opening",
       chapter: "a",
       kind: "chapter_start",
-      bleed: { state: "disabled" as const, available: true },
+      bleed: { enabled: false, available: true },
       templateId: "layout",
       slots: [],
       placements: [],
@@ -59,7 +59,7 @@ const workspace: Workspace = {
       id: "b-opening",
       chapter: "b",
       kind: "chapter_start",
-      bleed: { state: "disabled" as const, available: true },
+      bleed: { enabled: false, available: true },
       templateId: "layout",
       slots: [],
       placements: [],
@@ -376,7 +376,7 @@ describe("live workspace application coordination", () => {
       templateId: "layout",
       slots: [],
       placements: [],
-      bleed: { state: "disabled", available: true },
+      bleed: { enabled: false, available: true },
     };
     const saved = { ...workspace, spreads: [...workspace.spreads.slice(0, 2), photos, ...workspace.spreads.slice(2)] };
     const client = buildClient({
@@ -400,7 +400,7 @@ describe("live workspace application coordination", () => {
       kind: "spread",
       id: "photo",
       placements: [],
-      layout: { kind: "photos_only", templateId: "layout", slots: [], bleed: { state: "disabled", available: true } },
+      layout: { kind: "photos_only", templateId: "layout", slots: [], bleed: { enabled: false, available: true } },
     };
     const anotherOpening: SpreadSnapshot = { ...readSavedSpread("opening"), id: "another-opening" };
     const cases: readonly { name: string; overrides: ResourceOverrides; message: string; spreadReads?: readonly string[] }[] = [

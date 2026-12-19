@@ -1,7 +1,6 @@
 package photography.domain.layout
 
 import cats.data.NonEmptyList
-import cats.syntax.all.*
 
 import java.util.UUID
 
@@ -20,22 +19,7 @@ sealed trait Spread:
     case value: Spread.ChapterStart => value.photoSlots
     case value: Spread.PhotosOnly   => value.photoSlots.toList.toVector
 
-  def bleedState: Spread.BleedState =
-    if photos.forall(_.bleed.isEmpty) then Spread.BleedState.Disabled
-    else if photos.forall(slot => slot.bleed === eligibleBleed(slot.box)) then Spread.BleedState.Enabled
-    else Spread.BleedState.Mixed
-
-  def bleedAvailable: Boolean = photos.exists(_.box.eligibleBleed.nonEmpty)
-
-  def eligibleBleed(box: SlotBox): Set[SpreadEdge] =
-    val directions = box.eligibleBleed
-    val threeWay   = photos.exists(_.box.eligibleBleed.contains(SpreadEdge.Top))
-    if threeWay && !directions.contains(SpreadEdge.Top) then Set.empty[SpreadEdge] else directions
-
 object Spread:
-  enum BleedState derives CanEqual:
-    case Disabled, Enabled, Mixed
-
   final case class AlbumStart(
       id: SpreadId,
       template: SpreadTemplateId,

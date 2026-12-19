@@ -110,7 +110,7 @@ const opening = {
   chapter: null,
   kind: "album_start" as const,
   templateId: "layout",
-  bleed: { state: "disabled" as const, available: true },
+  bleed: { enabled: false, available: true },
   slots: [textSlot],
   placements: [],
 };

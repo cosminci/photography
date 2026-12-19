@@ -15,7 +15,7 @@ const spread: SpreadSnapshot = {
   kind: "spread",
   id: "deleted",
   placements: [],
-  layout: { kind: "photos_only", templateId: "template", bleed: { state: "disabled", available: false }, slots: [] },
+  layout: { kind: "photos_only", templateId: "template", bleed: { enabled: false, available: false }, slots: [] },
 };
 const openingMember = { id: "opening", chapter: "chapter" };
 const nextMember = { id: "next", chapter: "chapter" };
