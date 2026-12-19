@@ -8,6 +8,8 @@ function buildSbtContainer(source: Dagger.Directory, platform?: Dagger.Platform)
   return Dagger.dag
     .directory()
     .withDirectory(".", backend, { include: ["Dockerfile", "project/build.properties"] })
+    .withNewFile("Dockerfile.dockerignore", "")
+    .withNewFile(".dockerignore", "")
     .dockerBuild({ platform })
     .withDirectory("/frontend/dist", buildFrontend(source))
     .withDirectory("/work", backend)

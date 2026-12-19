@@ -42,11 +42,11 @@ final class ChapterPhotoImporterComponentTest extends CatsEffectSuite:
           first     <- importer.prepare(album, chapter, source)
           launched  <- importer.launch(first)
           _         <- entered.get
-          second    <- importer.prepare(album, secondChapter, secondSource)
-          _         <- importer.launch(second)
           suspended <- importer.prepare(album, suspendedChapter, secondSource)
           _         <- importer.launch(suspended)
           _         <- importer.suspend(suspendedChapter)
+          second    <- importer.prepare(album, secondChapter, secondSource)
+          _         <- importer.launch(second)
           _         <- IO.cede.replicateA_(10)
           before    <- refs.refreshes.get
           queued    <- importer.readOutcome(secondChapter)
