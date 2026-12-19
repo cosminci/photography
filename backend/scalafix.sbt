@@ -1,7 +1,7 @@
 ThisBuild / scalafixResolvers += coursierapi.MavenRepository.of(
-  "https://raw.githubusercontent.com/cosminci/agentic-workflows/11e35699b6fdf143fa0a7893b9b525d093ea502f/"
+  "https://raw.githubusercontent.com/cosminci/agentic-workflows/3a27e5e9ecbb7105e485b38b6e05584568631d93/"
 )
-scalafixDependencies += "com.cosminci" % "scalafix-custom-rules_2.13" % "0.13.0"
+scalafixDependencies += "com.cosminci" % "scalafix-custom-rules_2.13" % "0.16.0"
 
 Compile / scalafixConfig := Some(baseDirectory.value / ".scalafix.conf")
 Test / scalafixConfig    := Some(baseDirectory.value / ".scalafix-test.conf")
