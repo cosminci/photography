@@ -50,7 +50,7 @@ Preserve [OpenAPI headers and cache policies](http-api.openapi.json) through pro
 
 - Extra tab blocked: close the active tab; binding retries automatically. After a browser crash, wait for access to expire. Never clear remembered browser identity to release a binding.
 
-- Backend restart or access loss: reconnect, reload saved state, then review retained drafts before resubmitting.
+- Backend restart or access loss: the browser reconnects and reloads saved state automatically; review retained drafts before resubmitting.
 
 [Mutation authority](design.md#protected-mutation-admission) explains access lifetimes; [presentation recovery](design.md#presentation-at-the-backend-boundary) explains draft handling.
 

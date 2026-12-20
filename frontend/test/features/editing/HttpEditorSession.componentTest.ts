@@ -124,7 +124,7 @@ describe("editor session HTTP translation", () => {
     );
   });
 
-  it("should decode fragmented UTF-8 SSE, ignore comments and release its reader on abort", async () => {
+  it("should decode fragmented UTF-8 SSE, report comments as keepalives and release its reader on abort", async () => {
     const encoder = new TextEncoder();
     const payload = encoder.encode(`: heartbeat\r\n\r\nevent: tab_blocked\r\ndata: {"alias":"Măriuca","ownerId":"${sessionId}"}\r\n\r\n`);
     const cancelled = vi.fn();
@@ -149,6 +149,7 @@ describe("editor session HTTP translation", () => {
     controller.abort();
     await listening;
 
+    expect(events.mock.calls).toEqual([[{ kind: "keepalive" }], [{ kind: "tab_blocked", alias: "Măriuca" }]]);
     expect(cancelled).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith(
       "/api/editor-session/events",
@@ -180,12 +181,18 @@ describe("editor session HTTP translation", () => {
         new Response(`event: ownership_changed\ndata: {"padding":"${"x".repeat(65_537)}"}\n\n`, { headers: { "Content-Type": "text/event-stream" } }),
     },
     { response: () => new Response(new Uint8Array([0xc3]), { headers: { "Content-Type": "text/event-stream" } }) },
-  ])("should reject unavailable, truncated or invalid tab streams %#", async ({ response }) => {
+    { response: () => new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } }) },
+  ])("should reject unavailable, truncated, silent or invalid tab streams %#", async ({ response }) => {
+    vi.useFakeTimers();
     const receive = vi.fn();
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
 
-    await expect(makeHttpEditorSession(fetcher).subscribe(sessionId, tabId, receive, new AbortController().signal)).rejects.toThrow();
+    const outcome = expect(makeHttpEditorSession(fetcher).subscribe(sessionId, tabId, receive, new AbortController().signal)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await outcome;
     expect(receive).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it.each(["\n", "\r", "\r\n"])("should honor the final event field with %j framing across byte boundaries", async (separator) => {
@@ -204,9 +211,9 @@ describe("editor session HTTP translation", () => {
     expect(receive).toHaveBeenCalledExactlyOnceWith({ kind: "ownership_changed" });
   });
 
-  it("should accept session loss, ignore comments and stop delivery when a listener aborts", async () => {
+  it("should accept session loss and stop delivery when a listener aborts", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(': heartbeat\n\nevent: session_lost\ndata: {"code":"stale_session"}\n\nevent: bound\ndata: {}\n\n', {
+      new Response('event: session_lost\ndata: {"code":"stale_session"}\n\n: heartbeat\n\nevent: bound\ndata: {}\n\n', {
         headers: { "Content-Type": "text/event-stream" },
       }),
     );
@@ -223,7 +230,7 @@ describe("editor session HTTP translation", () => {
     const receive = vi.fn();
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(": heartbeat\n\n", { headers: { "Content-Type": "text/event-stream" } }));
     await makeHttpEditorSession(fetcher).subscribe(sessionId, tabId, receive, new AbortController().signal);
-    expect(receive).not.toHaveBeenCalled();
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ kind: "keepalive" });
   });
 
   it("should release an already cancelled stream without delivering buffered events", async () => {
