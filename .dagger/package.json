@@ -2,6 +2,7 @@
   "name": "photography-dagger",
   "private": true,
   "type": "module",
+  "packageManager": "npm@11.19.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
