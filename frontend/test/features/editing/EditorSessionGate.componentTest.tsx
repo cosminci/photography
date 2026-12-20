@@ -24,14 +24,17 @@ afterAll(() => {
 });
 
 describe("browser identification and tab gate", () => {
-  it("should identify the profile before exposing any application content and retain the application through connection loss", () => {
+  it("should identify the profile before exposing any application content and retain the application through connection loss", async () => {
+    vi.useFakeTimers();
     const [opened, setOpened] = createSignal(false);
     const [blocked, setBlocked] = createSignal(false);
-    const [message, setMessage] = createSignal<string>();
-    const [connecting, setConnecting] = createSignal(false);
+    const [available, setAvailable] = createSignal(false);
+    const [expired, setExpired] = createSignal(false);
     const reconnect = vi.fn().mockResolvedValue(undefined);
-    const available = () => opened() && !blocked() && message() === undefined;
-    const session = { opened, blocked, available, message, connecting, reconnect };
+    const dismissExpiry = () => {
+      setExpired(false);
+    };
+    const session = { opened, blocked, available, reconnect, expired, dismissExpiry };
     render(() => (
       <EditorSessionGate session={session}>
         <main>
@@ -40,27 +43,36 @@ describe("browser identification and tab gate", () => {
       </EditorSessionGate>
     ));
 
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(screen.queryByRole("main")).not.toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting…");
     setOpened(true);
-    setMessage(undefined);
+    setAvailable(true);
     const draft = screen.getByRole("textbox", { name: "Retained draft" });
     fireEvent.input(draft, { target: { value: "Unsaved" } });
-    setMessage("Connection lost.");
-    setConnecting(true);
-    expect(fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }))).toBe(false);
-    expect(screen.getByRole("button", { name: "Reconnect browser" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect browser" }));
-    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
-    setConnecting(false);
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect browser" }));
-    expect(reconnect).toHaveBeenCalledTimes(2);
+    setAvailable(false);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Connection lost. Editing is paused.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    expect(reconnect).toHaveBeenCalledOnce();
+    setExpired(true);
+    setAvailable(true);
+    expect(screen.getByRole("status")).toHaveTextContent("Your editing lease expired. Review retained drafts.");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    setAvailable(false);
     setBlocked(true);
     expect(screen.queryByRole("main")).not.toBeInTheDocument();
+    expect(fireEvent(screen.getByRole("dialog", { name: "Already open in another tab" }), new Event("cancel", { cancelable: true }))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect browser" }));
+    expect(reconnect).toHaveBeenCalledTimes(2);
     setBlocked(false);
-    expect(screen.getByRole("textbox", { name: "Retained draft" })).toHaveValue("Unsaved");
-    setMessage(undefined);
+    setAvailable(true);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(draft).toHaveValue("Unsaved");
+    vi.useRealTimers();
   });
 });

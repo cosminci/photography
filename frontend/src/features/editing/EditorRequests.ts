@@ -21,7 +21,7 @@ export function makeEditorRequests(
     try {
       response = await fetcher(input, { ...maybeInit, headers, signal });
     } catch (failure) {
-      if (!signal.aborted) session.interrupt("The backend is unreachable. Editing is blocked and unsaved drafts are retained.");
+      if (!signal.aborted) session.interrupt();
       throw failure;
     }
     signal.throwIfAborted();
@@ -30,7 +30,7 @@ export function makeEditorRequests(
       signal.throwIfAborted();
       if (typeof body !== "object" || body === null || !("code" in body)) throw new Error("The mutation conflict response could not be decoded.");
       if (["stale_session", "obsolete_connection", "stale_grant", "stale_transition", "target_locked"].includes(String(body.code)))
-        session.interrupt("Editing ownership was rejected. Reconnect, read saved content and review retained drafts before saving again.");
+        session.interrupt();
     }
     return response;
   };

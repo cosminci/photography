@@ -116,6 +116,30 @@ p {
 .session-dialog .dialog-actions {
   justify-content: flex-end;
 }
+.connection-status {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 4px 4px 4px 14px;
+  border: 1px solid #e2c675;
+  border-radius: 7px;
+  color: #5b4710;
+  background: #fff8e1;
+  box-shadow: 0 6px 20px #24383d24;
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+.connection-status:empty {
+  display: none;
+}
+.connection-status button {
+  min-height: 32px;
+}
 .topbar {
   display: flex;
   align-items: center;

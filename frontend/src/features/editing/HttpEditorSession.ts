@@ -50,6 +50,9 @@ export function makeHttpEditorSession(fetchResource: typeof fetch): EditorSessio
       onEvent: ({ event, data }) => {
         if (!signal.aborted) receive(readEvent(event, JSON.parse(data)));
       },
+      onComment: () => {
+        if (!signal.aborted) receive({ kind: "keepalive" });
+      },
     });
     const cancel = () => {
       void reader.cancel();
@@ -58,7 +61,7 @@ export function makeHttpEditorSession(fetchResource: typeof fetch): EditorSessio
     signal.addEventListener("abort", cancel, { once: true });
     try {
       while (!isAborted()) {
-        const chunk = await reader.read();
+        const chunk = await readBeforeSilence(reader);
         if (isAborted()) break;
         const decoded = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
         const frames = (buffer + decoded).split(/(?:\r\n|\r(?!\n)|(?<!\r)\n){2}/);
@@ -145,6 +148,22 @@ const session = object({ sessionId: id, ownerId: id, alias: text, leaseSeconds: 
 const readGrant = (value: unknown): TargetGrant => parse(grant, value);
 const readTargetState = (value: unknown): TargetState => parse(object({ revision, grant: nullable(grant) }), value);
 const readSession = (value: unknown): RegisteredSession => parse(session, value);
+
+const silenceMillis = 5_000;
+
+async function readBeforeSilence(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  let maybeDeadline: ReturnType<typeof setTimeout> | undefined;
+  const silence = new Promise<never>((_resolve, reject) => {
+    maybeDeadline = setTimeout(() => {
+      reject(new Error("The tab connection went silent."));
+    }, silenceMillis);
+  });
+  try {
+    return await Promise.race([reader.read(), silence]);
+  } finally {
+    clearTimeout(maybeDeadline);
+  }
+}
 
 function readEvent(name: string | undefined, value: unknown): SessionEvent {
   const fields = parse(jsonObject, value);

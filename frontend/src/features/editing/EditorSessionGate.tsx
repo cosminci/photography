@@ -1,4 +1,4 @@
-import { Show, createUniqueId, onCleanup, onMount, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, type JSX } from "solid-js";
 import type { EditorSession } from "./EditorSession";
 
 function SessionDialog(props: { title: string; children: JSX.Element }) {
@@ -30,9 +30,20 @@ function SessionDialog(props: { title: string; children: JSX.Element }) {
 }
 
 export function EditorSessionGate(props: {
-  session: Pick<EditorSession, "opened" | "blocked" | "available" | "message" | "connecting" | "reconnect">;
+  session: Pick<EditorSession, "opened" | "blocked" | "available" | "reconnect" | "expired" | "dismissExpiry">;
   children: JSX.Element;
 }) {
+  const [lingering, setLingering] = createSignal(false);
+  createEffect(() => {
+    setLingering(false);
+    if (props.session.available() || props.session.blocked()) return;
+    const timer = setTimeout(() => {
+      setLingering(true);
+    }, 2_000);
+    onCleanup(() => {
+      clearTimeout(timer);
+    });
+  });
   return (
     <>
       <Show
@@ -43,23 +54,43 @@ export function EditorSessionGate(props: {
           </header>
         }
       >
-        <div class="session-application" hidden={props.session.blocked()} inert={props.session.blocked() || !props.session.available()}>
+        <div class="session-application" hidden={props.session.blocked()} inert={props.session.blocked()}>
           {props.children}
         </div>
       </Show>
-      <Show when={!props.session.available() && props.session.message()}>
-        <SessionDialog
-          title={props.session.blocked() ? "Already open in another tab" : props.session.connecting() ? "Connecting…" : "Connection lost"}
+      <div class="connection-status" role="status">
+        <Show
+          when={lingering()}
+          fallback={
+            <Show when={props.session.available() && props.session.expired()}>
+              Your editing lease expired. Review retained drafts.
+              <button
+                type="button"
+                class="secondary"
+                onClick={() => {
+                  props.session.dismissExpiry();
+                }}
+              >
+                Dismiss
+              </button>
+            </Show>
+          }
         >
-          <p role="status">
-            {props.session.blocked()
-              ? "Return to the other tab, or close it to continue here."
-              : "Your work is kept safe. The workspace will be available when the connection is restored."}
-          </p>
-          <details>
-            <summary>Connection details</summary>
-            <p>{props.session.message()}</p>
-          </details>
+          {props.session.opened() ? "Connection lost. Editing is paused." : "Connecting…"}
+          <button
+            type="button"
+            class="secondary"
+            onClick={() => {
+              void props.session.reconnect();
+            }}
+          >
+            Retry now
+          </button>
+        </Show>
+      </div>
+      <Show when={props.session.blocked()}>
+        <SessionDialog title="Already open in another tab">
+          <p role="status">Return to the other tab, or close it to continue here.</p>
           <div class="dialog-actions">
             <button
               type="button"
@@ -68,7 +99,7 @@ export function EditorSessionGate(props: {
                 void props.session.reconnect();
               }}
             >
-              {props.session.connecting() ? "Retry connection" : "Reconnect"}
+              Reconnect
             </button>
           </div>
         </SessionDialog>

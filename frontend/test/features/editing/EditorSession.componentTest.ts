@@ -95,7 +95,7 @@ describe("browser editing session", () => {
     expect(session.headers()).toEqual(headers);
     expect(session.requestSignal()).toBe(lifetime);
     expect(JSON.parse(localStorage.getItem(storageKey) ?? "")).toEqual({ editorId: identity, alias: "Mara", sessionId });
-    session.interrupt("offline");
+    session.interrupt();
     await expect(session.rename("Cosmin")).rejects.toThrow("Reconnect");
   });
 
@@ -108,7 +108,7 @@ describe("browser editing session", () => {
       }),
     );
     const renaming = session.rename("Mara");
-    if (loss === "disconnect") session.interrupt("offline");
+    if (loss === "disconnect") session.interrupt();
     else for (const dispose of disposals.splice(0)) dispose();
     finish({ ...registered, alias: "Mara" });
     await expect(renaming).rejects.toThrow("connection changed");
@@ -121,7 +121,6 @@ describe("browser editing session", () => {
     await expect(session.rename("Mara")).rejects.toThrow("Backend unavailable");
     expect(session.available()).toBe(false);
     expect(session.alias()).toBe("Cosmin");
-    expect(session.message()).toBe("Backend unavailable");
   });
 
   it("should retain an existing profile identity when renaming after identity-storage migration", async () => {
@@ -164,10 +163,11 @@ describe("browser editing session", () => {
   });
 
   it.each(["active", "interrupted", "disposed"] as const)(
-    "should release the exact %s binding without discarding remembered identity",
+    "should release the exact %s binding without discarding remembered identity or reporting a failed release",
     async (state) => {
       const { session, transport } = await connect();
-      if (state === "interrupted") session.interrupt("Stream closed before pagehide");
+      vi.mocked(transport.unbind).mockRejectedValue(new Error("Departure rejected"));
+      if (state === "interrupted") session.interrupt();
       if (state === "disposed") for (const dispose of disposals.splice(0)) dispose();
       else window.dispatchEvent(new Event("pagehide"));
       expect(session.available()).toBe(false);
@@ -207,30 +207,6 @@ describe("browser editing session", () => {
     expect(session.owner({ kind: "cover", id: identity })).toBeUndefined();
     await session.select(target, true);
     expect(session.owner(target)).toBeUndefined();
-  });
-
-  it.each(["departed", "reconnected", "disposed"] as const)("should report departure failure only while still %s", async (state) => {
-    const { session, transport, emit } = await connect();
-    let reject!: (failure: Error) => void;
-    vi.mocked(transport.unbind).mockReturnValue(
-      new Promise<void>((_resolve, fail) => {
-        reject = fail;
-      }),
-    );
-    window.dispatchEvent(new Event("pagehide"));
-    if (state === "disposed") for (const dispose of disposals.splice(0)) dispose();
-    if (state === "reconnected") {
-      await session.reconnect();
-      emit({ kind: "bound", sessionId, tabId, generation });
-      await vi.waitFor(() => {
-        expect(session.available()).toBe(true);
-      });
-    }
-
-    reject(new Error("Departure rejected"));
-    await Promise.resolve();
-
-    expect(session.message() === "Departure rejected").toBe(state === "departed");
   });
 
   it.each([
@@ -300,7 +276,6 @@ describe("browser editing session", () => {
     await Promise.resolve();
 
     expect(built.session.headers()["X-Editor-Generation"]).toBe(identity);
-    expect(built.session.message()).toBeUndefined();
     expect(built.session.connecting()).toBe(false);
   });
 
@@ -317,7 +292,7 @@ describe("browser editing session", () => {
     expect(session.lossRevision()).toBe(revision + 1);
     const live = session.requestSignal();
     expect(live.aborted).toBe(false);
-    session.interrupt("offline");
+    session.interrupt();
     expect(live.aborted).toBe(true);
     expect(session.requestSignal().aborted).toBe(false);
     expect(session.available()).toBe(false);
@@ -352,7 +327,6 @@ describe("browser editing session", () => {
       expect(built.session.connecting()).toBe(false);
     });
     expect(built.session.available()).toBe(false);
-    expect(built.session.message()).toMatch(/confirmation expired/);
   });
 
   it.each(["accepted", "rejected"] as const)(
@@ -372,7 +346,8 @@ describe("browser editing session", () => {
           return registered;
         });
       await vi.advanceTimersByTimeAsync(10_000);
-      session.interrupt("offline");
+      emit({ kind: "keepalive" });
+      session.interrupt();
       await session.reconnect();
       emit({ kind: "bound", sessionId, tabId, generation: identity });
       await vi.waitFor(() => {
@@ -387,8 +362,11 @@ describe("browser editing session", () => {
         return registered;
       });
       await vi.advanceTimersByTimeAsync(10_000);
+      emit({ kind: "keepalive" });
       finishOld();
       await vi.advanceTimersByTimeAsync(10_000);
+      emit({ kind: "keepalive" });
+      await vi.advanceTimersByTimeAsync(0);
       expect(transport.heartbeat).toHaveBeenCalledTimes(3);
       finishCurrent();
       await vi.advanceTimersByTimeAsync(0);
@@ -413,7 +391,7 @@ describe("browser editing session", () => {
     await vi.waitFor(() => {
       expect(session.targetPending()).toBe(true);
     });
-    session.interrupt("offline");
+    session.interrupt();
     await session.reconnect();
     emit({ kind: "bound", sessionId, tabId, generation: identity });
     await vi.waitFor(() => {
@@ -463,15 +441,14 @@ describe("browser editing session", () => {
     { editorId: identity, alias: 1 },
     { editorId: identity, alias: " " },
     { editorId: identity, alias: "Mara", sessionId: 1 },
-  ])("should expose invalid remembered identity %s without opening the application", (value) => {
+  ])("should reject invalid remembered identity %s without opening the application", (value) => {
     localStorage.setItem(storageKey, JSON.stringify(value));
     const { session, transport } = buildSession();
     expect(session.opened()).toBe(false);
-    expect(session.message()).toMatch(/invalid/);
     expect(transport.register).not.toHaveBeenCalled();
   });
 
-  it("should preserve explicit identity, storage and registration failures and permit a later retry", async () => {
+  it("should refuse to start without a tab identity and permit retries after storage failures", async () => {
     const storage = {
       getItem: vi
         .fn()
@@ -484,16 +461,18 @@ describe("browser editing session", () => {
       }),
     };
     const { session } = buildSession({}, storage);
-    expect(session.message()).toBe("storage unavailable");
+    expect(session.connecting()).toBe(false);
     await session.reconnect();
-    expect(session.message()).toBe("cannot remember identification");
+    expect(storage.setItem).toHaveBeenCalledOnce();
+    expect(session.connecting()).toBe(false);
     await session.reconnect();
     expect(session.alias()).toBe("Cosmin");
     expect(session.connecting()).toBe(true);
-    const failed = buildSession({}, localStorage, () => {
-      throw new Error("random source unavailable");
-    });
-    expect(failed.session.message()).toBe("random source unavailable");
+    expect(() =>
+      buildSession({}, localStorage, () => {
+        throw new Error("random source unavailable");
+      }),
+    ).toThrow("random source unavailable");
   });
 
   it.each([new EditorSessionError("credential_required", "Credential required"), "network unavailable"])(
@@ -505,7 +484,6 @@ describe("browser editing session", () => {
         expect(session.connecting()).toBe(false);
       });
       expect(session.opened()).toBe(false);
-      expect(session.message()).toMatch(/Credential|could not be confirmed/);
       expect(transport.subscribe).not.toHaveBeenCalled();
     },
   );
@@ -544,7 +522,6 @@ describe("browser editing session", () => {
 
     expect(session.opened()).toBe(false);
     expect(session.available()).toBe(false);
-    expect(session.message()).toMatch(/another tab/i);
     expect(() => session.headers()).toThrow();
     expect(JSON.parse(localStorage.getItem(storageKey) ?? "")).toEqual({ editorId: identity, alias: "Cosmin", sessionId });
 
@@ -577,13 +554,30 @@ describe("browser editing session", () => {
     expect(session.lossRevision()).toBe(revision);
   });
 
-  it("should renew the session and target independently every ten seconds and block immediately on connection loss", async () => {
+  it("should renew the session and target on the first stream keepalive after ten seconds and block immediately on connection loss", async () => {
     vi.useFakeTimers();
     const { session, transport, emit } = await connect();
     await session.select(target);
     vi.mocked(transport.heartbeat).mockClear();
+    let finishRead!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      finishRead = resolve;
+    });
+    vi.mocked(transport.readTarget).mockImplementationOnce(async () => {
+      await reading;
+      return { revision: "1", grant };
+    });
+    const confirming = session.select(target);
 
     await vi.advanceTimersByTimeAsync(10_000);
+    emit({ kind: "keepalive" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.heartbeat).not.toHaveBeenCalled();
+    finishRead();
+    await confirming;
+    emit({ kind: "keepalive" });
+    emit({ kind: "keepalive" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(transport.heartbeat).toHaveBeenCalledOnce();
     expect(transport.renew).toHaveBeenCalledWith(expect.anything(), grant.grantId);
     emit({ kind: "session_lost" });
@@ -606,7 +600,6 @@ describe("browser editing session", () => {
     vi.mocked(transport.select).mockRejectedValueOnce(new Error("lost acknowledgement"));
     expect(await session.select(target, true)).toBe(false);
     expect(session.available()).toBe(false);
-    expect(session.message()).toMatch(/uncertain/);
     vi.mocked(transport.readTarget).mockResolvedValue({ revision: "2", grant });
     await session.reconnect();
     emit({ kind: "bound", sessionId, tabId, generation });
@@ -631,7 +624,7 @@ describe("browser editing session", () => {
   it("should request the same target automatically after reconnecting without its former grant", async () => {
     const { session, emit, transport } = await connect();
     await session.select(target);
-    session.interrupt("Disconnected");
+    session.interrupt();
     await session.reconnect();
     emit({ kind: "bound", sessionId, tabId, generation });
     await vi.waitFor(() => {
@@ -651,7 +644,6 @@ describe("browser editing session", () => {
 
     expect(await session.select(null)).toBe(false);
     expect(session.available()).toBe(false);
-    expect(session.message()).toMatch(/uncertain/);
     await session.reconnect();
     emit({ kind: "bound", sessionId, tabId, generation });
     await vi.waitFor(() => {
@@ -664,18 +656,21 @@ describe("browser editing session", () => {
 
   it("should keep session heartbeat independent when no target is held and expire a hung heartbeat without extending authority", async () => {
     vi.useFakeTimers();
-    const { session, transport } = await connect();
+    const { session, transport, emit } = await connect();
     vi.mocked(transport.heartbeat)
       .mockClear()
       .mockImplementation(() => new Promise(() => undefined));
     await vi.advanceTimersByTimeAsync(10_000);
+    emit({ kind: "keepalive" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(transport.heartbeat).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(10_000);
+    emit({ kind: "keepalive" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(transport.heartbeat).toHaveBeenCalledOnce();
     expect(transport.renew).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(session.available()).toBe(false);
-    expect(session.message()).toMatch(/expired/);
   });
 
   it("should preserve a still-live session when its independent target deadline expires", async () => {
@@ -738,17 +733,16 @@ describe("browser editing session", () => {
       expect(session.targetPending()).toBe(true);
     });
     expect(session.targetReason(target)).toMatch(/confirming/i);
-    session.interrupt("offline");
+    session.interrupt();
     finish();
 
     expect(await selecting).toBe(false);
     expect(transport.select).not.toHaveBeenCalled();
-    expect(session.message()).toBe("offline");
   });
 
   it.each(["accepted", "rejected"] as const)("should ignore a late %s old-grant renewal after another target is acquired", async (outcome) => {
     vi.useFakeTimers();
-    const { session, transport } = await connect();
+    const { session, transport, emit } = await connect();
     await session.select(target);
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
@@ -760,6 +754,8 @@ describe("browser editing session", () => {
       return grant;
     });
     await vi.advanceTimersByTimeAsync(10_000);
+    emit({ kind: "keepalive" });
+    await vi.advanceTimersByTimeAsync(0);
     const destination = { kind: "cover", id: identity } as const;
     const replacement = { ...grant, target: destination, grantId: generation };
     vi.mocked(transport.select).mockResolvedValue({ revision: "2", grant: replacement });
@@ -794,53 +790,79 @@ describe("browser editing session", () => {
     expect(transport.subscribe).toHaveBeenCalledOnce();
   });
 
-  it("should keep an active stream unavailable after its HTTP body closes and abort it on page departure", async () => {
+  it("should recover the same grant automatically after its HTTP body closes and pause recovery while the page is away", async () => {
+    vi.useFakeTimers();
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
     });
     localStorage.setItem(storageKey, JSON.stringify({ editorId: identity, alias: "Cosmin", sessionId }));
-    const { session, transport } = buildSession({ subscribe: vi.fn().mockReturnValue(pending) });
-    await vi.waitFor(() => {
-      expect(transport.subscribe).toHaveBeenCalled();
-    });
-    expect(transport.subscribe).toHaveBeenCalledOnce();
-    const receive = vi.mocked(transport.subscribe).mock.calls[0]?.[2];
-    if (receive === undefined) throw new Error("Missing subscription");
-    receive({ kind: "bound", sessionId, tabId, generation });
-    await vi.waitFor(() => {
-      expect(session.available()).toBe(true);
-    });
+    const subscribe = vi
+      .fn<EditorSessionTransport["subscribe"]>()
+      .mockReturnValueOnce(pending)
+      .mockReturnValue(new Promise(() => undefined));
+    const { session, transport } = buildSession({ subscribe });
+    await vi.advanceTimersByTimeAsync(0);
+    subscribe.mock.calls[0]?.[2]({ kind: "bound", sessionId, tabId, generation });
+    await vi.advanceTimersByTimeAsync(0);
+    await session.select(target);
+    vi.mocked(transport.register).mockRejectedValueOnce(new TypeError("Error in input stream"));
+
     finish();
-    await vi.waitFor(() => {
-      expect(session.available()).toBe(false);
-    });
-    expect(session.message()).toMatch(/closed/);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.available()).toBe(false);
+    await vi.advanceTimersByTimeAsync(750);
+    expect(transport.register).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(transport.register).toHaveBeenCalledTimes(3);
+    vi.mocked(transport.readTarget).mockResolvedValue({ revision: "1", grant });
+    subscribe.mock.calls[1]?.[2]({ kind: "bound", sessionId, tabId, generation: identity });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.available()).toBe(true);
+    expect(session.expired()).toBe(false);
+    expect(session.headers()["X-Editor-Grant"]).toBe(grant.grantId);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(transport.register).toHaveBeenCalledTimes(3);
+
     window.dispatchEvent(new Event("pagehide"));
-    expect(vi.mocked(transport.subscribe).mock.calls[0]?.[3].aborted).toBe(true);
+    expect(subscribe.mock.calls[1]?.[3].aborted).toBe(true);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility.mockRestore();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(transport.register).toHaveBeenCalledTimes(3);
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.register).toHaveBeenCalledTimes(4);
   });
 
   it.each(["heartbeat", "renew"] as const)(
     "should immediately suspend editing after rejected %s and not renew expired authority",
     async (operation) => {
       vi.useFakeTimers();
-      const { session, transport } = await connect();
+      const { session, transport, emit } = await connect();
       await session.select(target);
       vi.mocked(transport[operation]).mockRejectedValue(new Error("authority rejected"));
       await vi.advanceTimersByTimeAsync(10_000);
+      emit({ kind: "keepalive" });
+      await vi.advanceTimersByTimeAsync(0);
       expect(session.available()).toBe(false);
-      expect(session.message()).toBe("authority rejected");
     },
   );
 
-  it("should suspend on offline and fence delayed events and requests from a replaced stream generation", async () => {
+  it("should suspend on offline, reconnect when back online, report a lapsed grant and fence the replaced stream generation", async () => {
     const { session, transport } = await connect();
+    await session.select(target);
     const oldReceive = vi.mocked(transport.subscribe).mock.calls[0]?.[2];
     if (oldReceive === undefined) throw new Error("Missing first subscription");
     window.dispatchEvent(new Event("offline"));
     expect(session.available()).toBe(false);
     expect(await session.select(target)).toBe(false);
-    await session.reconnect();
+    vi.mocked(transport.readTarget).mockResolvedValue({ revision: "1", grant: { ...grant, remainingMillis: 0 } });
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => {
+      expect(transport.subscribe).toHaveBeenCalledTimes(2);
+    });
     const receive = vi.mocked(transport.subscribe).mock.calls[1]?.[2];
     if (receive === undefined) throw new Error("Missing replacement subscription");
     oldReceive({ kind: "session_lost" });
@@ -850,6 +872,9 @@ describe("browser editing session", () => {
     });
     oldReceive({ kind: "bound", sessionId, tabId, generation });
     expect(session.headers()["X-Editor-Generation"]).toBe(identity);
+    expect(session.expired()).toBe(true);
+    session.dismissExpiry();
+    expect(session.expired()).toBe(false);
   });
 
   it.each(["registration", "registration failure", "binding", "binding read", "binding read failure", "selection", "release"] as const)(
@@ -947,6 +972,5 @@ describe("browser editing session", () => {
     });
     expect(built.session.available()).toBe(false);
     expect(built.session.opened()).toBe(false);
-    expect(built.session.message()).toMatch(/closed|failed|Unexpected/);
   });
 });

@@ -35,7 +35,8 @@ export type SessionEvent =
   | ({ readonly kind: "bound" } & EditorConnection)
   | { readonly kind: "tab_blocked"; readonly alias: string }
   | { readonly kind: "session_lost" }
-  | { readonly kind: "ownership_changed" };
+  | { readonly kind: "ownership_changed" }
+  | { readonly kind: "keepalive" };
 
 export type TargetSelection = TargetState | { readonly revision: string; readonly alias: string; readonly remainingMillis: number };
 
@@ -67,6 +68,8 @@ interface RememberedEditor {
 }
 
 const storageKey = "photography.editor";
+const initialRetryMillis = 750;
+const maxRetryMillis = 10_000;
 
 export function createEditorSession(
   transport: EditorSessionTransport,
@@ -79,7 +82,6 @@ export function createEditorSession(
   const [blocked, setBlocked] = createSignal(false);
   const [connection, setConnection] = createSignal<EditorConnection>();
   const [alias, setAlias] = createSignal("");
-  const [message, setMessage] = createSignal<string>();
   const [connecting, setConnecting] = createSignal(false);
   const [targetPending, setTargetPending] = createSignal(false);
   const [grant, setGrant] = createSignal<TargetGrant>();
@@ -88,10 +90,16 @@ export function createEditorSession(
   const [lossRevision, setLossRevision] = createSignal(0);
   const [ownershipRevision, setOwnershipRevision] = createSignal(0);
   const [maybeOtherOwner, setOtherOwner] = createSignal<{ target: EditingTarget; alias: string }>();
+  const [expired, setExpired] = createSignal(false);
   const reloadDeadline = Date.now() + 30_000;
-  let maybeReloadRetry: ReturnType<typeof setTimeout> | undefined;
+  let maybeRetry: ReturnType<typeof setTimeout> | undefined;
+  let retryMillis = initialRetryMillis;
+  let maybeConfirmedSession: string | undefined;
+  let maybeHeldGrant: string | undefined;
+  let renewalMillis = 0;
+  let nextRenewal = 0;
   let maybeRemembered: RememberedEditor | undefined;
-  let tabId: string;
+  const tabId = identity();
   let revision = "0";
   let sessionDeadline = 0;
   let targetDeadline = 0;
@@ -105,7 +113,7 @@ export function createEditorSession(
   let maybeExpiry: ReturnType<typeof setTimeout> | undefined;
   let requests = new AbortController();
 
-  function forgetAuthority(reason: string) {
+  function forgetAuthority() {
     batch(() => {
       setLossRevision((current) => current + 1);
       requests.abort();
@@ -115,8 +123,7 @@ export function createEditorSession(
       setTargetPending(false);
       setConnection(undefined);
       setGrant(undefined);
-      setMessage(reason);
-      setTargetMessage("Editing ownership is unconfirmed. Reconnect and review retained drafts before editing.");
+      setTargetMessage("Editing ownership is unconfirmed. Review retained drafts after reconnecting.");
       setAuthority((current) => current + 1);
       scheduleExpiry();
     });
@@ -127,6 +134,7 @@ export function createEditorSession(
       setLossRevision((current) => current + 1);
       requests.abort();
       requests = new AbortController();
+      maybeHeldGrant = undefined;
       setGrant(undefined);
       setTargetMessage(reason);
       setAuthority((current) => current + 1);
@@ -165,24 +173,26 @@ export function createEditorSession(
 
   async function bind(event: SessionEvent, current: number, registered: RegisteredSession, signal: AbortSignal) {
     if (!active() || current !== attempt) return;
+    if (event.kind === "keepalive") {
+      renewOnSchedule();
+      return;
+    }
     if (event.kind === "ownership_changed") {
       setOwnershipRevision((currentRevision) => currentRevision + 1);
       return;
     }
     if (event.kind === "tab_blocked") {
-      interrupt(`This browser profile is already open in another tab (${event.alias}). Close that tab to continue here.`);
+      suspend();
       if (reloading && Date.now() < reloadDeadline) {
         setConnecting(true);
       } else {
         setBlocked(true);
       }
-      maybeReloadRetry = setTimeout(() => {
-        void reconnect();
-      }, 750);
+      scheduleReconnect(initialRetryMillis);
       return;
     }
     if (event.kind === "session_lost") {
-      interrupt("The backend session was lost. Reconnect to continue; unsaved drafts are retained.");
+      interrupt();
       return;
     }
     try {
@@ -197,13 +207,20 @@ export function createEditorSession(
       revision = saved.revision;
       sessionDeadline = observedAt + registered.leaseSeconds * 1000;
       if (Date.now() >= sessionDeadline) throw new Error("The session confirmation expired. Reconnect before editing.");
+      retryMillis = initialRetryMillis;
+      renewalMillis = registered.heartbeatSeconds * 1000;
+      nextRenewal = observedAt + renewalMillis;
+      const maybePreviousSession = maybeConfirmedSession;
+      const maybePreviousGrant = maybeHeldGrant;
+      maybeConfirmedSession = currentConnection.sessionId;
       setConnection(currentConnection);
       publishGrant(saved.grant, observedAt);
+      const sessionLapsed = maybePreviousSession !== undefined && maybePreviousSession !== currentConnection.sessionId;
+      if (sessionLapsed || (maybePreviousGrant !== undefined && maybeHeldGrant !== maybePreviousGrant)) setExpired(true);
       setOpened(true);
       setBlocked(false);
-      setMessage(undefined);
-    } catch (failure) {
-      if (active() && current === attempt) interrupt(describeSessionFailure(failure));
+    } catch {
+      if (active() && current === attempt) interrupt();
     } finally {
       if (current === attempt) setConnecting(false);
     }
@@ -212,11 +229,11 @@ export function createEditorSession(
   async function reconnect() {
     if (!active()) return;
     const current = ++attempt;
-    clearTimeout(maybeReloadRetry);
+    clearTimeout(maybeRetry);
     maybeStream?.abort();
     maybeStream = new AbortController();
     const signal = maybeStream.signal;
-    forgetAuthority("Connecting to the backend. Editing is unavailable.");
+    forgetAuthority();
     setConnecting(true);
     try {
       restore();
@@ -239,18 +256,18 @@ export function createEditorSession(
         .then(
           () => {
             if (active() && current === attempt && !signal.aborted && (connection() !== undefined || connecting())) {
-              interrupt("The tab connection closed. Reconnect before editing.");
+              interrupt();
             }
           },
-          (failure: unknown) => {
+          () => {
             if (active() && current === attempt && !signal.aborted) {
-              interrupt(describeSessionFailure(failure));
+              interrupt();
             }
           },
         );
-    } catch (failure) {
+    } catch {
       if (active() && current === attempt) {
-        interrupt(describeSessionFailure(failure));
+        interrupt();
       }
     }
   }
@@ -264,7 +281,7 @@ export function createEditorSession(
       if (!active() || connection() !== maybeConnection) throw new Error("The connection changed. Try again.");
       remember({ editorId: renamed.ownerId, alias: renamed.alias, sessionId: renamed.sessionId });
     } catch (failure) {
-      if (active() && connection() === maybeConnection) interrupt(describeSessionFailure(failure));
+      if (active() && connection() === maybeConnection) interrupt();
       throw failure;
     }
   }
@@ -272,6 +289,7 @@ export function createEditorSession(
   function publishGrant(observed: TargetGrant | null, observedAt: number) {
     const maybeSaved = observed !== null && observedAt + observed.remainingMillis > Date.now() ? observed : null;
     const maybePrevious = grant()?.grantId;
+    maybeHeldGrant = maybeSaved?.grantId;
     setGrant(maybeSaved ?? undefined);
     if (maybeSaved !== null) setOtherOwner(undefined);
     targetDeadline = maybeSaved === null ? 0 : observedAt + maybeSaved.remainingMillis;
@@ -286,8 +304,11 @@ export function createEditorSession(
 
   function requireAuthorityHeaders(): Record<string, string> {
     const maybeConnection = connection();
-    if (!active() || maybeConnection === undefined || Date.now() >= sessionDeadline) {
-      forgetAuthority("The session is unconfirmed or expired. Reconnect before editing.");
+    if (!active() || maybeConnection === undefined) {
+      throw new EditorSessionError("stale_session", "Editing is unavailable until the browser reconnects.");
+    }
+    if (Date.now() >= sessionDeadline) {
+      interrupt();
       throw new EditorSessionError("stale_session", "Editing is unavailable until the browser reconnects.");
     }
     const maybeSaved = grant();
@@ -348,9 +369,9 @@ export function createEditorSession(
         }
       }
       return true;
-    } catch (failure) {
+    } catch {
       if (active() && maybeConnection === connection()) {
-        interrupt(`Editing ownership is uncertain. ${describeSessionFailure(failure)} Reconnect and read ownership before trying again.`);
+        interrupt();
       }
       return false;
     } finally {
@@ -367,6 +388,7 @@ export function createEditorSession(
   async function renewEditingLeases() {
     const maybeConnection = connection();
     if (maybeConnection === undefined || maybeConnection === maybeHeartbeatConnection || targetPending()) return;
+    nextRenewal = Date.now() + renewalMillis;
     maybeHeartbeatConnection = maybeConnection;
     const maybeSaved = grant();
     let renewingTarget = false;
@@ -385,79 +407,94 @@ export function createEditorSession(
           scheduleExpiry();
         }
       }
-    } catch (failure) {
-      if (active() && maybeConnection === connection() && (!renewingTarget || maybeSaved?.grantId === grant()?.grantId))
-        interrupt(describeSessionFailure(failure));
+    } catch {
+      if (active() && maybeConnection === connection() && (!renewingTarget || maybeSaved?.grantId === grant()?.grantId)) interrupt();
     } finally {
       if (maybeHeartbeatConnection === maybeConnection) maybeHeartbeatConnection = undefined;
     }
   }
 
-  function interrupt(reason: string) {
-    clearTimeout(maybeReloadRetry);
+  function suspend() {
+    clearTimeout(maybeRetry);
     attempt++;
-    forgetAuthority(reason);
+    forgetAuthority();
     maybeStream?.abort();
     setConnecting(false);
   }
 
+  function scheduleReconnect(delay: number) {
+    maybeRetry = setTimeout(() => {
+      void reconnect();
+    }, delay);
+  }
+
+  function interrupt() {
+    suspend();
+    scheduleReconnect(retryMillis);
+    retryMillis = Math.min(retryMillis * 2, maxRetryMillis);
+  }
+
   const offline = () => {
-    interrupt("The backend is unreachable. Unsaved drafts are retained. Reconnect before editing.");
+    interrupt();
   };
   const pagehide = () => {
     const maybeConnection = maybeBinding;
     maybeBinding = undefined;
-    interrupt("The page connection was closed. Reconnect before editing; unsaved drafts are retained.");
-    if (maybeConnection !== undefined)
-      void transport.unbind(maybeConnection).catch((failure: unknown) => {
-        if (active() && connection() === undefined) setMessage(describeSessionFailure(failure));
-      });
+    suspend();
+    if (maybeConnection !== undefined) void transport.unbind(maybeConnection).catch(() => undefined);
   };
-  const timer = window.setInterval(() => {
-    void renewEditingLeases();
-  }, 10_000);
+  const resume = () => {
+    if (document.visibilityState === "hidden" || connection() !== undefined || connecting()) return;
+    retryMillis = initialRetryMillis;
+    void reconnect();
+  };
+  function renewOnSchedule() {
+    if (Date.now() >= nextRenewal) void renewEditingLeases();
+  }
   function scheduleExpiry() {
     clearTimeout(maybeExpiry);
     if (connection() === undefined) return;
     const deadline = grant() === undefined ? sessionDeadline : Math.min(sessionDeadline, targetDeadline);
     maybeExpiry = setTimeout(
       () => {
-        if (Date.now() >= sessionDeadline) interrupt("The session expired without an accepted heartbeat. Reconnect before editing.");
+        if (Date.now() >= sessionDeadline) interrupt();
         else loseGrant("Editing ownership expired.");
       },
       Math.max(0, deadline - Date.now()),
     );
   }
   window.addEventListener("offline", offline);
+  window.addEventListener("online", resume);
   window.addEventListener("pagehide", pagehide);
+  window.addEventListener("pageshow", resume);
+  document.addEventListener("visibilitychange", resume);
   onCleanup(() => {
     pagehide();
     requests.abort();
     setActive(false);
     attempt++;
     maybeStream?.abort();
-    window.clearInterval(timer);
     clearTimeout(maybeExpiry);
-    clearTimeout(maybeReloadRetry);
     window.removeEventListener("offline", offline);
+    window.removeEventListener("online", resume);
     window.removeEventListener("pagehide", pagehide);
+    window.removeEventListener("pageshow", resume);
+    document.removeEventListener("visibilitychange", resume);
   });
-  try {
-    tabId = identity();
-    untrack(() => {
-      void reconnect();
-    });
-  } catch (failure) {
-    setMessage(describeSessionFailure(failure));
-  }
+  untrack(() => {
+    void reconnect();
+  });
 
   return {
     opened,
     blocked,
     available,
     alias,
-    message,
     connecting,
+    expired,
+    dismissExpiry: () => {
+      setExpired(false);
+    },
     targetPending,
     authority,
     lossRevision,
@@ -494,8 +531,4 @@ export type WorkspaceEditingSession = Pick<
 
 export function isSameTarget(left: EditingTarget, right: EditingTarget): boolean {
   return left.kind === right.kind && left.id === right.id;
-}
-
-function describeSessionFailure(failure: unknown) {
-  return failure instanceof Error ? failure.message : "The backend session could not be confirmed.";
 }
