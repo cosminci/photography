@@ -362,4 +362,4 @@ final class GearManagerComponentTest extends CatsEffectSuite:
       delete: GearRepository.LensDeleteResult = GearRepository.LensDeleteResult.Deleted
   )
 
-  private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected chapter operation").raiseError[IO, A]
+  private def failUnexpected[A] = new AssertionError("Unexpected chapter operation").raiseError[IO, A]

@@ -25,7 +25,7 @@ final class SqliteGearRepositorySeamIntegrationTest extends CatsEffectSuite:
 
   test("should seed the confirmed historical equipment in V2 and preserve it after migration validation and reopening"):
     buildSeededDatabase.use: path =>
-      val expectedCameras: Vector[(String, String, Option[String], Option[String])] = Vector(
+      val expectedCameras = Vector(
         ("Nikon P520", "fixed_lens", None, None),
         ("Nikon Z6 III", "interchangeable_lens", "nikon_z".some, "full_frame".some),
         ("Samsung Galaxy S20 FE", "fixed_lens", None, None),

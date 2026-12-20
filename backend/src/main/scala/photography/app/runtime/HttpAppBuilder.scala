@@ -93,13 +93,13 @@ object HttpAppBuilder:
         exporter: BookExporter[F],
         chapterRoutes: List[Routes[F]]
     )(using Mutex[F]) =
-      val albumManager                 = AlbumManager.make(savedAlbums, templates, albums.pageSize)
-      val countries                    = SqliteCountryRepository.make[F](sqlite)
-      val gearManager                  = GearManager.make(gear, chapters)
-      val composer                     = ChapterComposer.make(templates, composition, spreads, defaultPhotoLayout)
-      val editor                       = SpreadEditor.make(templates, composition, spreads, placements)
-      val guard                        = EditingGuard.make(sessions, membership, placementTargets)
-      val definitions: List[Routes[F]] = List(
+      val albumManager = AlbumManager.make(savedAlbums, templates, albums.pageSize)
+      val countries    = SqliteCountryRepository.make[F](sqlite)
+      val gearManager  = GearManager.make(gear, chapters)
+      val composer     = ChapterComposer.make(templates, composition, spreads, defaultPhotoLayout)
+      val editor       = SpreadEditor.make(templates, composition, spreads, placements)
+      val guard        = EditingGuard.make(sessions, membership, placementTargets)
+      val definitions  = List(
         HealthRoutes.make[F],
         EditorSessionApi.make(sessions),
         AlbumApi.make(albumManager, savedAlbums),

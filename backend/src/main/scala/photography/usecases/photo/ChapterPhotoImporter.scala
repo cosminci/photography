@@ -158,14 +158,14 @@ object ChapterPhotoImporter:
   private val emptyFeedback = Feedback(maybeEntry = None, retirementIssues = Vector.empty[PhotoWriteReconciler.Issue])
 
   final private case class Feedback(maybeEntry: Option[Entry], retirementIssues: Vector[PhotoWriteReconciler.Issue]):
-    def current(request: Request): Option[Entry] = maybeEntry.filter(entry => entry.request === request && entry.isActive)
+    def current(request: Request) = maybeEntry.filter(entry => entry.request === request && entry.isActive)
 
   final private case class Entry(request: Request, status: Status, launched: Boolean):
-    def isActive: Boolean = status match
+    def isActive = status match
       case Status.Queued | Status.Running => true
       case _                              => false
 
-    def pursues(candidate: Request): Boolean =
+    def pursues(candidate: Request) =
       val abandoned = status match
         case Status.Uncertain => true
         case _                => false

@@ -225,4 +225,4 @@ final class ChapterGearManagerComponentTest extends CatsEffectSuite:
       ChapterGearManager.make(chapters, gear)
     }
 
-  private def failUnexpected[A]: IO[A] = new AssertionError("Unexpected operation").raiseError[IO, A]
+  private def failUnexpected[A] = new AssertionError("Unexpected operation").raiseError[IO, A]

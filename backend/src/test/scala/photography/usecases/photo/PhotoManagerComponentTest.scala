@@ -267,12 +267,12 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
     )
 
     scenarios.traverse_ { (retiring, committed) =>
-      val refs                     = Refs()
-      val writeResult              = if committed then PhotoRepository.WriteResult.Applied else PhotoRepository.WriteResult.Failed
-      val reading                  = PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
-      val discovery                = if retiring then absent else complete
-      val id                       = PhotoWriteIntentId(new UUID(0L, 9L))
-      val intent: PhotoWriteIntent =
+      val refs        = Refs()
+      val writeResult = if committed then PhotoRepository.WriteResult.Applied else PhotoRepository.WriteResult.Failed
+      val reading     = PhotoStorage.ReadResult.Read(content, metadata.copy(hash = "changed")).pure[IO]
+      val discovery   = if retiring then absent else complete
+      val id          = PhotoWriteIntentId(new UUID(0L, 9L))
+      val intent      =
         if retiring then PhotoWriteIntent.Retirement(id, chapter, existing.id, thumbnail.location)
         else PhotoWriteIntent.Publication(id, chapter, existing.id, stored.location, thumbnail.location.some)
       val reconciledWhileBlocked = if retiring && committed then Vector(intent) else Vector.empty[PhotoWriteIntent]
@@ -430,5 +430,5 @@ final class PhotoManagerComponentTest extends CatsEffectSuite:
 
   private given IdGenerator[IO] = idsFrom(new UUID(0L, 9L).pure[IO])
 
-  private def idsFrom(next: IO[UUID]): IdGenerator[IO] = new IdGenerator[IO]:
+  private def idsFrom(next: IO[UUID]) = new IdGenerator[IO]:
     override def generateId: IO[UUID] = next

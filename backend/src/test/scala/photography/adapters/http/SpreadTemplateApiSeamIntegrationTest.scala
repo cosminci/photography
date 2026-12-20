@@ -80,7 +80,7 @@ final class SpreadTemplateApiSeamIntegrationTest extends CatsEffectSuite:
       assertEquals(failed.status         -> failedBody, Status.InternalServerError        -> Json.obj("code" -> Json.fromString("service_failure")))
       assertEquals(failedChapters.status -> failedChapterBody, Status.InternalServerError -> Json.obj("code" -> Json.fromString("service_failure")))
 
-  private def unexpected[A]: IO[A] = new AssertionError("Unexpected template operation").raiseError[IO, A]
+  private def unexpected[A] = new AssertionError("Unexpected template operation").raiseError[IO, A]
 
   private def buildApi(
       albumStarts: ListAlbumStartTemplatesResult = ListAlbumStartTemplatesResult.Listed(catalog),

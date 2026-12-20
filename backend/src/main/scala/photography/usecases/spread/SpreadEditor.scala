@@ -105,7 +105,7 @@ object SpreadEditor:
 
     private def changeBleed(spread: Spread, enabled: Boolean) =
       val update: SpreadSlot.Photo => SpreadSlot.Photo = slot => slot.copy(bleed = if enabled then findEligibleBleed(spread, slot.box) else Set.empty)
-      val changed: Spread                              = spread match
+      val changed                                      = spread match
         case value: Spread.AlbumStart   => value.copy(photoSlots = value.photoSlots.map(update))
         case value: Spread.ChapterStart => value.copy(photoSlots = value.photoSlots.map(update))
         case value: Spread.PhotosOnly   => value.copy(photoSlots = value.photoSlots.map(update))

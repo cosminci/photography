@@ -40,9 +40,8 @@ object ThumbnailApi:
       response.putHeaders("Cache-Control" -> "private, max-age=31536000, immutable", "ETag" -> EntityTag(version).renderString)
 
     private object Location:
-      def unapply(value: String): Option[ThumbnailLocation] =
-        CanonicalId.unapply(value).map(ThumbnailLocation(_))
+      def unapply(value: String) = CanonicalId.unapply(value).map(ThumbnailLocation(_))
 
     private object Version:
-      def unapply(value: String): Option[String :| Not[Blank]] =
+      def unapply(value: String) =
         Option.when(value.matches("[0-9a-f]{64}\\.jpg"))(value.stripSuffix(".jpg")).flatMap(_.refineEither[Not[Blank]].toOption)
