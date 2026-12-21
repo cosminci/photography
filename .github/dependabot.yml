@@ -15,16 +15,37 @@ updates:
     directory: "/.dagger"
     schedule:
       interval: "weekly"
+    groups:
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+      eslint:
+        patterns: ["eslint", "@eslint/js", "typescript-eslint"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "weekly"
+    groups:
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+      eslint:
+        patterns: ["eslint", "@eslint/js", "typescript-eslint", "eslint-plugin-solid"]
 
   - package-ecosystem: "sbt"
     directory: "/backend"
     schedule:
       interval: "weekly"
+    groups:
+      doobie:
+        patterns: ["org.typelevel:doobie-*"]
+      cats-effect:
+        patterns: ["org.typelevel:cats-effect*"]
+      iron:
+        patterns: ["io.github.iltotore:iron*"]
+      pureconfig:
+        patterns: ["com.github.pureconfig:pureconfig-*"]
+      http4s:
+        patterns: ["org.http4s:http4s-*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
