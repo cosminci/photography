@@ -3,7 +3,7 @@
   <Name>album-layout-studio</Name>
   <Repository>ghcr.io/cosminci/album-layout-studio:REPLACE_WITH_PUBLISHED_VERSION</Repository>
   <Registry>https://ghcr.io/cosminci/album-layout-studio</Registry>
-  <Network>br_docker</Network>
+  <Network>apps</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
