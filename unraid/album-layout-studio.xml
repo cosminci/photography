@@ -13,7 +13,7 @@
   <Category>MediaApp:Photos</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/cosminci/photography/main/unraid/album-layout-studio.xml</TemplateURL>
-  <ExtraParams>--restart=unless-stopped --log-opt max-size=10m --log-opt max-file=5 -l wud.watch=true -l 'wud.tag.include=^\d{4}\.\d{1,2}\.\d{1,2}-T\d{6}$'</ExtraParams>
+  <ExtraParams>--security-opt=no-new-privileges --cap-drop=ALL --memory=4g --restart=unless-stopped --log-opt max-size=10m --log-opt max-file=5 -l wud.watch=true -l 'wud.tag.include=^\d{4}\.\d{1,2}\.\d{1,2}-T\d{6}$'</ExtraParams>
   <Config Name="SQLite data" Target="/data" Default="/mnt/user/appdata/photography/data" Mode="rw" Description="Persistent SQLite state. Writable by UID/GID 1000:1000; back up stopped together with thumbnails." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/photography/data</Config>
   <Config Name="Managed thumbnails" Target="/thumbnails" Default="/mnt/user/appdata/photography/thumbnails" Mode="rw" Description="Writable by UID/GID 1000:1000. Back up and restore with the matching SQLite checkpoint." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/photography/thumbnails</Config>
   <Config Name="Original photographs" Target="/photos" Default="/mnt/user/media/photos/Travel" Mode="ro" Description="Independent original-photo collection. Read/traverse access for UID/GID 1000:1000; never writable by this application." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media/photos/Travel</Config>
