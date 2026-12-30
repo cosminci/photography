@@ -503,7 +503,6 @@ export function AlbumWorkspace(props: {
     on(
       () => props.session.lossRevision(),
       () => {
-        // An unfinished change may be saved without being recorded, so Undo would silently skip it.
         if (navigationReason() !== undefined) history.reset("Editing access was lost while a change was unfinished. Undo history has been cleared.");
       },
       { defer: true },

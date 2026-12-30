@@ -469,18 +469,25 @@ describe("AlbumWorkspace", () => {
     expect(refs.history.reset).toHaveBeenLastCalledWith("The chapter or photo source was saved. A new Undo history has started.");
   });
 
-  it("should keep Undo history through access loss unless a change is unfinished", async () => {
+  it("should keep Undo history when access is lost with no unfinished change", async () => {
     const refs = buildRefs();
     renderWorkspace(refs, chapter.id);
     await settle();
 
     refs.setLossRevision(1);
     await settle();
-    expect(refs.history.reset).not.toHaveBeenCalled();
 
+    expect(refs.history.reset).not.toHaveBeenCalled();
+  });
+
+  it("should clear Undo history when access is lost with an unfinished change", async () => {
+    const refs = buildRefs();
+    renderWorkspace(refs, chapter.id);
+    await settle();
     latest(ChapterOutline).onCreate(refs.opener);
     provided(latest(ChapterDialog).onBlock)("Saving content. Please wait.");
-    refs.setLossRevision(2);
+
+    refs.setLossRevision(1);
     await settle();
 
     expect(refs.history.reset).toHaveBeenCalledExactlyOnceWith(
