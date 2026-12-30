@@ -115,7 +115,7 @@ export function AlbumWorkspace(props: {
   const [spreadPending, setSpreadPending] = createSignal(false);
   const [spreadError, setSpreadError] = createSignal<string>();
   const [failedAction, setFailedAction] = createSignal<SpreadAction>();
-  const [spreadNeedsReload, setSpreadNeedsReload] = createSignal<"rejected" | "unknown">();
+  const [spreadReloadCause, setSpreadReloadCause] = createSignal<"rejected" | "uncertain">();
   const [confirmation, setConfirmation] = createSignal<{ action: SpreadAction; placements: number }>();
   const [reloadTarget, setReloadTarget] = createSignal<{ destination: SpreadDestination; opener: HTMLButtonElement }>();
   const [photoChoice, setPhotoChoice] = createSignal<PhotoChoice>();
@@ -493,7 +493,7 @@ export function AlbumWorkspace(props: {
       contentReason() ??
       (spreadPending()
         ? "Saving spread. Please wait."
-        : spreadNeedsReload()
+        : spreadReloadCause()
           ? "Reload the saved workspace before choosing another spread action."
           : reloadTarget() !== undefined
             ? "Read the saved spread before continuing."
@@ -503,9 +503,9 @@ export function AlbumWorkspace(props: {
     historyReason() !== undefined ||
     contentReason() !== undefined ||
     spreadPending() ||
-    spreadNeedsReload() === "unknown" ||
+    spreadReloadCause() === "uncertain" ||
     reloadTarget() !== undefined ||
-    placement.unsaved();
+    placement.hasUnsavedChange();
   createEffect(
     on(
       () => props.session.lossRevision(),
@@ -564,7 +564,7 @@ export function AlbumWorkspace(props: {
   );
   const creationReason = createMemo(() => refreshReason() ?? navigationReason() ?? getChapterCapacityReason(props.workspace.spreads.length));
   const spreadReadReason = createMemo(() =>
-    reloadTarget() !== undefined || spreadNeedsReload() ? "Read the saved spread before continuing." : undefined,
+    reloadTarget() !== undefined || spreadReloadCause() ? "Read the saved spread before continuing." : undefined,
   );
   const contentEditReason = createMemo(() => ownershipReason() ?? refreshReason() ?? navigationReason());
   let workspaceElement: HTMLElement;
@@ -746,7 +746,7 @@ export function AlbumWorkspace(props: {
         setFailedAction(action);
         const changed = failure instanceof AlbumRequestError && failure.status === 409;
         if (changed || !(failure instanceof AlbumRequestError) || failure.status >= 500) {
-          setSpreadNeedsReload(changed ? "rejected" : "unknown");
+          setSpreadReloadCause(changed ? "rejected" : "uncertain");
           setConfirmation(undefined);
           setSpreadError(
             changed
@@ -994,11 +994,11 @@ export function AlbumWorkspace(props: {
                 void reloadSpread();
                 return;
               }
-              if (spreadNeedsReload()) {
+              if (spreadReloadCause()) {
                 void refresh().then(() => {
                   if (props.workspaceError === undefined) {
                     spreadEditing.reconcile();
-                    setSpreadNeedsReload(undefined);
+                    setSpreadReloadCause(undefined);
                     setFailedAction(undefined);
                     setSpreadError(undefined);
                   }
@@ -1010,7 +1010,7 @@ export function AlbumWorkspace(props: {
               if (action !== undefined) void mutateSpread(action);
             }}
           >
-            {reloadTarget() !== undefined ? "Retry workspace" : spreadNeedsReload() ? "Reload saved workspace" : "Retry spread action"}
+            {reloadTarget() !== undefined ? "Retry workspace" : spreadReloadCause() ? "Reload saved workspace" : "Retry spread action"}
           </button>
         </p>
       </Show>

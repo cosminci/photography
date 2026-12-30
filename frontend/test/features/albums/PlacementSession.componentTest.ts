@@ -1,7 +1,7 @@
 import { coverGeometries } from "./CoverGeometry";
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { createPlacementSession, matchesCompletedEdit } from "../../../src/features/albums/workspace/PlacementSession";
+import { createPlacementSession, matchesCompletedEdit, type PlacementSession } from "../../../src/features/albums/workspace/PlacementSession";
 import type { CoverSnapshot, PlacementEdit, PlacementSnapshot, SpreadContext, SpreadSnapshot } from "../../../src/features/albums/model/Placement";
 import { AlbumRequestError } from "../../../src/features/albums/model/Album";
 
@@ -30,15 +30,12 @@ describe("placement save lifecycle", () => {
     );
     session.selectSpread("album", initial);
     session.preview("p", { x: 2, y: 0, zoom: 1, mirrored: false });
-    const unsavedWithPreview = session.unsaved();
 
     setAuthority(2);
     expect(session.retained()).toBe(true);
     expect(session.error()).toContain("Editing ownership changed");
     await session.discardRetained();
 
-    expect(unsavedWithPreview).toBe(true);
-    expect(session.unsaved()).toBe(false);
     expect(session.placements()).toEqual(initial.placements);
     expect(session.retained()).toBe(false);
     expect(session.navigationReason()).toBeUndefined();
@@ -582,16 +579,60 @@ describe("placement save lifecycle", () => {
       });
     }
     const acknowledgedSaveFeedback = session.error();
-    const unsavedAfterAcknowledgement = session.unsaved();
     await session.retry();
 
     expect(acknowledgedSaveFeedback).toContain("Photos saved");
-    expect(unsavedAfterAcknowledgement).toBe(false);
     expect(read).toHaveBeenCalledTimes(2);
     expect(edit).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(session.error()).toBeUndefined();
     expect(session.placements()).toEqual(newer.placements);
+  });
+
+  it.each([
+    {
+      state: "while an edit is being saved",
+      edit: vi.fn().mockReturnValue(new Promise(() => undefined)),
+      change: (session: PlacementSession) => session.edit({ operation: "remove", placementId: "p" }),
+      expected: true,
+    },
+    {
+      state: "after an uncertain edit",
+      edit: vi.fn().mockRejectedValue(new Error("offline")),
+      change: (session: PlacementSession) => session.edit({ operation: "remove", placementId: "p" }),
+      expected: true,
+    },
+    {
+      state: "while a preview is unconfirmed",
+      edit: vi.fn(),
+      change: (session: PlacementSession) => {
+        session.preview("p", { x: 2, y: 0, zoom: 1, mirrored: false });
+        return Promise.resolve();
+      },
+      expected: true,
+    },
+    {
+      state: "after only the collection refresh fails",
+      edit: vi.fn().mockResolvedValue(initial),
+      change: (session: PlacementSession) => session.edit({ operation: "remove", placementId: "p" }),
+      expected: false,
+    },
+    {
+      state: "after saved photos fail to load",
+      edit: vi.fn(),
+      change: (session: PlacementSession) => session.load("album", context),
+      expected: false,
+    },
+  ])("should report hasUnsavedChange=$expected $state", async ({ edit, change, expected }) => {
+    const read = vi.fn().mockResolvedValueOnce(initial).mockRejectedValue(new Error("offline"));
+    const refresh = vi.fn().mockRejectedValue(new Error("offline"));
+    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, refresh));
+    await session.load("album", context);
+
+    void change(session);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(session.hasUnsavedChange()).toBe(expected);
   });
 
   it("fails closed on initial reads and recovers by reading before enabling edits", async () => {
@@ -600,11 +641,9 @@ describe("placement save lifecycle", () => {
 
     await session.load("album", context);
     const failedReadReason = session.unavailable();
-    const unsavedAfterFailedRead = session.unsaved();
     await session.retry();
 
     expect(failedReadReason).toContain("could not be loaded");
-    expect(unsavedAfterFailedRead).toBe(false);
     expect(session.error()).toBeUndefined();
     expect(session.placements()).toEqual(initial.placements);
   });
@@ -615,17 +654,12 @@ describe("placement save lifecycle", () => {
     const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn()));
     await session.load("album", context);
 
-    const removing = session.edit({ operation: "remove", placementId: "p" });
-    const unsavedInFlight = session.unsaved();
-    await removing;
+    await session.edit({ operation: "remove", placementId: "p" });
     const structuralFailure = session.error();
-    const unsavedAfterFailure = session.unsaved();
     const confirmedComposition = session.placements();
     await session.retry();
 
     expect(structuralFailure).toContain("could not be confirmed");
-    expect(unsavedInFlight).toBe(true);
-    expect(unsavedAfterFailure).toBe(true);
     expect(confirmedComposition).toEqual(initial.placements);
     expect(edit).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(2);

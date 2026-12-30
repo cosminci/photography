@@ -469,36 +469,28 @@ describe("AlbumWorkspace", () => {
     expect(refs.history.reset).toHaveBeenLastCalledWith("The chapter or photo source was saved. A new Undo history has started.");
   });
 
-  it("should keep Undo history when access is lost with no unfinished change", async () => {
+  it.each([
+    { state: "with no unfinished change", leave: () => Promise.resolve() },
+    {
+      state: "after saved photos failed to load",
+      leave: (refs: ReturnType<typeof buildRefs>) => {
+        refs.setNavigationReason("Reload saved photos before leaving.");
+        return Promise.resolve();
+      },
+    },
+    {
+      state: "after a spread change was rejected",
+      leave: async (refs: ReturnType<typeof buildRefs>) => {
+        refs.spreads.execute.mockRejectedValue(new AlbumRequestError(409, "Changed composition"));
+        latest(ChapterOutline).onAdd(chapter.id, chapterOpening.id, refs.opener);
+        await screen.findByRole("button", { name: "Reload saved workspace" });
+      },
+    },
+  ])("should keep Undo history when access is lost $state", async ({ leave }) => {
     const refs = buildRefs();
     renderWorkspace(refs, chapter.id);
     await settle();
-
-    refs.setLossRevision(1);
-    await settle();
-
-    expect(refs.history.reset).not.toHaveBeenCalled();
-  });
-
-  it("should keep Undo history when access is lost after saved photos failed to load", async () => {
-    const refs = buildRefs();
-    renderWorkspace(refs, chapter.id);
-    await settle();
-    refs.setNavigationReason("Reload saved photos before leaving.");
-
-    refs.setLossRevision(1);
-    await settle();
-
-    expect(refs.history.reset).not.toHaveBeenCalled();
-  });
-
-  it("should keep Undo history when access is lost after a spread change was rejected", async () => {
-    const refs = buildRefs();
-    refs.spreads.execute.mockRejectedValue(new AlbumRequestError(409, "Changed composition"));
-    renderWorkspace(refs, chapter.id);
-    await settle();
-    latest(ChapterOutline).onAdd(chapter.id, chapterOpening.id, refs.opener);
-    await screen.findByRole("button", { name: "Reload saved workspace" });
+    await leave(refs);
 
     refs.setLossRevision(1);
     await settle();
@@ -512,26 +504,30 @@ describe("AlbumWorkspace", () => {
       start: (refs: ReturnType<typeof buildRefs>) => {
         latest(ChapterOutline).onCreate(refs.opener);
         provided(latest(ChapterDialog).onBlock)("Saving content. Please wait.");
+        return Promise.resolve();
       },
     },
     {
       change: "unsaved photos",
       start: (refs: ReturnType<typeof buildRefs>) => {
-        refs.setUnsaved(true);
+        refs.setHasUnsavedChange(true);
+        return Promise.resolve();
       },
     },
     {
-      change: "a spread save in flight",
+      change: "a spread being saved",
       start: (refs: ReturnType<typeof buildRefs>) => {
         refs.spreads.execute.mockReturnValue(deferred<{ kind: "part"; part: string }>().promise);
         latest(ChapterOutline).onAdd(chapter.id, chapterOpening.id, refs.opener);
+        return Promise.resolve();
       },
     },
     {
-      change: "a spread save with an unknown outcome",
+      change: "an uncertain spread save",
       start: (refs: ReturnType<typeof buildRefs>) => {
         refs.spreads.execute.mockRejectedValue(new Error("Lost acknowledgement"));
         latest(ChapterOutline).onAdd(chapter.id, chapterOpening.id, refs.opener);
+        return Promise.resolve();
       },
     },
     {
@@ -542,13 +538,14 @@ describe("AlbumWorkspace", () => {
           return Promise.resolve();
         });
         latest(ChapterOutline).onAdd(chapter.id, chapterOpening.id, refs.opener);
+        return Promise.resolve();
       },
     },
     {
       change: "a running Undo",
-      start: (refs: ReturnType<typeof buildRefs>) => {
+      start: async (refs: ReturnType<typeof buildRefs>) => {
         refs.history.traverse.mockReturnValue(deferred<undefined>().promise);
-        fireEvent.click(screen.getByRole("button", { name: "Undo: Configured compensation" }));
+        await userEvent.setup().click(screen.getByRole("button", { name: "Undo: Configured compensation" }));
       },
     },
   ])("should clear Undo history when access is lost with $change", async ({ start }) => {
@@ -556,7 +553,7 @@ describe("AlbumWorkspace", () => {
     refs.history.nextUndo.mockReturnValue(action);
     renderWorkspace(refs, chapter.id);
     await settle();
-    start(refs);
+    await start(refs);
     await settle();
 
     refs.setLossRevision(1);
@@ -568,6 +565,7 @@ describe("AlbumWorkspace", () => {
   });
 
   it("should allow Undo to replay after editing access is lost and restored", async () => {
+    const user = userEvent.setup();
     const refs = buildRefs();
     refs.history.nextUndo.mockReturnValue(action);
     renderWorkspace(refs, chapter.id);
@@ -583,7 +581,7 @@ describe("AlbumWorkspace", () => {
     refs.setAvailable(true);
     await settle();
 
-    fireEvent.click(screen.getByRole("button", { name: "Undo: Configured compensation" }));
+    await user.click(screen.getByRole("button", { name: "Undo: Configured compensation" }));
     await settle();
 
     expect(await provided(refusal)).toBeUndefined();
@@ -1641,7 +1639,7 @@ function buildRefs() {
     setNavigationReason: placementRefs.setNavigationReason,
     setPhotoLoading: placementRefs.setLoading,
     setPhotoSaving: placementRefs.setSaving,
-    setUnsaved: placementRefs.setUnsaved,
+    setHasUnsavedChange: placementRefs.setHasUnsavedChange,
     setPlacements: placementRefs.setPlacements,
     setWorkspaceLoading,
     workspaceLoading,
