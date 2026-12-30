@@ -819,7 +819,6 @@ describe("browser editing session", () => {
     subscribe.mock.calls[1]?.[2]({ kind: "bound", sessionId, tabId, generation: identity });
     await vi.advanceTimersByTimeAsync(0);
     expect(session.available()).toBe(true);
-    expect(session.expired()).toBe(false);
     expect(session.headers()["X-Editor-Grant"]).toBe(grant.grantId);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(transport.register).toHaveBeenCalledTimes(3);
@@ -850,7 +849,7 @@ describe("browser editing session", () => {
     },
   );
 
-  it("should suspend on offline, reconnect when back online, report a lapsed grant and fence the replaced stream generation", async () => {
+  it("should suspend on offline, reconnect when back online, drop a lapsed grant and fence the replaced stream generation", async () => {
     const { session, transport } = await connect();
     await session.select(target);
     const oldReceive = vi.mocked(transport.subscribe).mock.calls[0]?.[2];
@@ -872,9 +871,7 @@ describe("browser editing session", () => {
     });
     oldReceive({ kind: "bound", sessionId, tabId, generation });
     expect(session.headers()["X-Editor-Generation"]).toBe(identity);
-    expect(session.expired()).toBe(true);
-    session.dismissExpiry();
-    expect(session.expired()).toBe(false);
+    expect(session.headers()).not.toHaveProperty("X-Editor-Grant");
   });
 
   it.each(["registration", "registration failure", "binding", "binding read", "binding read failure", "selection", "release"] as const)(

@@ -29,12 +29,8 @@ describe("browser identification and tab gate", () => {
     const [opened, setOpened] = createSignal(false);
     const [blocked, setBlocked] = createSignal(false);
     const [available, setAvailable] = createSignal(false);
-    const [expired, setExpired] = createSignal(false);
     const reconnect = vi.fn().mockResolvedValue(undefined);
-    const dismissExpiry = () => {
-      setExpired(false);
-    };
-    const session = { opened, blocked, available, reconnect, expired, dismissExpiry };
+    const session = { opened, blocked, available, reconnect };
     render(() => (
       <EditorSessionGate session={session}>
         <main>
@@ -58,10 +54,7 @@ describe("browser identification and tab gate", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Connection lost. Editing is paused.");
     fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
     expect(reconnect).toHaveBeenCalledOnce();
-    setExpired(true);
     setAvailable(true);
-    expect(screen.getByRole("status")).toHaveTextContent("Your editing lease expired. Review retained drafts.");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     setAvailable(false);
     setBlocked(true);
