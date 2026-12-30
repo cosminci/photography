@@ -30,12 +30,15 @@ describe("placement save lifecycle", () => {
     );
     session.selectSpread("album", initial);
     session.preview("p", { x: 2, y: 0, zoom: 1, mirrored: false });
+    const unsavedWithPreview = session.unsaved();
 
     setAuthority(2);
     expect(session.retained()).toBe(true);
     expect(session.error()).toContain("Editing ownership changed");
     await session.discardRetained();
 
+    expect(unsavedWithPreview).toBe(true);
+    expect(session.unsaved()).toBe(false);
     expect(session.placements()).toEqual(initial.placements);
     expect(session.retained()).toBe(false);
     expect(session.navigationReason()).toBeUndefined();
@@ -579,9 +582,11 @@ describe("placement save lifecycle", () => {
       });
     }
     const acknowledgedSaveFeedback = session.error();
+    const unsavedAfterAcknowledgement = session.unsaved();
     await session.retry();
 
     expect(acknowledgedSaveFeedback).toContain("Photos saved");
+    expect(unsavedAfterAcknowledgement).toBe(false);
     expect(read).toHaveBeenCalledTimes(2);
     expect(edit).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(2);
@@ -595,9 +600,11 @@ describe("placement save lifecycle", () => {
 
     await session.load("album", context);
     const failedReadReason = session.unavailable();
+    const unsavedAfterFailedRead = session.unsaved();
     await session.retry();
 
     expect(failedReadReason).toContain("could not be loaded");
+    expect(unsavedAfterFailedRead).toBe(false);
     expect(session.error()).toBeUndefined();
     expect(session.placements()).toEqual(initial.placements);
   });
@@ -610,10 +617,12 @@ describe("placement save lifecycle", () => {
 
     await session.edit({ operation: "remove", placementId: "p" });
     const structuralFailure = session.error();
+    const unsavedAfterFailure = session.unsaved();
     const confirmedComposition = session.placements();
     await session.retry();
 
     expect(structuralFailure).toContain("could not be confirmed");
+    expect(unsavedAfterFailure).toBe(true);
     expect(confirmedComposition).toEqual(initial.placements);
     expect(edit).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(2);

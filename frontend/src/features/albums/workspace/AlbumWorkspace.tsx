@@ -115,7 +115,7 @@ export function AlbumWorkspace(props: {
   const [spreadPending, setSpreadPending] = createSignal(false);
   const [spreadError, setSpreadError] = createSignal<string>();
   const [failedAction, setFailedAction] = createSignal<SpreadAction>();
-  const [spreadNeedsReload, setSpreadNeedsReload] = createSignal(false);
+  const [spreadNeedsReload, setSpreadNeedsReload] = createSignal<"rejected" | "unknown">();
   const [confirmation, setConfirmation] = createSignal<{ action: SpreadAction; placements: number }>();
   const [reloadTarget, setReloadTarget] = createSignal<{ destination: SpreadDestination; opener: HTMLButtonElement }>();
   const [photoChoice, setPhotoChoice] = createSignal<PhotoChoice>();
@@ -499,11 +499,18 @@ export function AlbumWorkspace(props: {
             ? "Read the saved spread before continuing."
             : placement.navigationReason()),
   );
+  const hasUnrecordedChange = () =>
+    historyReason() !== undefined ||
+    contentReason() !== undefined ||
+    spreadPending() ||
+    spreadNeedsReload() === "unknown" ||
+    reloadTarget() !== undefined ||
+    placement.unsaved();
   createEffect(
     on(
       () => props.session.lossRevision(),
       () => {
-        if (navigationReason() !== undefined) history.reset("Editing access was lost while a change was unfinished. Undo history has been cleared.");
+        if (hasUnrecordedChange()) history.reset("Editing access was lost while a change was unfinished. Undo history has been cleared.");
       },
       { defer: true },
     ),
@@ -739,7 +746,7 @@ export function AlbumWorkspace(props: {
         setFailedAction(action);
         const changed = failure instanceof AlbumRequestError && failure.status === 409;
         if (changed || !(failure instanceof AlbumRequestError) || failure.status >= 500) {
-          setSpreadNeedsReload(true);
+          setSpreadNeedsReload(changed ? "rejected" : "unknown");
           setConfirmation(undefined);
           setSpreadError(
             changed
@@ -991,7 +998,7 @@ export function AlbumWorkspace(props: {
                 void refresh().then(() => {
                   if (props.workspaceError === undefined) {
                     spreadEditing.reconcile();
-                    setSpreadNeedsReload(false);
+                    setSpreadNeedsReload(undefined);
                     setFailedAction(undefined);
                     setSpreadError(undefined);
                   }
