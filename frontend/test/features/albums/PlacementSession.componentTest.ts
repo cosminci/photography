@@ -36,6 +36,7 @@ describe("placement save lifecycle", () => {
     expect(session.error()).toContain("Editing ownership changed");
     await session.discardRetained();
 
+    expect(session.hasUnsavedChange()).toBe(false);
     expect(session.placements()).toEqual(initial.placements);
     expect(session.retained()).toBe(false);
     expect(session.navigationReason()).toBeUndefined();
@@ -579,9 +580,11 @@ describe("placement save lifecycle", () => {
       });
     }
     const acknowledgedSaveFeedback = session.error();
+    const unsavedAfterAcknowledgement = session.hasUnsavedChange();
     await session.retry();
 
     expect(acknowledgedSaveFeedback).toContain("Photos saved");
+    expect(unsavedAfterAcknowledgement).toBe(false);
     expect(read).toHaveBeenCalledTimes(2);
     expect(edit).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(2);
@@ -612,12 +615,6 @@ describe("placement save lifecycle", () => {
       expected: true,
     },
     {
-      state: "after only the collection refresh fails",
-      edit: vi.fn().mockResolvedValue(initial),
-      change: (session: PlacementSession) => session.edit({ operation: "remove", placementId: "p" }),
-      expected: false,
-    },
-    {
       state: "after saved photos fail to load",
       edit: vi.fn(),
       change: (session: PlacementSession) => session.load("album", context),
@@ -625,8 +622,7 @@ describe("placement save lifecycle", () => {
     },
   ])("should report hasUnsavedChange=$expected $state", async ({ edit, change, expected }) => {
     const read = vi.fn().mockResolvedValueOnce(initial).mockRejectedValue(new Error("offline"));
-    const refresh = vi.fn().mockRejectedValue(new Error("offline"));
-    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, refresh));
+    const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn()));
     await session.load("album", context);
 
     void change(session);
