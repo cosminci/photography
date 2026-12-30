@@ -615,13 +615,16 @@ describe("placement save lifecycle", () => {
     const session = createRoot(() => createPlacementSession({ readPlacements: read, editPlacements: edit }, vi.fn()));
     await session.load("album", context);
 
-    await session.edit({ operation: "remove", placementId: "p" });
+    const removing = session.edit({ operation: "remove", placementId: "p" });
+    const unsavedInFlight = session.unsaved();
+    await removing;
     const structuralFailure = session.error();
     const unsavedAfterFailure = session.unsaved();
     const confirmedComposition = session.placements();
     await session.retry();
 
     expect(structuralFailure).toContain("could not be confirmed");
+    expect(unsavedInFlight).toBe(true);
     expect(unsavedAfterFailure).toBe(true);
     expect(confirmedComposition).toEqual(initial.placements);
     expect(edit).toHaveBeenCalledTimes(1);
