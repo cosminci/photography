@@ -101,15 +101,6 @@ export function AlbumWorkspace(props: {
     recordComposition,
   });
   const resolveSpreadId = spreadEditing.resolve;
-  createEffect(
-    on(
-      () => props.session.lossRevision(),
-      () => {
-        history.reset("Editing access was lost. Undo history has been cleared; retained drafts still require review.");
-      },
-      { defer: true },
-    ),
-  );
   const readPartFromUrl = () => new URL(window.location.href).searchParams.get("part");
   const [selectedPart, setSelectedPart] = createSignal(readPartFromUrl());
   const [rememberedInteriorPart, rememberInteriorPart] = createSignal<string | null>(
@@ -124,7 +115,7 @@ export function AlbumWorkspace(props: {
   const [spreadPending, setSpreadPending] = createSignal(false);
   const [spreadError, setSpreadError] = createSignal<string>();
   const [failedAction, setFailedAction] = createSignal<SpreadAction>();
-  const [spreadNeedsReload, setSpreadNeedsReload] = createSignal(false);
+  const [spreadReloadCause, setSpreadReloadCause] = createSignal<"rejected" | "uncertain">();
   const [confirmation, setConfirmation] = createSignal<{ action: SpreadAction; placements: number }>();
   const [reloadTarget, setReloadTarget] = createSignal<{ destination: SpreadDestination; opener: HTMLButtonElement }>();
   const [photoChoice, setPhotoChoice] = createSignal<PhotoChoice>();
@@ -502,11 +493,27 @@ export function AlbumWorkspace(props: {
       contentReason() ??
       (spreadPending()
         ? "Saving spread. Please wait."
-        : spreadNeedsReload()
+        : spreadReloadCause()
           ? "Reload the saved workspace before choosing another spread action."
           : reloadTarget() !== undefined
             ? "Read the saved spread before continuing."
             : placement.navigationReason()),
+  );
+  const hasUnrecordedChange = () =>
+    historyReason() !== undefined ||
+    contentReason() !== undefined ||
+    spreadPending() ||
+    spreadReloadCause() === "uncertain" ||
+    reloadTarget() !== undefined ||
+    placement.hasUnsavedChange();
+  createEffect(
+    on(
+      () => props.session.lossRevision(),
+      () => {
+        if (hasUnrecordedChange()) history.reset("Editing access was lost while a change was unfinished. Undo history has been cleared.");
+      },
+      { defer: true },
+    ),
   );
   const otherOwner = createMemo(() => {
     const maybeTarget = editingTarget();
@@ -557,7 +564,7 @@ export function AlbumWorkspace(props: {
   );
   const creationReason = createMemo(() => refreshReason() ?? navigationReason() ?? getChapterCapacityReason(props.workspace.spreads.length));
   const spreadReadReason = createMemo(() =>
-    reloadTarget() !== undefined || spreadNeedsReload() ? "Read the saved spread before continuing." : undefined,
+    reloadTarget() !== undefined || spreadReloadCause() ? "Read the saved spread before continuing." : undefined,
   );
   const contentEditReason = createMemo(() => ownershipReason() ?? refreshReason() ?? navigationReason());
   let workspaceElement: HTMLElement;
@@ -739,7 +746,7 @@ export function AlbumWorkspace(props: {
         setFailedAction(action);
         const changed = failure instanceof AlbumRequestError && failure.status === 409;
         if (changed || !(failure instanceof AlbumRequestError) || failure.status >= 500) {
-          setSpreadNeedsReload(true);
+          setSpreadReloadCause(changed ? "rejected" : "uncertain");
           setConfirmation(undefined);
           setSpreadError(
             changed
@@ -987,11 +994,11 @@ export function AlbumWorkspace(props: {
                 void reloadSpread();
                 return;
               }
-              if (spreadNeedsReload()) {
+              if (spreadReloadCause()) {
                 void refresh().then(() => {
                   if (props.workspaceError === undefined) {
                     spreadEditing.reconcile();
-                    setSpreadNeedsReload(false);
+                    setSpreadReloadCause(undefined);
                     setFailedAction(undefined);
                     setSpreadError(undefined);
                   }
@@ -1003,7 +1010,7 @@ export function AlbumWorkspace(props: {
               if (action !== undefined) void mutateSpread(action);
             }}
           >
-            {reloadTarget() !== undefined ? "Retry workspace" : spreadNeedsReload() ? "Reload saved workspace" : "Retry spread action"}
+            {reloadTarget() !== undefined ? "Retry workspace" : spreadReloadCause() ? "Reload saved workspace" : "Retry spread action"}
           </button>
         </p>
       </Show>

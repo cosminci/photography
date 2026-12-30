@@ -11,7 +11,9 @@ export function buildPlacementSession() {
   const [retained, setRetained] = createSignal(false);
   const [navigationReason, setNavigationReason] = createSignal<ReturnType<PlacementSession["navigationReason"]>>();
   const [unavailable, setUnavailable] = createSignal<ReturnType<PlacementSession["unavailable"]>>();
+  const [hasUnsavedChange, setHasUnsavedChange] = createSignal(false);
   const session = {
+    hasUnsavedChange,
     snapshot,
     placements,
     saving,
@@ -32,5 +34,16 @@ export function buildPlacementSession() {
     applyRetained: vi.fn<PlacementSession["applyRetained"]>().mockResolvedValue(undefined),
     discardRetained: vi.fn<PlacementSession["discardRetained"]>().mockResolvedValue(undefined),
   };
-  return { session, setSnapshot, setPlacements, setSaving, setLoading, setError, setRetained, setNavigationReason, setUnavailable };
+  return {
+    session,
+    setSnapshot,
+    setPlacements,
+    setSaving,
+    setLoading,
+    setError,
+    setRetained,
+    setNavigationReason,
+    setUnavailable,
+    setHasUnsavedChange,
+  };
 }

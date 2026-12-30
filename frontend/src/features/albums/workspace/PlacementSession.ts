@@ -58,6 +58,7 @@ export function createPlacementSession(
           ? "Reload saved photos before leaving."
           : undefined,
   );
+  const hasUnsavedChange = createMemo(() => saving() || Object.keys(previews()).length > 0 || recovery() === "uncertain");
   const unavailable = createMemo(() =>
     loading()
       ? "Loading saved photos. Please wait."
@@ -295,6 +296,7 @@ export function createPlacementSession(
     loading,
     error,
     navigationReason,
+    hasUnsavedChange,
     unavailable,
     load,
     selectSpread,
