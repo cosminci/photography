@@ -101,15 +101,6 @@ export function AlbumWorkspace(props: {
     recordComposition,
   });
   const resolveSpreadId = spreadEditing.resolve;
-  createEffect(
-    on(
-      () => props.session.lossRevision(),
-      () => {
-        history.reset("Editing access was lost. Undo history has been cleared; retained drafts still require review.");
-      },
-      { defer: true },
-    ),
-  );
   const readPartFromUrl = () => new URL(window.location.href).searchParams.get("part");
   const [selectedPart, setSelectedPart] = createSignal(readPartFromUrl());
   const [rememberedInteriorPart, rememberInteriorPart] = createSignal<string | null>(
@@ -507,6 +498,16 @@ export function AlbumWorkspace(props: {
           : reloadTarget() !== undefined
             ? "Read the saved spread before continuing."
             : placement.navigationReason()),
+  );
+  createEffect(
+    on(
+      () => props.session.lossRevision(),
+      () => {
+        // An unfinished change may be saved without being recorded, so Undo would silently skip it.
+        if (navigationReason() !== undefined) history.reset("Editing access was lost while a change was unfinished. Undo history has been cleared.");
+      },
+      { defer: true },
+    ),
   );
   const otherOwner = createMemo(() => {
     const maybeTarget = editingTarget();

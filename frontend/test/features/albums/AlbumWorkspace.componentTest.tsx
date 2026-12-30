@@ -467,10 +467,24 @@ describe("AlbumWorkspace", () => {
     expect(vi.mocked(createChapterCompensation).mock.lastCall?.[0].after.details).toEqual({ ...after.details, name: "Tokyo" });
     provided(dialog.onHistoryBoundary)();
     expect(refs.history.reset).toHaveBeenLastCalledWith("The chapter or photo source was saved. A new Undo history has started.");
+  });
+
+  it("should keep Undo history through access loss unless a change is unfinished", async () => {
+    const refs = buildRefs();
+    renderWorkspace(refs, chapter.id);
+    await settle();
+
     refs.setLossRevision(1);
     await settle();
-    expect(refs.history.reset).toHaveBeenLastCalledWith(
-      "Editing access was lost. Undo history has been cleared; retained drafts still require review.",
+    expect(refs.history.reset).not.toHaveBeenCalled();
+
+    latest(ChapterOutline).onCreate(refs.opener);
+    provided(latest(ChapterDialog).onBlock)("Saving content. Please wait.");
+    refs.setLossRevision(2);
+    await settle();
+
+    expect(refs.history.reset).toHaveBeenCalledExactlyOnceWith(
+      "Editing access was lost while a change was unfinished. Undo history has been cleared.",
     );
   });
 

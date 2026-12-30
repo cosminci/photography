@@ -203,3 +203,4 @@ flowchart LR
 - Older in-flight reads cannot replace acknowledged saved state. Ownership events never grant authority or replay drafts.
 - Compensation preserves unrelated saved work and follows regenerated identities; a blocked or uncertain newest action stops traversal.
 - Chapter creation and source replacement establish history boundaries; shared-catalog changes remain outside book history.
+- History survives access loss unless a change is unfinished, since that change may be saved without being recorded.
