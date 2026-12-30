@@ -90,12 +90,9 @@ export function createEditorSession(
   const [lossRevision, setLossRevision] = createSignal(0);
   const [ownershipRevision, setOwnershipRevision] = createSignal(0);
   const [maybeOtherOwner, setOtherOwner] = createSignal<{ target: EditingTarget; alias: string }>();
-  const [expired, setExpired] = createSignal(false);
   const reloadDeadline = Date.now() + 30_000;
   let maybeRetry: ReturnType<typeof setTimeout> | undefined;
   let retryMillis = initialRetryMillis;
-  let maybeConfirmedSession: string | undefined;
-  let maybeHeldGrant: string | undefined;
   let renewalMillis = 0;
   let nextRenewal = 0;
   let maybeRemembered: RememberedEditor | undefined;
@@ -134,7 +131,6 @@ export function createEditorSession(
       setLossRevision((current) => current + 1);
       requests.abort();
       requests = new AbortController();
-      maybeHeldGrant = undefined;
       setGrant(undefined);
       setTargetMessage(reason);
       setAuthority((current) => current + 1);
@@ -210,13 +206,8 @@ export function createEditorSession(
       retryMillis = initialRetryMillis;
       renewalMillis = registered.heartbeatSeconds * 1000;
       nextRenewal = observedAt + renewalMillis;
-      const maybePreviousSession = maybeConfirmedSession;
-      const maybePreviousGrant = maybeHeldGrant;
-      maybeConfirmedSession = currentConnection.sessionId;
       setConnection(currentConnection);
       publishGrant(saved.grant, observedAt);
-      const sessionLapsed = maybePreviousSession !== undefined && maybePreviousSession !== currentConnection.sessionId;
-      if (sessionLapsed || (maybePreviousGrant !== undefined && maybeHeldGrant !== maybePreviousGrant)) setExpired(true);
       setOpened(true);
       setBlocked(false);
     } catch {
@@ -289,7 +280,6 @@ export function createEditorSession(
   function publishGrant(observed: TargetGrant | null, observedAt: number) {
     const maybeSaved = observed !== null && observedAt + observed.remainingMillis > Date.now() ? observed : null;
     const maybePrevious = grant()?.grantId;
-    maybeHeldGrant = maybeSaved?.grantId;
     setGrant(maybeSaved ?? undefined);
     if (maybeSaved !== null) setOtherOwner(undefined);
     targetDeadline = maybeSaved === null ? 0 : observedAt + maybeSaved.remainingMillis;
@@ -491,10 +481,6 @@ export function createEditorSession(
     available,
     alias,
     connecting,
-    expired,
-    dismissExpiry: () => {
-      setExpired(false);
-    },
     targetPending,
     authority,
     lossRevision,

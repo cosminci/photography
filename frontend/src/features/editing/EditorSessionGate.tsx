@@ -29,10 +29,7 @@ function SessionDialog(props: { title: string; children: JSX.Element }) {
   );
 }
 
-export function EditorSessionGate(props: {
-  session: Pick<EditorSession, "opened" | "blocked" | "available" | "reconnect" | "expired" | "dismissExpiry">;
-  children: JSX.Element;
-}) {
+export function EditorSessionGate(props: { session: Pick<EditorSession, "opened" | "blocked" | "available" | "reconnect">; children: JSX.Element }) {
   const [lingering, setLingering] = createSignal(false);
   createEffect(() => {
     setLingering(false);
@@ -59,23 +56,7 @@ export function EditorSessionGate(props: {
         </div>
       </Show>
       <div class="connection-status" role="status">
-        <Show
-          when={lingering()}
-          fallback={
-            <Show when={props.session.available() && props.session.expired()}>
-              Your editing lease expired. Review retained drafts.
-              <button
-                type="button"
-                class="secondary"
-                onClick={() => {
-                  props.session.dismissExpiry();
-                }}
-              >
-                Dismiss
-              </button>
-            </Show>
-          }
-        >
+        <Show when={lingering()}>
           {props.session.opened() ? "Connection lost. Editing is paused." : "Connecting…"}
           <button
             type="button"
